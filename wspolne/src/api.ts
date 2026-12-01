@@ -64,8 +64,6 @@ export function isRepo(repo: string): boolean {
 /** A person of the company (`GET /osoby`). */
 export interface Person { osoba: string; github?: string; sub?: string }
 
-/** `POST /zadania/{id}/biore` → 409 */
-export interface TakenResponse { kod: 'ZAJETE'; wlasciciel: string }
 /**
  * Event behind a task, without data from outsiders: no `dane`, no
  * `daneRef` and no `podmiot.galaz` (branch names are free text).

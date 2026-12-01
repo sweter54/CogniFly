@@ -2,7 +2,6 @@
 // mechanically from `api.ts` so the old code keeps working until a
 // follow-up plan removes it. New code uses the v2 types in `api.ts`.
 import type { Kanal } from './reguly.js';
-import type { EventSummary } from './api.js';
 
 /** Lifecycle state of a task, as stored by the server (v1). */
 export type TaskStateV1 =
@@ -51,13 +50,3 @@ export interface TaskV1 {
   /** The caller's own Claude Desktop thread for this task (inbox only). */
   watek?: string;
 }
-
-/** `GET /skrzynka` → 200 (v1) */
-export interface InboxResponseV1 { zadania: TaskV1[] }
-/** `POST /zadania/{id}/biore|stan` → 200 (v1) */
-export interface TaskResponseV1 { zadanie: TaskV1 }
-/** `GET /zadania/{id}` → 200; `zdarzenie` is null once history expired (v1). */
-export interface TaskDetailsResponseV1 { zadanie: TaskV1; zdarzenie: EventSummary | null }
-
-/** `GET /ja` → 200 (v1): the person's id in each company they belong to. */
-export interface MeResponseV1 { firmy: { firma: string; osoba: string }[] }
