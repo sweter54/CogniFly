@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { accessMessage, ACCESS_EVERY_MS, checkAccess, isLicenceError, LOGOUT_REASONS, reasonText } from '../src/logic/access.js';
 import { ApiError, NetworkError } from '../src/logic/errors.js';
 import { header, scriptedFetch } from './helpers.js';
@@ -34,6 +34,16 @@ describe('checkAccess', () => {
   it('non_200_is_network_error', async () => {
     const f = scriptedFetch([{ status: 401, body: {} }, { status: 500 }, { status: 200, body: { active: 'yes' } }, new TypeError('offline')]);
     for (let i = 0; i < 4; i++) await expect(checkAccess(f.fetch, ID_URL, 'A', 'pilot')).rejects.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe('checkAccess timeout', () => {
+  it('check_access_passes_the_timeout', async () => {
+    const spy = vi.spyOn(AbortSignal, 'timeout');
+    const f = scriptedFetch([{ status: 200, body: { active: true } }]);
+    await checkAccess(f.fetch, ID_URL, 'ACCESS', 'pilot', 8000);
+    expect(spy).toHaveBeenCalledWith(8000);
+    spy.mockRestore();
   });
 });
 

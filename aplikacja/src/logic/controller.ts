@@ -11,6 +11,7 @@ import {
 } from './access.js';
 import { badgeCount } from './actions.js';
 import { ApiClient, type Me, type Membership } from './api.js';
+import type { Licence } from './company-rows.js';
 import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
@@ -89,7 +90,7 @@ export interface Ports {
 export function initialView(workFolder: string): InboxView {
   return {
     loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, workFolder,
-    files: filesView(DISABLED_INFO, null), blocked: null, chooseCompany: false, ...NO_TASKS,
+    files: filesView(DISABLED_INFO, null), blocked: null, ...NO_COMPANIES, ...NO_TASKS,
   };
 }
 
@@ -98,6 +99,14 @@ const NO_TASKS = {
   tasks: [] as Task[], taskMode: null, tasksNote: null, unread: 0, notifications: [] as CdcNotification[],
   threads: {}, takenHere: [] as string[], savedState: {}, autosave: null,
 } satisfies Partial<InboxView>;
+
+/** Company part of a view without a person (logout, login, revocation). */
+const NO_COMPANIES = {
+  companies: [] as Membership[], company: '', licences: {} as Record<string, Licence>, chooseCompany: false,
+} satisfies Partial<InboxView>;
+
+/** Time limit of the licence check of one company (ms). */
+const LICENCE_TIMEOUT_MS = 8000;
 
 /** Background controller. */
 export class Controller {
@@ -120,6 +129,8 @@ export class Controller {
   private accessCheck: Promise<void> | null = null;
   /** Time of the last successful access check; null = never. */
   private accessCheckedAt: number | null = null;
+  /** Company → time of its last answered licence check (the cache of `company.status`). */
+  private readonly licenceAt = new Map<string, number>();
 
   /**
    * Call: `new Controller(ports)`; tests pass another built-in
@@ -212,8 +223,9 @@ export class Controller {
     this.pending = null;
     this.me = null;
     this.forgetAccess();
+    this.forgetLicences();
     this.forgetTasks();
-    this.update({ loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, blocked: null, ...NO_TASKS });
+    this.update({ loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
     await this.stopFiles();
   }
 
@@ -262,6 +274,10 @@ export class Controller {
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
       }),
       'config.setCompany': (p) => this.setCompany(text(p, 'company')),
+      'company.status': async (p) => {
+        await this.refreshLicences(field(p, 'force') === true);
+        return { ok: true as const };
+      },
       'login.sendCode': (p) => this.sendCode(text(p, 'email')),
       'login.confirm': (p) => this.confirm(text(p, 'code')),
       'inbox.get': async () => this.view,
@@ -557,6 +573,67 @@ export class Controller {
   }
 
   /**
+   * Forgets the licence results of the ending session.
+   *
+   * Call: `this.forgetLicences()` on logout, login and revocation (not
+   * on a company change: a licence is a fact about its own company).
+   * Expects: nothing. Output: none.
+   */
+  private forgetLicences(): void {
+    this.licenceAt.clear();
+  }
+
+  /**
+   * Checks the licence of every company of the person.
+   *
+   * Call: `await this.refreshLicences(force)` from `company.status`.
+   * Expects: a logged-in person with `GET /ja` loaded (else nothing).
+   * Output: none (never throws). Companies without a fresh result
+   * (`ACCESS_EVERY_MS`, or all with `force`) show `pending` at once,
+   * then get `active`, `inactive` with the reason, or `unchecked` when
+   * Identity did not answer within `LICENCE_TIMEOUT_MS`; each result
+   * reaches the view as it comes. A result of an ended session is
+   * dropped; a revoked token ends the session like in a poll.
+   */
+  private async refreshLicences(force: boolean): Promise<void> {
+    const me = this.me;
+    if (!me || !this.view.loggedIn) return;
+    const epoch = this.session.epoch();
+    const due = me.companies.map((m) => m.firma).filter((f) => force || !this.licenceFresh(f));
+    if (due.length === 0) return;
+    const pending = Object.fromEntries(due.map((f) => [f, { state: 'pending' } as Licence]));
+    this.update({ licences: { ...this.view.licences, ...pending } });
+    await Promise.all(due.map(async (firma) => {
+      let result: Licence;
+      try {
+        const token = await this.session.accessToken();
+        const access = await checkAccess(this.ports.fetch, this.config.identityUrl, token, firma, LICENCE_TIMEOUT_MS);
+        result = access.active ? { state: 'active' } : { state: 'inactive', reason: access.reason };
+      } catch (e) {
+        if (e instanceof LoginRequiredError) {
+          if (await this.sessionEnded(epoch)) await this.sessionRevoked();
+          return;
+        }
+        this.ports.log?.(`licence check failed: ${errorCode(e)}`);
+        result = { state: 'unchecked' };
+      }
+      if (!this.isCurrent(epoch)) return;
+      if (result.state !== 'unchecked') this.licenceAt.set(firma, this.time());
+      this.update({ licences: { ...this.view.licences, [firma]: result } });
+    }));
+  }
+
+  /**
+   * Tells whether a company has a licence result younger than `ACCESS_EVERY_MS`.
+   *
+   * Call: `this.licenceFresh(firma)`. Output: boolean.
+   */
+  private licenceFresh(firma: string): boolean {
+    const at = this.licenceAt.get(firma);
+    return at !== undefined && this.time() - at < ACCESS_EVERY_MS;
+  }
+
+  /**
    * Tells whether a `LoginRequiredError` really ends the session.
    *
    * Call: `await this.sessionEnded(epoch)` in catch blocks.
@@ -769,7 +846,7 @@ export class Controller {
    * daemon is (re)started when the company or the folder changed.
    */
   private async syncFiles(epoch: number): Promise<void> {
-    if (!this.me?.companies.some((m) => m.firma === this.config.company)) return;
+    if (!this.me?.companies.some((m) => m.firma === this.config.company) || this.view.chooseCompany) return;
     if (!this.config.workFolder || !this.isCurrent(epoch)) return;
     if (this.filesOrg !== this.filesKey()) await this.startFiles(epoch);
     await this.refreshFiles(epoch);
@@ -1277,7 +1354,7 @@ export class Controller {
       if (await this.sessionEnded(epoch)) await this.sessionRevoked();
       return;
     }
-    if (!this.view.loggedIn || this.view.blocked || !this.isCurrent(epoch)) return;
+    if (!this.view.loggedIn || this.view.blocked || this.view.chooseCompany || !this.isCurrent(epoch)) return;
     if (e instanceof RefusalError) {
       const drop = e.code === 'CDC_NIEZGODNE' || e.code === 'BRAK_DOSTEPU_FIRMY' || e.code === CDC_LOGIN_REFUSED;
       const cleared = drop ? { tasks: [], notifications: [], unread: 0 } : {};
@@ -1301,9 +1378,10 @@ export class Controller {
     clearSeen(this.ports.store);
     this.me = null;
     this.forgetAccess();
+    this.forgetLicences();
     this.forgetTasks();
     await this.showBadge(0);
-    this.update({ loggedIn: false, offline: false, osoba: null, sub: null, blocked: null, ...NO_TASKS });
+    this.update({ loggedIn: false, offline: false, osoba: null, sub: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
     await this.stopFiles();
     await this.ports.showScreen('login');
   }
@@ -1386,7 +1464,10 @@ export class Controller {
     this.me = me;
     const fit = await this.fitCompany(me.companies);
     const member = me.companies.find((m) => m.firma === this.config.company);
-    this.update({ osoba: member?.osoba ?? null, sub: me.sub || null, taskMode: member?.tryb ?? null });
+    this.update({
+      osoba: member?.osoba ?? null, sub: me.sub || null, taskMode: member?.tryb ?? null,
+      companies: me.companies, company: this.config.company, chooseCompany: fit === 'choose',
+    });
     return fit;
   }
 
@@ -1404,7 +1485,15 @@ export class Controller {
    */
   private async fitCompany(list: readonly Membership[]): Promise<CompanyFit> {
     const stale = this.config.company;
-    if (list.length === 0 || list.some((m) => m.firma === stale)) return 'member';
+    if (list.length === 0) return 'member';
+    const stored = list.find((m) => m.firma === stale);
+    if (stored) {
+      if (stored.tryb === 'cdc' || !list.some((m) => m.tryb === 'cdc')) return 'member';
+      this.ports.log?.(`company ${stale} not in CDC; choice needed among ${list.length}`);
+      this.update({ ...NO_TASKS });
+      await this.stopFiles();
+      return 'choose';
+    }
     const only = list.length === 1 ? list[0] : undefined;
     if (!only) {
       this.ports.log?.(`company ${stale} left; choice needed among ${list.length}`);
@@ -1436,7 +1525,7 @@ export class Controller {
     this.forgetAccess();
     this.forgetTasks();
     clearSeen(this.ports.store);
-    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb });
+    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false });
     await this.stopFiles();
   }
 
@@ -1495,8 +1584,9 @@ export class Controller {
     this.pending = null;
     this.me = null; // the next poll reads /ja of the person now logged in
     this.forgetAccess();
+    this.forgetLicences();
     this.forgetTasks();
-    this.update({ loggedIn: true, offline: false, email: pending.email, osoba: null, sub: null, blocked: null, ...NO_TASKS });
+    this.update({ loggedIn: true, offline: false, email: pending.email, osoba: null, sub: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
     void this.poll();
     return { email: pending.email };
   }

@@ -57,11 +57,11 @@ const REASON_TEXTS: Record<string, string> = {
  * than 200 or a body without a boolean `active`.
  */
 export async function checkAccess(
-  fetchFn: FetchFn, identityUrl: string, accessToken: string, company: string,
+  fetchFn: FetchFn, identityUrl: string, accessToken: string, company: string, timeoutMs?: number,
 ): Promise<Access> {
   const query = new URLSearchParams({ product: 'cognifly', org: company });
   const r = await requestJson(fetchFn, `${identityUrl}/access?${query}`, {
-    method: 'GET', headers: { Authorization: `Bearer ${accessToken}` },
+    method: 'GET', headers: { Authorization: `Bearer ${accessToken}` }, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
   if (r.status !== 200) throw new NetworkError();
   return parseAccess(r.json);

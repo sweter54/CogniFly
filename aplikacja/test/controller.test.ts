@@ -137,7 +137,9 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
       await state.accessGate;
       if (state.access instanceof Error) throw state.access;
       const org = new URL(url).searchParams.get('org');
-      return json(200, typeof state.access === 'function' ? state.access(org) : state.access);
+      const answer = typeof state.access === 'function' ? state.access(org) : state.access;
+      if (answer instanceof Error) throw answer;
+      return json(200, answer);
     }
     if (url.startsWith(CDC)) return cdc(url, init);
     if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy });
@@ -1323,7 +1325,7 @@ describe('Controller', () => {
       state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
       state.access = STALE_ACCESS('beta');
       const v = await c.start();
-      expect(v).toMatchObject({ loggedIn: true, blocked: 'Nie należysz już do firmy pilot — wybierz firmę w Ustawieniach.', tasks: [] });
+      expect(v).toMatchObject({ loggedIn: true, blocked: 'Nie należysz już do firmy pilot — wybierz firmę w Ustawieniach.', tasks: [], chooseCompany: true });
       expect(await ports.vault.read()).not.toBeNull();
       expect(paths(ports).filter((p) => p.endsWith('/tasks'))).toHaveLength(0);
       expect(ports.notify).not.toHaveBeenCalled();
@@ -1331,7 +1333,7 @@ describe('Controller', () => {
       expect(c.current().blocked).not.toBeNull();
       await c.handlers()['config.setCompany']!({ company: 'beta' });
       const after = await c.poll();
-      expect(after).toMatchObject({ blocked: null, tasks: [task(1)] });
+      expect(after).toMatchObject({ blocked: null, tasks: [task(1)], chooseCompany: false });
       expect(accessOrgs(ports).at(-1)).toBe('beta');
     });
 
@@ -1530,5 +1532,121 @@ describe('Controller', () => {
       await c.checkAccessIfDue(true);
       expect(ports.fetch).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('Controller: company status', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+  const status = (c: Controller, force?: boolean) => c.handlers()['company.status']!(force === undefined ? {} : { force });
+  /** Orgs asked in `GET /access`, in order. */
+  const accessOrgs = (ports: Ports) => vi.mocked(ports.fetch).mock.calls.map(([u]) => new URL(String(u)))
+    .filter((u) => u.pathname === '/access').map((u) => u.searchParams.get('org'));
+
+  it('company_status_checks_every_company_and_fills_the_view', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme, beta];
+    state.access = (org: string | null) => (org === 'acme' ? { active: false, reason: 'NO_LICENCE' } : { active: true });
+    await c.start();
+    await status(c);
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'inactive', reason: 'NO_LICENCE' }, beta: { state: 'active' } });
+    expect(c.current().companies.map((m) => m.firma)).toEqual(['pilot', 'acme', 'beta']);
+    expect(c.current().company).toBe('pilot');
+  });
+
+  it('a_company_that_does_not_answer_is_unchecked_and_the_others_are_kept', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    state.access = (org: string | null) => (org === 'acme' ? new TypeError('offline') : { active: true });
+    await c.start();
+    await status(c);
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'unchecked' } });
+  });
+
+  it('company_status_uses_the_cache_for_five_minutes_and_force_skips_it', async () => {
+    const { c, ports, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    const asked = accessOrgs(ports).length;
+    await status(c);
+    expect(accessOrgs(ports)).toHaveLength(asked);
+    await status(c, true);
+    expect(accessOrgs(ports)).toHaveLength(asked + 2);
+    state.now += ACCESS_EVERY_MS;
+    await status(c);
+    expect(accessOrgs(ports)).toHaveLength(asked + 4);
+  });
+
+  it('every_company_shows_pending_until_its_answer_comes', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    let release!: () => void;
+    state.accessGate = new Promise<void>((r) => { release = r; });
+    const running = status(c);
+    await Promise.resolve();
+    expect(c.current().licences).toEqual({ pilot: { state: 'pending' }, acme: { state: 'pending' } });
+    release();
+    await running;
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'active' } });
+  });
+
+  it('a_company_switch_keeps_the_licence_results_of_every_company', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    expect(c.current()).toMatchObject({ company: 'acme', licences: { pilot: { state: 'active' }, acme: { state: 'active' } } });
+  });
+
+  it('a_result_arriving_after_logout_is_dropped', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    let release!: () => void;
+    state.accessGate = new Promise<void>((r) => { release = r; });
+    const running = status(c);
+    await Promise.resolve();
+    await c.logout();
+    release();
+    await running;
+    expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
+  });
+
+  it('start_with_a_stored_company_not_in_cdc_and_another_in_cdc_asks_for_a_choice', async () => {
+    const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, acme];
+    const v = await c.start();
+    expect(v).toMatchObject({ loggedIn: true, chooseCompany: true, tasks: [], company: 'pilot', blocked: null, offline: false });
+    expect(cdcReads(ports)).toEqual([]);
+    expect(ports.heartwood.stop).toHaveBeenCalled();
+    expect((await c.poll()).offline).toBe(false);
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    const after = await c.poll();
+    expect(after).toMatchObject({ chooseCompany: false, company: 'acme', tasks: [task(1)] });
+  });
+
+  it('start_with_a_stored_company_in_cdc_keeps_it', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    state.firmy = [pilot, acme];
+    expect(await c.start()).toMatchObject({ chooseCompany: false, company: 'pilot', tasks: [task(1)] });
+  });
+
+  it('start_with_one_company_not_in_cdc_does_not_ask_for_a_choice', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }];
+    expect(await c.start()).toMatchObject({ chooseCompany: false, company: 'pilot' });
+  });
+
+  it('logout_clears_the_company_part_of_the_view', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    await c.logout();
+    expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
   });
 });

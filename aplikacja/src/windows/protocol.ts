@@ -2,6 +2,8 @@
 // window labels and pushed events. Shared by both sides.
 import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
+import type { Membership } from '../logic/api.js';
+import type { Licence } from '../logic/company-rows.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */
@@ -33,6 +35,12 @@ export interface InboxView {
    * v2, CDC unreachable, a refused CDC address; else `null`.
    */
   tasksNote: string | null;
+  /** The person's companies (`GET /ja`); empty before it is loaded. */
+  companies: Membership[];
+  /** The active company (the stored choice); `''` while logged out. */
+  company: string;
+  /** Licence check result per company (`company.status`). */
+  licences: Record<string, Licence>;
   /** The app does not know which company to work in: the person must choose one. */
   chooseCompany: boolean;
   /** Unread notifications in CDC (full count; the icon number). */
@@ -68,6 +76,8 @@ export interface Methods {
     result: { email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[] };
   };
   'config.setCompany': { params: { company: string }; result: { ok: true } };
+  /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
+  'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };
   'login.confirm': { params: { code: string }; result: { email: string } };
   'inbox.get': { params: Record<string, never>; result: InboxView };
