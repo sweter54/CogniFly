@@ -258,6 +258,33 @@ describe('other modes', () => {
     expect(seen).toEqual([]);
   });
 
+  test.each([['f-stare'], ['f-przerwa']])('%s with PLIKI_ODWOLANIA off: POST is 503, no CDC and no Heartwood call', async (firma) => {
+    delete process.env.PLIKI_ODWOLANIA;
+    const z = await utworzZadanie('f-stare', 'evt_00000000000000000000000a', ['ania'], { opis: 'X' });
+    const r = await handler({
+      routeKey: 'POST /zadania/{id}/pliki', headers: { 'x-cognifly-firma': firma }, pathParameters: { id: z.id },
+      body: JSON.stringify({ space: 'ws:w', path: 'a.docx' }),
+      requestContext: { authorizer: { jwt: { claims: claimsFor('sub-ania') } } },
+    });
+    expect(r.statusCode).toBe(503);
+    expect(JSON.parse(r.body).kod).toBe(firma === 'f-stare' ? 'PLIKI_WYLACZONE' : 'PRZERWA');
+    expect(JSON.parse(r.body).komunikat).toEqual(expect.any(String));
+    expect(hw.client.putWorkRef).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+  });
+
+  test('stare with PLIKI_ODWOLANIA=1: POST puts the ref on the old work id', async () => {
+    const z = await utworzZadanie('f-stare', 'evt_00000000000000000000000b', ['ania'], { opis: 'X' });
+    const r = await handler({
+      routeKey: 'POST /zadania/{id}/pliki', headers: { 'x-cognifly-firma': 'f-stare' }, pathParameters: { id: z.id },
+      body: JSON.stringify({ space: 'ws:w', path: 'a.docx' }),
+      requestContext: { authorizer: { jwt: { claims: claimsFor('sub-ania') } } },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(hw.client.putWorkRef).toHaveBeenCalledWith('f-stare', `cognifly:${z.id}`, { space: 'ws:w', path: 'a.docx' }, SIGNAL);
+    expect(seen).toEqual([]);
+  });
+
   test('stare: GET reads the old work id and does not call CDC', async () => {
     const z = await utworzZadanie('f-stare', 'evt_000000000000000000000009', ['ania'], { opis: 'X' });
     const r = await handler({

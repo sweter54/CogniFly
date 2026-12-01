@@ -245,9 +245,10 @@ function celOdwolania(k: Kontekst, surowe: string | null | undefined): { cel: Wo
  * Call: `await plikiZmien(kontekst, id, surowaTresc, klientHeartwood())`.
  * Expects: `{space, path, usun?}` (see `celOdwolania`) from a person who
  * sees the task (as in `pliki`); a Heartwood client (else 503).
- * In mode `cdc` the route is closed (503 `PLIKI_WYLACZONE`, before any
- * CDC or Heartwood call) unless the env `PLIKI_ODWOLANIA` is `1`, read at
- * call time. Reason: Heartwood's `/int` refs routes check no rights, so
+ * In every mode (`stare` and `cdc`; `przerwa` answers 503 `PRZERWA`
+ * first) the route is closed (503 `PLIKI_WYLACZONE`, before any CDC or
+ * Heartwood call) unless the env `PLIKI_ODWOLANIA` is `1`, read at call
+ * time. Reason: Heartwood's `/int` refs routes check no rights, so
  * any person who sees the task could name a `ws:` file they cannot read
  * (404 vs 204 tells whether it exists) and show it to the other
  * participants. Open it only once Heartwood can act as the person.
@@ -266,7 +267,7 @@ export async function plikiZmien(
   const left = budget();
   const tryb = await taskMode(k.firma);
   if (tryb === 'przerwa') throw new HttpBlad(503, 'PRZERWA', { komunikat: komunikat({ kod: 'PRZERWA' }) });
-  if (tryb === 'cdc' && process.env.PLIKI_ODWOLANIA !== '1') throw blad(503, 'PLIKI_WYLACZONE');
+  if (process.env.PLIKI_ODWOLANIA !== '1') throw blad(503, 'PLIKI_WYLACZONE');
   const { cel, usun } = celOdwolania(k, surowe);
   const { zadanie, praca } = await dostepDoPracy(k, id, tryb, left);
   if (!klient) throw new HttpBlad(503, 'PLIKI_WYLACZONE');

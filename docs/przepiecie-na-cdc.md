@@ -57,7 +57,9 @@ pozycje oznaczone „blokuje” nie są spełnione.
 - [ ] Odwołania `/int` (`refs`) mają sprawdzanie praw w imieniu osoby (acting-as).
       Do tego czasu `PLIKI_ODWOLANIA` **zostaje wyłączone** (nie jest ustawione na
       żadnej Lambdzie): `POST /zadania/{id}/pliki` odpowiada 503
-      `PLIKI_WYLACZONE`, żeby nie ujawniać cudzych odwołań.
+      `PLIKI_WYLACZONE` **w każdym trybie** (`stare` i `cdc`; w `przerwa` 503
+      `PRZERWA`), zanim zawoła CDC albo Heartwood, żeby nie ujawniać cudzych
+      plików ani odwołań.
 - [ ] Heartwood zakłada pracę `cdc:<id>` przy pierwszej blokadzie (kontrakt CDC
       z 22.11 to zakłada; CogniFly nie woła `PUT /work` i nie zakłada ani nie
       zwalnia blokad). Do potwierdzenia po stronie Heartwood.
@@ -291,7 +293,7 @@ okno sprawdza na żywo, na Claude Desktop:
    systemie, który z nich jest widoczny i czy się odświeża (po następnym renderze
    się goi).
 5. **`PLIKI_ODWOLANIA`.** Potwierdź, że `POST /zadania/{id}/pliki` odpowiada 503
-   `PLIKI_WYLACZONE`, dopóki Heartwood nie doda sprawdzania praw; włączenie wymaga
+   `PLIKI_WYLACZONE` w każdym trybie (także `stare`), dopóki Heartwood nie doda sprawdzania praw; włączenie wymaga
    decyzji Michała po potwierdzeniu po stronie Heartwood, nie samej zmiany zmiennej.
 6. **Zaległe eskalacje.** Dla identyfikatorów z linii „Zaległa eskalacja”
    `przenies-do-cdc` sprawdź `task.alarm` po przebiegu `Reconcile` CDC. Jeśli alarmu

@@ -275,7 +275,8 @@ export class StosCogniFly extends Stack {
       return f;
     };
     // `PLIKI_ODWOLANIA` is deliberately NOT set on any Lambda: `POST /zadania/{id}/pliki`
-    // stays off (503 PLIKI_WYLACZONE) until Heartwood adds an acting-as check on /int refs.
+    // stays off (503 PLIKI_WYLACZONE) in EVERY mode (stare, cdc; przerwa answers 503 PRZERWA)
+    // until Heartwood adds an acting-as check on /int refs.
     // Timeouts: files routes keep a 25 s budget inside the 30 s Lambda limit; API Gateway cuts at 29 s.
 
     const webhook = zTrybem(wspolne('Webhook', 'wejscie/github.ts', {
