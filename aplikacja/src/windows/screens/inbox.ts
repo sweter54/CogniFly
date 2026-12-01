@@ -4,7 +4,8 @@
 import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
-import { displayOrder, isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
+import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
+import { keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
 import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
@@ -16,8 +17,10 @@ export interface InboxScreen {
   render(view: InboxView): void;
   /** Fetches the inbox now (e.g. when the user comes back). */
   refresh(): void;
-  /** Scrolls to a task and makes its state badge flash. */
+  /** Opens the section of a task, selects it and makes its row flash. */
   highlight(taskId: string): void;
+  /** Shows a section of the sidebar (the selection is cleared). */
+  select(section: SectionId): void;
 }
 
 /**
@@ -47,6 +50,10 @@ export function mountInbox(call: Call): InboxScreen {
   let filesState: HwState = 'disabled';
   let peopleList: Promise<Person[]> | null = null;
   const names = new Map<string, string>();
+  let section: SectionId = 'moje';
+  let selectedId: string | null = null;
+  let lostId: string | null = null;
+  let focus: { id: string; until: number } | null = null;
 
   /**
    * Company members (with `sub`), fetched once; names fill `names`.
@@ -163,10 +170,109 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   /**
-   * Redraws the banner, notifications, both lists and the status.
+   * One row of the list.
+   * Call: `row(task)`. Expects: a rendered view.
+   * Output: the `<li>`: title (2 lines), badge, flags, Claude session mark.
+   */
+  function row(task: Task): HTMLLIElement {
+    const v = view!;
+    const li = document.createElement('li');
+    li.className = 'row-task';
+    li.dataset.id = task.id;
+    li.dataset.finished = String(isFinished(task));
+    li.dataset.selected = String(task.id === selectedId);
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'row-main';
+    main.title = task.title;
+    const badge = el('span', STATE_BADGES[task.state], 'badge');
+    badge.dataset.state = task.state;
+    const hasThread = v.threads[task.id] !== undefined;
+    const session = el('span', hasThread ? '● Claude' : '○ brak sesji', 'session');
+    session.dataset.has = String(hasThread);
+    const line = el('span', '', 'line');
+    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session);
+    main.append(el('span', task.title, 'title'), line);
+    main.addEventListener('click', () => {
+      selectedId = task.id;
+      lostId = null;
+      opened(task.id);
+      render(view!);
+    });
+    li.append(main);
+    return li;
+  }
+
+  /**
+   * Opens the section of a task that was asked for (tray, notification).
+   * Call: inside `render`, before drawing. Expects: `focus` set by `highlight`.
+   * Output: none; waits (up to 15 s) until the task is in the view.
+   */
+  function reveal(next: InboxView): void {
+    if (!focus) return;
+    if (Date.now() > focus.until) { focus = null; return; }
+    const task = next.tasks.find((t) => t.id === focus!.id);
+    if (!task) return;
+    section = sectionFor(task, next.sub);
+    selectedId = task.id;
+    lostId = null;
+    focus = null;
+  }
+
+  /**
+   * Fills the sidebar counters and marks the open section.
+   * Call: `renderSidebar(counts)`. Output: none.
+   */
+  function renderSidebar(counts: Record<SectionId, number>): void {
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
+      const id = b.dataset.section as SectionId;
+      b.dataset.active = String(id === section);
+      b.dataset.attention = counts[id] > 0 && id === 'nowe' ? 'true' : counts[id] > 0 && id === 'alarmy' ? 'alarm' : 'false';
+      (b.querySelector('.count') as HTMLElement).textContent = counts[id] > 0 ? String(counts[id]) : '';
+    }
+  }
+
+  /**
+   * Draws the detail pane: the selected task's card, a note when it left
+   * the section, or the "choose a task" hint.
+   * Call: `renderDetail(next, visible)`. Output: none.
+   */
+  function renderDetail(next: InboxView, visible: Task[]): void {
+    const keep = keepSelection(selectedId, visible.map((t) => t.id));
+    if (keep.lost) { lostId = selectedId; selectedId = null; }
+    const note = byId('detail-note');
+    const goto = byId<HTMLButtonElement>('detail-goto');
+    const detail = byId('detail');
+    const panes = byId('panes');
+    const task = keep.id ? visible.find((t) => t.id === keep.id) : undefined;
+    const gone = lostId ? next.tasks.find((t) => t.id === lostId) : undefined;
+    goto.hidden = true;
+    note.hidden = task !== undefined;
+    if (task) {
+      const active = document.activeElement?.matches('.reason, .result') ? document.activeElement : null;
+      const typingSel = active?.matches('.result') ? '.result' : '.reason';
+      detail.replaceChildren(item(task));
+      if (active) taskElement(task.id)?.querySelector<HTMLElement>(typingSel)?.focus(); // keep typing
+    } else {
+      detail.replaceChildren();
+      if (lostId) {
+        note.textContent = 'To zadanie nie jest już w tej sekcji.';
+        if (gone) {
+          const target = sectionFor(gone, next.sub);
+          goto.textContent = `Pokaż w: ${SECTION_TITLES[target]}`;
+          goto.onclick = () => { section = target; selectedId = gone.id; lostId = null; render(view!); };
+          goto.hidden = false;
+        }
+      } else note.textContent = 'Wybierz zadanie z listy.';
+    }
+    panes.dataset.detail = String(task !== undefined || lostId !== null);
+  }
+
+  /**
+   * Redraws the banner, sidebar counters, notifications, the list of
+   * the open section, the detail pane and the status.
    * Call: `render(view)`. Expects: a logged-in view.
-   * Output: none; open tasks on top, finished ones under
-   * "Zakończone (n)"; without tasks the reason (switching to CDC, CDC
+   * Output: none; without tasks the reason (switching to CDC, CDC
    * problem) is shown in the banner.
    */
   function render(next: InboxView): void {
@@ -179,19 +285,16 @@ export function mountInbox(call: Call): InboxScreen {
     const autosave = byId('autosave');
     autosave.textContent = next.autosave ?? '';
     autosave.hidden = !next.autosave;
-    byId('notifications-title').hidden = next.notifications.length === 0;
-    byId('notifications').replaceChildren(...next.notifications.map(notificationItem));
-    const ordered = displayOrder(next.tasks);
-    const done = ordered.filter(isFinished);
-    const active = document.activeElement?.matches('.reason, .result') ? document.activeElement : null;
-    const typingId = active ? (active.closest('.task') as HTMLElement | null)?.dataset.id : undefined;
-    const typingSel = active?.matches('.result') ? '.result' : '.reason';
-    byId('list').replaceChildren(...ordered.filter((t) => !isFinished(t)).map(item));
-    if (typingId) taskElement(typingId)?.querySelector<HTMLElement>(typingSel)?.focus(); // keep typing
-    byId('done-list').replaceChildren(...done.map(item));
-    const title = byId('done-title');
-    title.hidden = done.length === 0;
-    title.textContent = `Zakończone (${done.length})`;
+    reveal(next);
+    const visible = sectionTasks(section, next.tasks, next.sub);
+    renderSidebar(sectionCounts(next.tasks, next.sub));
+    byId('section-title').textContent = SECTION_TITLES[section];
+    const showNotes = section === 'nowe' && next.notifications.length > 0;
+    byId('notifications-title').hidden = !showNotes;
+    byId('notifications').replaceChildren(...(showNotes ? next.notifications.map(notificationItem) : []));
+    byId('rows').replaceChildren(...visible.map(row));
+    byId('rows-empty').hidden = visible.length > 0;
+    renderDetail(next, visible);
     setStatus(statusText(next), next.offline ? 'error' : 'info');
     flash.apply();
   }
@@ -206,29 +309,61 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   /**
-   * Finds the list element of a task.
+   * Finds the card of a task in the detail pane.
    * Call: `taskElement(id)`. Expects: a task id.
-   * Output: the element or undefined when it is not on the list.
+   * Output: the element or undefined when the task is not shown.
    */
   function taskElement(taskId: string): HTMLElement | undefined {
     return Array.from(document.querySelectorAll<HTMLElement>('.task')).find((el) => el.dataset.id === taskId);
   }
 
-  const flash = flasher(taskElement, '.task.flash');
+  /** The list row of a task (the flash goes there). */
+  const rowElement = (taskId: string): HTMLElement | undefined =>
+    Array.from(document.querySelectorAll<HTMLElement>('.row-task')).find((el) => el.dataset.id === taskId);
+
+  const flash = flasher(rowElement, '.row-task.flash');
 
   /**
-   * Draws attention to one task for 5 s and marks its notifications
-   * read (opening a task reads them; its flags stay).
+   * Shows a task that was asked for: opens its section, selects it and
+   * makes its row flash for 5 s; marks its notifications read (its
+   * flags stay).
    * Call: `highlight(id)` when the app was opened on a task.
-   * Expects: a task id; a task not on the list yet is highlighted
-   * when it appears (up to 15 s; the inbox is fetched at once).
+   * Expects: a task id; a task not on the list yet is shown when it
+   * appears (up to 15 s; the inbox is fetched at once).
    * Output: none.
    */
   function highlight(taskId: string): void {
+    focus = { id: taskId, until: Date.now() + 15_000 };
+    if (view) render(view);
     if (!flash.request(taskId)) refresh();
     opened(taskId);
   }
 
+  /**
+   * Opens a section of the sidebar.
+   * Call: `select(section)`. Output: none; the selection is cleared.
+   */
+  function select(next: SectionId): void {
+    section = next;
+    selectedId = null;
+    lostId = null;
+    if (view) render(view);
+  }
+
   byId('refresh').addEventListener('click', refresh);
-  return { render, refresh, highlight };
+  byId('rows').addEventListener('keydown', (e) => {
+    const key = (e as KeyboardEvent).key;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+    const mains = Array.from(byId('rows').querySelectorAll<HTMLElement>('.row-main'));
+    const at = mains.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    mains[Math.max(0, Math.min(mains.length - 1, at + (key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  });
+  byId('detail-back').addEventListener('click', () => {
+    selectedId = null;
+    lostId = null;
+    if (view) render(view);
+  });
+  return { render, refresh, highlight, select };
 }

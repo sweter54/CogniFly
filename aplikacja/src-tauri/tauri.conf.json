@@ -27,8 +27,8 @@
         "visible": false,
         "width": 900,
         "height": 720,
-        "minWidth": 640,
-        "minHeight": 560,
+        "minWidth": 420,
+        "minHeight": 480,
         "center": true
       }
     ],

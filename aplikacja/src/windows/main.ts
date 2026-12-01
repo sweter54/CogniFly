@@ -6,6 +6,7 @@ import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLogin } from './screens/login.js';
 import { mountReviewRequest } from './screens/review-request.js';
+import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
@@ -19,11 +20,11 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
  *
  * Call: `renderHeader(view)` on every view change.
  * Expects: main.html header markup.
- * Output: none; nav and logout show only when logged in; the
+ * Output: none; sidebar and logout show only when logged in; the
  * banner shows why work is stopped (logged in only).
  */
 function renderHeader(view: InboxView): void {
-  byId('nav').hidden = needsSetup(view);
+  byId('sidebar').hidden = needsSetup(view);
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const banner = byId('blocked');
@@ -60,12 +61,16 @@ function needsSetup(view: InboxView): boolean {
  *
  * Call: `showOnly('inbox')`.
  * Expects: sections `#screen-<name>`.
- * Output: none; the status line is cleared and the tab marked.
+ * Output: none; the status line is cleared and the sidebar item marked
+ * (the inbox marks its own section).
  */
 function showOnly(screen: Screen): void {
   for (const s of SCREENS) byId(`screen-${s}`).hidden = s !== screen;
-  for (const tab of Array.from(document.querySelectorAll<HTMLElement>('.tab'))) {
-    tab.dataset.active = String(tab.dataset.go === screen);
+  for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-go]'))) {
+    item.dataset.active = String(item.dataset.go === screen);
+  }
+  if (screen !== 'inbox') {
+    for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) item.dataset.active = 'false';
   }
   setStatus('');
 }
@@ -139,6 +144,12 @@ async function main(): Promise<void> {
   });
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-go]'))) {
     el.addEventListener('click', () => go(el.dataset.go as Screen));
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
+    el.addEventListener('click', () => {
+      go('inbox');
+      inbox.select(el.dataset.section as SectionId);
+    });
   }
   // Coming back from Claude or the browser: show changes at once instead of waiting for the next poll.
   window.addEventListener('focus', () => {
