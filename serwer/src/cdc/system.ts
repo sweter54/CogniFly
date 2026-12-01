@@ -3,7 +3,7 @@
 // Addresses are read at call time: `CDC_URL`, `CDC_INT_URL`, `AWS_REGION`.
 import type { Task } from '@cognifly/wspolne/api';
 import {
-  assertKnownState, CDC_TIMEOUT_MS, cdcClient, CdcError, refusalOf, type FetchFn, type NewTask,
+  assertKnownState, CDC_TIMEOUT_MS, cdcClient, CdcError, refusalOf, type CdcClient, type FetchFn, type NewTask,
 } from '@cognifly/wspolne/cdc';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { HttpBlad } from '../api/kontekst.js';
@@ -21,16 +21,37 @@ import { signedFetch, type Signer } from '../heartwood/klient.js';
 export async function createTask(
   k: { firma: string; token: string }, draft: NewTask, o: { fetchFn?: FetchFn } = {},
 ): Promise<Task> {
+  return personClient(k, o.fetchFn).create(draft);
+}
+
+/**
+ * Reads a task from CDC as the person.
+ *
+ * Call: `await readTask({ firma, token }, 'zad_…')`; `fetchFn` is for tests.
+ * Expects: the person's token; `CDC_URL` on `https`.
+ * Output: the task (CDC decides whether the person may see it).
+ * Throws: `CdcError` (404 when missing or invisible).
+ */
+export async function readTask(k: { firma: string; token: string }, id: string, o: { fetchFn?: FetchFn } = {}): Promise<Task> {
+  return personClient(k, o.fetchFn).task(id);
+}
+
+/**
+ * Builds the CDC client that acts as the person.
+ *
+ * Call: `personClient({ firma, token })`.
+ * Output: a client for the company on `CDC_URL`, host-checked.
+ */
+function personClient(k: { firma: string; token: string }, fetchFn?: FetchFn): CdcClient {
   const cdcUrl = process.env.CDC_URL ?? '';
-  const allowedHost = hostOf(cdcUrl);
-  return cdcClient({ cdcUrl, allowedHost, org: k.firma, token: async () => k.token, fetchFn: o.fetchFn }).create(draft);
+  return cdcClient({ cdcUrl, allowedHost: hostOf(cdcUrl), org: k.firma, token: async () => k.token, fetchFn });
 }
 
 /**
  * Creates a task in CDC as the system (connector, not a person).
  *
  * Call: `await createSystemTask(firma, draft)`; `fetch` and `sign` are for tests.
- * Expects: `CDC_INT_URL` (else `CDC_URL`), `https`; a draft that may name a
+ * Expects: `CDC_INT_URL` set and `https` (else it fails fast, `ADRES_CDC`); a draft that may name a
  * trusted `requester`.
  * Output: the task; a repeated `externalKey` gives the existing one.
  * Throws: `CdcError`: status 0 with `CDC_NIEDOSTEPNE` (network, timeout)
@@ -40,7 +61,7 @@ export async function createTask(
 export async function createSystemTask(
   org: string, draft: NewTask, o: { fetch?: typeof fetch; sign?: Signer } = {},
 ): Promise<Task> {
-  const base = (process.env.CDC_INT_URL || process.env.CDC_URL || '').replace(/\/+$/, '');
+  const base = (process.env.CDC_INT_URL ?? '').replace(/\/+$/, '');
   if (!base.startsWith('https://')) throw new CdcError(0, { code: 'ADRES_CDC' });
   const send = signedFetch({
     region: process.env.AWS_REGION ?? 'eu-central-1', sign: o.sign, fetch: withTimeout(o.fetch ?? fetch),

@@ -96,7 +96,8 @@ describe('POST /recenzje in mode cdc', () => {
     expect(await skrzynka('f-cdc', 'ania')).toEqual([]); // nothing in the old task table
   });
 
-  test('review_request_repeat_returns_same_task', async () => {
+  // An unpinned retry (e.g. after a timeout) creates a new task: known and deliberate, a PR can need several review rounds.
+  test('pinned_key_repeat_makes_cdc_return_the_same_task', async () => {
     rnd.fixed = true;
     const a = await zglos('f-cdc', { repo: 'o/r', pr: 4, recenzenci: ['ania'] });
     const b = await zglos('f-cdc', { repo: 'o/r', pr: 4, recenzenci: ['ania'] });

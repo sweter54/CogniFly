@@ -85,9 +85,15 @@ describe('createSystemTask (SigV4 /int)', () => {
     expect(e).toMatchObject({ powod: 'CDC_NIEZGODNE' });
   });
 
-  test('without an https address nothing is sent', async () => {
+  test('without CDC_INT_URL it fails fast with ADRES_CDC, even when CDC_URL is set', async () => {
     delete process.env.CDC_INT_URL;
-    process.env.CDC_URL = 'http://cdc.example.test';
+    const { fetchFn, calls } = fake(reply(201, task()));
+    await expect(createSystemTask('pilot', draft, { fetch: fetchFn as typeof fetch, sign })).rejects.toMatchObject({ code: 'ADRES_CDC' });
+    expect(calls).toHaveLength(0);
+  });
+
+  test('an http CDC_INT_URL sends nothing', async () => {
+    process.env.CDC_INT_URL = 'http://int.example.test';
     const { fetchFn, calls } = fake(reply(201, task()));
     await expect(createSystemTask('pilot', draft, { fetch: fetchFn as typeof fetch, sign })).rejects.toBeInstanceOf(CdcError);
     expect(calls).toHaveLength(0);
