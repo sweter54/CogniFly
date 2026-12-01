@@ -4,7 +4,7 @@ import { asHttpError, readTask } from '../cdc/system.js';
 import { tozsamosc } from '../dane/konfiguracja.js';
 import { pobierzZadanie } from '../dane/kolejka.js';
 import {
-  intClient, IntError, type IntClient, type WorkFilesResponse, type WorkRefTarget,
+  intClient, IntError, type CallOptions, type IntClient, type WorkFilesResponse, type WorkRefTarget,
 } from '../heartwood/klient.js';
 import { workIdOf } from '../heartwood/praca.js';
 import { HttpBlad, obiektJson, type Kontekst, type Odpowiedz } from './kontekst.js';
@@ -12,6 +12,16 @@ import { jestUczestnikiem, sprawdzId } from './zadania.js';
 
 /** CDC limit of the files routes (ms): API Gateway cuts a request at 29 s. */
 export const FILES_CDC_TIMEOUT_MS = 20_000;
+
+/** Total time of a files request (ms), under API Gateway's 29 s. */
+export const FILES_BUDGET_MS = 25_000;
+
+/** Polish texts of the local codes of these routes. */
+const KOMUNIKATY = {
+  PLIKI_WYLACZONE: 'Dodawanie odwołań do plików jest teraz wyłączone.',
+  PLIKI_NIEDOSTEPNE: 'Pliki zadania są chwilowo niedostępne. Spróbuj ponownie za chwilę.',
+  BRAK_PRACY: 'To zadanie nie ma jeszcze pracy na plikach. Najpierw zablokuj dla niego jakiś plik.',
+} as const;
 
 /** Prefix of the Heartwood work id of a task kept in CDC. */
 const CDC_WORK_PREFIX = 'cdc:';
@@ -64,29 +74,93 @@ function resolver(firma: string): Resolver {
 }
 
 /**
+ * Starts the shared time budget of one files request.
+ *
+ * Call: `const left = budget()` at the start of the request.
+ * Output: a function giving the milliseconds left of the 25 s budget.
+ */
+function budget(): () => number {
+  const end = Date.now() + FILES_BUDGET_MS;
+  return () => Math.max(0, end - Date.now());
+}
+
+/**
+ * Builds a local error of these routes with its Polish text.
+ *
+ * Call: `throw blad(503, 'PLIKI_NIEDOSTEPNE')`.
+ * Output: an `HttpBlad` with `komunikat`.
+ */
+function blad(status: number, kod: keyof typeof KOMUNIKATY): HttpBlad {
+  return new HttpBlad(status, kod, { komunikat: KOMUNIKATY[kod] });
+}
+
+/**
+ * Turns a failed Heartwood call into the API error.
+ *
+ * Call: `throw heartwoodBlad(e)`.
+ * Expects: any caught value (`IntError`, abort, network error).
+ * Output: 404 with reason `WORK` as `BRAK_PRACY`, other 404 as
+ * `NIE_ZNALEZIONO`, 400 as `ZLE_DANE`; everything else, including the
+ * deadline abort, as 503 `PLIKI_NIEDOSTEPNE`.
+ */
+function heartwoodBlad(e: unknown): HttpBlad {
+  if (e instanceof IntError && e.status === 404) {
+    return e.reason === 'WORK'
+      ? blad(404, 'BRAK_PRACY')
+      : new HttpBlad(404, 'NIE_ZNALEZIONO', { komunikat: komunikat({ kod: 'NIE_ZNALEZIONO' }) });
+  }
+  if (e instanceof IntError && e.status === 400) return new HttpBlad(400, 'ZLE_DANE');
+  return blad(503, 'PLIKI_NIEDOSTEPNE');
+}
+
+/**
+ * Runs a Heartwood call within what is left of the request budget.
+ *
+ * Call: `await zHeartwood(left, (o) => klient.getWorkFiles(f, w, o))`.
+ * Expects: the budget from `budget()`.
+ * Output: the call's result; the call gets a signal that aborts when the
+ * budget ends. Failures come out as `heartwoodBlad` says.
+ */
+async function zHeartwood<T>(left: () => number, call: (o: CallOptions) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), left());
+  try {
+    return await call({ signal: controller.signal });
+  } catch (e) {
+    throw heartwoodBlad(e);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Checks that the caller sees a task and names its Heartwood work.
  *
- * Call: `await dostepDoPracy(k, id, tryb)`.
- * Expects: the company's mode; in `cdc` the caller's token is used.
- * Output: `cdc:<id>` in `cdc` (the task is read from CDC as the person
- * within 20 s; any CDC refusal comes out as the equal `HttpBlad`);
- * `cognifly:<id>` otherwise (candidate, owner or acceptor only).
+ * Call: `await dostepDoPracy(k, id, tryb, left)`.
+ * Expects: the company's mode and the budget; in `cdc` the caller's token
+ * is used.
+ * Output: the validated task id and its work: `cdc:<id>` in `cdc` (the
+ * task is read from CDC as the person within min(20 s, budget left); any
+ * CDC refusal comes out as the equal `HttpBlad`); `cognifly:<id>`
+ * otherwise (candidate, owner or acceptor only).
  * Throws: 404 `NIE_ZNALEZIONO`, 403 `BRAK_DOSTEPU`, and CDC refusals.
  */
-async function dostepDoPracy(k: Kontekst, id: string | undefined, tryb: TaskMode): Promise<string> {
+async function dostepDoPracy(
+  k: Kontekst, id: string | undefined, tryb: TaskMode, left: () => number,
+): Promise<{ zadanie: string; praca: string }> {
   const zadanie = sprawdzId(id);
   if (tryb === 'cdc') {
     try {
-      await readTask(k, zadanie, { timeoutMs: FILES_CDC_TIMEOUT_MS });
+      await readTask(k, zadanie, { timeoutMs: Math.min(FILES_CDC_TIMEOUT_MS, left()) });
     } catch (e) {
       throw asHttpError(e);
     }
-    return `${CDC_WORK_PREFIX}${zadanie}`;
+    return { zadanie, praca: `${CDC_WORK_PREFIX}${zadanie}` };
   }
   const stare = await pobierzZadanie(k.firma, zadanie);
   if (!stare) throw new HttpBlad(404, 'NIE_ZNALEZIONO');
   if (!jestUczestnikiem(stare, k.osoba)) throw new HttpBlad(403, 'BRAK_DOSTEPU');
-  return workIdOf(stare.id);
+  return { zadanie, praca: workIdOf(stare.id) };
 }
 
 /**
@@ -122,19 +196,22 @@ async function ksztaltPlikow(k: Kontekst, osoba: Resolver, r: WorkFilesResponse)
  * `cdc:<id>` (Heartwood part only; several lockers are possible), adds
  * `odwolania[]` (`{przestrzen, sciezka, seq, usuniete, kiedy}`) and gives
  * `pisze: null`, `zamkniete: false` (CogniFly no longer sets the writer).
+ * The whole request has 25 s: CDC gets at most 20 s, Heartwood what is
+ * left (an aborted or failed Heartwood call is 503 `PLIKI_NIEDOSTEPNE`).
  * Throws: 404 `NIE_ZNALEZIONO`, 403 `BRAK_DOSTEPU`, 503 `PLIKI_WYLACZONE`,
- * and in `cdc` the CDC refusals (`CDC_NIEDOSTEPNE` after 20 s, ...).
+ * 503 `PLIKI_NIEDOSTEPNE`, and in `cdc` the CDC refusals
+ * (`CDC_NIEDOSTEPNE` after 20 s, ...).
  */
 export async function pliki(
   k: Kontekst, id: string | undefined, klient: IntClient | null,
 ): Promise<Odpowiedz> {
+  const left = budget();
   const tryb = await taskMode(k.firma);
-  const praca = await dostepDoPracy(k, id, tryb);
+  const { zadanie, praca } = await dostepDoPracy(k, id, tryb, left);
   if (!klient) throw new HttpBlad(503, 'PLIKI_WYLACZONE');
-  const r = await klient.getWorkFiles(k.firma, praca);
+  const r = await zHeartwood(left, (o) => klient.getWorkFiles(k.firma, praca, o));
   const osoba = resolver(k.firma);
   const { blokady, zmiany, odwolania } = await ksztaltPlikow(k, osoba, r);
-  const zadanie = sprawdzId(id);
   if (tryb === 'cdc') {
     return { status: 200, body: { zadanie, pisze: null, zamkniete: false, blokady, zmiany, odwolania } };
   }
@@ -163,44 +240,38 @@ function celOdwolania(k: Kontekst, surowe: string | null | undefined): { cel: Wo
 }
 
 /**
- * Turns a failed Heartwood reference call into the API error.
- *
- * Call: `throw heartwoodBlad(e)`.
- * Expects: any caught value.
- * Output: 404 (no such work or file) as `NIE_ZNALEZIONO`, 400 (too
- * many references) as `ZLE_DANE`; anything else unchanged.
- */
-function heartwoodBlad(e: unknown): unknown {
-  if (!(e instanceof IntError)) return e;
-  if (e.status === 404) return new HttpBlad(404, 'NIE_ZNALEZIONO', { komunikat: komunikat({ kod: 'NIE_ZNALEZIONO' }) });
-  if (e.status === 400) return new HttpBlad(400, 'ZLE_DANE');
-  return e;
-}
-
-/**
  * POST /zadania/{id}/pliki: adds or removes a file reference of a task.
  *
  * Call: `await plikiZmien(kontekst, id, surowaTresc, klientHeartwood())`.
  * Expects: `{space, path, usun?}` (see `celOdwolania`) from a person who
  * sees the task (as in `pliki`); a Heartwood client (else 503).
+ * In mode `cdc` the route is closed (503 `PLIKI_WYLACZONE`, before any
+ * CDC or Heartwood call) unless the env `PLIKI_ODWOLANIA` is `1`, read at
+ * call time. Reason: Heartwood's `/int` refs routes check no rights, so
+ * any person who sees the task could name a `ws:` file they cannot read
+ * (404 vs 204 tells whether it exists) and show it to the other
+ * participants. Open it only once Heartwood can act as the person.
  * Output: 200 `{zadanie, space, path, usunieto}` after
  * `PUT|DELETE /int/orgs/{org}/work/<work>/refs` (`cdc:<id>` in `cdc`,
- * `cognifly:<id>` in `stare`). CogniFly never sets the writer.
+ * `cognifly:<id>` in `stare`). CogniFly never sets the writer. Heartwood
+ * (not CogniFly) creates the work `cdc:<id>` at the first lock; before
+ * that a reference gets 404 `BRAK_PRACY`.
  * Throws: 503 `PRZERWA` in mode `przerwa`, 400 `ZLE_DANE`, 404
- * `NIE_ZNALEZIONO`, 503 `PLIKI_WYLACZONE`, and the errors of `pliki`.
+ * `NIE_ZNALEZIONO` or `BRAK_PRACY`, 503 `PLIKI_WYLACZONE`, 503
+ * `PLIKI_NIEDOSTEPNE`, and the errors of `pliki`.
  */
 export async function plikiZmien(
   k: Kontekst, id: string | undefined, surowe: string | null | undefined, klient: IntClient | null,
 ): Promise<Odpowiedz> {
+  const left = budget();
   const tryb = await taskMode(k.firma);
   if (tryb === 'przerwa') throw new HttpBlad(503, 'PRZERWA', { komunikat: komunikat({ kod: 'PRZERWA' }) });
+  if (tryb === 'cdc' && process.env.PLIKI_ODWOLANIA !== '1') throw blad(503, 'PLIKI_WYLACZONE');
   const { cel, usun } = celOdwolania(k, surowe);
-  const praca = await dostepDoPracy(k, id, tryb);
+  const { zadanie, praca } = await dostepDoPracy(k, id, tryb, left);
   if (!klient) throw new HttpBlad(503, 'PLIKI_WYLACZONE');
-  try {
-    await (usun ? klient.deleteWorkRef : klient.putWorkRef).call(klient, k.firma, praca, cel);
-  } catch (e) {
-    throw heartwoodBlad(e);
-  }
-  return { status: 200, body: { zadanie: sprawdzId(id), space: cel.space, path: cel.path, usunieto: usun } };
+  await zHeartwood(left, (o) => (
+    usun ? klient.deleteWorkRef(k.firma, praca, cel, o) : klient.putWorkRef(k.firma, praca, cel, o)
+  ));
+  return { status: 200, body: { zadanie, space: cel.space, path: cel.path, usunieto: usun } };
 }

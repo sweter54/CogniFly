@@ -38,6 +38,18 @@ describe('intClient', () => {
     expect(err).toMatchObject({ code: 'BUSY', status: 409 });
   });
 
+  it('keeps the reason of the error body', async () => {
+    const { c } = setup(new Response('{"code":"NOT_FOUND","reason":"WORK"}', { status: 404 }));
+    await expect(c.putWorkRef('o', 'w', { space: 'ws:a', path: 'x' })).rejects.toMatchObject({ code: 'NOT_FOUND', reason: 'WORK', status: 404 });
+  });
+
+  it('passes an abort signal to the request', async () => {
+    const { c, fetch } = setup(new Response('{"writer":null,"closed":false,"locks":[],"hiddenLocks":0,"versions":[]}', { status: 200 }));
+    const signal = new AbortController().signal;
+    await c.getWorkFiles('o', 'w', { signal });
+    expect((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].signal).toBe(signal);
+  });
+
   it('falls back to HTTP_<status>', async () => {
     const { c } = setup(new Response('oops', { status: 500 }));
     await expect(c.putOrg('o', 'N')).rejects.toMatchObject({ code: 'HTTP_500', status: 500 });

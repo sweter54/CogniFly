@@ -46,7 +46,8 @@ const work = (over: Record<string, unknown> = {}) => ({
   writer: null, closed: false, locks: [], hiddenLocks: 0, versions: [], refs: [], hiddenRefs: 0, ...over,
 });
 
-const cdc = { mode: 'ok' as 'ok' | 'invisible' | 'forbidden' | 'hang' };
+const cdc = { mode: 'ok' as 'ok' | 'invisible' | 'forbidden' | 'hang' | 'slow' };
+const SIGNAL = { signal: expect.any(AbortSignal) };
 const seen: { url: string; method: string; auth: string }[] = [];
 
 beforeEach(() => {
@@ -56,6 +57,7 @@ beforeEach(() => {
   hw.client.putWorkRef = vi.fn(async () => undefined);
   hw.client.deleteWorkRef = vi.fn(async () => undefined);
   process.env.CDC_URL = 'https://cdc.example.test';
+  process.env.PLIKI_ODWOLANIA = '1';
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     seen.push({ url, method: String(init.method), auth: (init.headers as Record<string, string>).Authorization! });
     if (cdc.mode === 'hang') {
@@ -65,10 +67,13 @@ beforeEach(() => {
     if (cdc.mode === 'forbidden') return Promise.resolve(new Response('{"code":"NO_ACCESS"}', { status: 403 }));
     const task = { id: ID, org: 'f-cdc', title: 'T', description: '', state: 'w_trakcie', version: 3,
       candidates: ['sub-ania'], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' };
-    return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+    const answer = new Response(JSON.stringify(task), { status: 200 });
+    return cdc.mode === 'slow' ? new Promise((resolve) => setTimeout(() => resolve(answer), 15_000)) : Promise.resolve(answer);
   });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); delete process.env.CDC_URL; });
+afterEach(() => {
+  vi.useRealTimers(); vi.unstubAllGlobals(); delete process.env.CDC_URL; delete process.env.PLIKI_ODWOLANIA;
+});
 
 async function wywolaj(routeKey: string, firma: string, body?: unknown, osoba = 'ania') {
   const r = await handler({
@@ -91,7 +96,7 @@ describe('GET /zadania/{id}/pliki in mode cdc', () => {
     }));
     const r = await get('f-cdc');
     expect(seen).toEqual([{ url: `https://cdc.example.test/orgs/f-cdc/tasks/${ID}`, method: 'GET', auth: 'Bearer jwt-ania' }]);
-    expect(hw.client.getWorkFiles).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`);
+    expect(hw.client.getWorkFiles).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`, SIGNAL);
     expect(r).toEqual({ status: 200, body: {
       zadanie: ID, pisze: null, zamkniete: false,
       blokady: [{ przestrzen: 'ws:w', sciezka: 'a.docx', folder: false, kto: 'ania', kiedy: '2026-12-01T10:00:00Z' }],
@@ -119,8 +124,9 @@ describe('GET /zadania/{id}/pliki in mode cdc', () => {
       expect(hw.client.getWorkFiles).not.toHaveBeenCalled();
     });
 
-  test('cdc_timeout_is_504_cdc_niedostepne_after_20s', async () => {
-    // The plan names it 504; the shared `asHttpError` maps CDC_NIEDOSTEPNE to 503.
+  test('cdc_timeout_is_503_cdc_niedostepne_after_20s', async () => {
+    // Plan name: cdc_timeout_is_504_cdc_niedostepne_after_20s; the shared
+    // `asHttpError` maps CDC_NIEDOSTEPNE to 503 (the spec has no 504).
     // Called without the handler: its DynamoDB lookups need real timers.
     vi.useFakeTimers();
     cdc.mode = 'hang';
@@ -146,7 +152,7 @@ describe('POST /zadania/{id}/pliki in mode cdc', () => {
     cdc.mode = 'ok';
     const ok = await post('f-cdc', { space: 'ws:w', path: 'a.docx' });
     expect(ok).toEqual({ status: 200, body: { zadanie: ID, space: 'ws:w', path: 'a.docx', usunieto: false } });
-    expect(hw.client.putWorkRef).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`, { space: 'ws:w', path: 'a.docx' });
+    expect(hw.client.putWorkRef).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`, { space: 'ws:w', path: 'a.docx' }, SIGNAL);
     expect(seen.at(-1)).toMatchObject({ method: 'GET', auth: 'Bearer jwt-ania' });
   });
 
@@ -154,7 +160,7 @@ describe('POST /zadania/{id}/pliki in mode cdc', () => {
     const r = await post('f-cdc', { space: 'user:sub-ania', path: 'notatki.txt', usun: true });
     expect(r.status).toBe(200);
     expect(r.body.usunieto).toBe(true);
-    expect(hw.client.deleteWorkRef).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`, { space: 'user:sub-ania', path: 'notatki.txt' });
+    expect(hw.client.deleteWorkRef).toHaveBeenCalledWith('f-cdc', `cdc:${ID}`, { space: 'user:sub-ania', path: 'notatki.txt' }, SIGNAL);
     expect(hw.client.putWorkRef).not.toHaveBeenCalled();
   });
 
@@ -174,11 +180,73 @@ describe('POST /zadania/{id}/pliki in mode cdc', () => {
     expect(await post('f-cdc', { space: 'ws:w', path: 'a' })).toMatchObject({ status: 404, body: { kod: 'NIE_ZNALEZIONO' } });
   });
 
+  test('a Heartwood 404 for an unknown work is BRAK_PRACY, not NIE_ZNALEZIONO', async () => {
+    const { IntError } = await import('../../src/heartwood/klient.js');
+    hw.client.putWorkRef = vi.fn(async () => { throw new IntError(404, 'NOT_FOUND', 'WORK'); });
+    const r = await post('f-cdc', { space: 'ws:w', path: 'a' });
+    expect(r.status).toBe(404);
+    expect(r.body.kod).toBe('BRAK_PRACY');
+    expect(r.body.komunikat).toMatch(/zablokuj/i);
+  });
+
   test('never_sets_writer', async () => {
     await get('f-cdc');
     await post('f-cdc', { space: 'ws:w', path: 'a' });
     await post('f-cdc', { space: 'ws:w', path: 'a', usun: true });
     expect(hw.client.putWork).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST in mode cdc is closed unless PLIKI_ODWOLANIA=1', () => {
+  test.each([[undefined], ['0'], ['true'], ['']])('flag %j: 503 PLIKI_WYLACZONE, no CDC and no Heartwood call', async (flag) => {
+    if (flag === undefined) delete process.env.PLIKI_ODWOLANIA; else process.env.PLIKI_ODWOLANIA = flag;
+    const r = await post('f-cdc', { space: 'ws:w', path: 'a.docx' });
+    expect(r.status).toBe(503);
+    expect(r.body.kod).toBe('PLIKI_WYLACZONE');
+    expect(seen).toEqual([]);
+    expect(hw.client.putWorkRef).not.toHaveBeenCalled();
+    expect(hw.client.deleteWorkRef).not.toHaveBeenCalled();
+  });
+
+  test('GET is not affected by the flag', async () => {
+    delete process.env.PLIKI_ODWOLANIA;
+    expect((await get('f-cdc')).status).toBe(200);
+  });
+});
+
+describe('shared 25 s deadline of the files routes', () => {
+  const ania = { sub: 'sub-ania', firma: 'f-cdc', osoba: 'ania', token: 'jwt-ania' };
+  /** A Heartwood call that only ends when its signal aborts. */
+  const hang = vi.fn((...args: unknown[]) => {
+    const { signal } = args.at(-1) as { signal: AbortSignal };
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  });
+
+  test.each(['GET', 'POST'] as const)('%s: CDC takes 15 s, Heartwood hangs -> 503 PLIKI_NIEDOSTEPNE at 25 s in total', async (m) => {
+    const { pliki, plikiZmien } = await import('../../src/api/pliki.js');
+    vi.useFakeTimers();
+    cdc.mode = 'slow';
+    hw.client.getWorkFiles = hang as never;
+    hw.client.putWorkRef = hang as never;
+    let r: unknown;
+    const call = m === 'GET'
+      ? pliki(ania, ID, hw.client as never)
+      : plikiZmien(ania, ID, JSON.stringify({ space: 'ws:w', path: 'a' }), hw.client as never);
+    const pending = call.catch((e: unknown) => { r = e; });
+    await vi.advanceTimersByTimeAsync(24_900);
+    expect(r).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    await pending;
+    expect(r).toMatchObject({ status: 503, kod: 'PLIKI_NIEDOSTEPNE' });
+    expect((r as { dodatkowe: { komunikat: string } }).dodatkowe.komunikat).toMatch(/plik/i);
+  });
+
+  test.each([['GET'], ['POST']])('%s: a Heartwood server error is 503 PLIKI_NIEDOSTEPNE, not 500', async (m) => {
+    const { IntError } = await import('../../src/heartwood/klient.js');
+    hw.client.getWorkFiles = vi.fn(async () => { throw new IntError(500, 'HTTP_500'); });
+    hw.client.putWorkRef = vi.fn(async () => { throw new IntError(500, 'HTTP_500'); });
+    const r = m === 'GET' ? await get('f-cdc') : await post('f-cdc', { space: 'ws:w', path: 'a' });
+    expect(r).toMatchObject({ status: 503, body: { kod: 'PLIKI_NIEDOSTEPNE' } });
   });
 });
 
@@ -197,7 +265,7 @@ describe('other modes', () => {
       requestContext: { authorizer: { jwt: { claims: claimsFor('sub-ania') } } },
     });
     expect(r.statusCode).toBe(200);
-    expect(hw.client.getWorkFiles).toHaveBeenCalledWith('f-stare', `cognifly:${z.id}`);
+    expect(hw.client.getWorkFiles).toHaveBeenCalledWith('f-stare', `cognifly:${z.id}`, SIGNAL);
     expect(JSON.parse(r.body)).not.toHaveProperty('odwolania');
     expect(seen).toEqual([]);
   });

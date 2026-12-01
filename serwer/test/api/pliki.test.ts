@@ -39,7 +39,7 @@ describe('GET /zadania/{id}/pliki', () => {
       versions: [ver('ws:w', 'sub-bartek', 7), ver('ws:w', 'sub-nieznany', 8)],
     }));
     const r = await pliki(kto('ania'), id, c);
-    expect(c.getWorkFiles).toHaveBeenCalledWith('f1', `cognifly:${id}`);
+    expect(c.getWorkFiles).toHaveBeenCalledWith('f1', `cognifly:${id}`, { signal: expect.any(AbortSignal) });
     expect(r.body).toEqual({
       zadanie: id, pisze: 'ania', zamkniete: false,
       blokady: [{ przestrzen: 'ws:w', sciezka: 'a.txt', folder: false, kto: 'ania', kiedy: '2026-01-01T00:00:00Z' }],
