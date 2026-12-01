@@ -95,7 +95,10 @@ async function main(): Promise<void> {
   const inbox = mountInbox(call);
   const files = mountFiles(call);
   mountLayout();
-  const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'));
+  const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'), () => {
+    login.reset();
+    go('login'); // still logged in: "Anuluj" comes back, the old session ends only when the new code is confirmed
+  });
 
   /**
    * Sets what surrounds the screen: the sidebar and the inbox give way
@@ -118,6 +121,8 @@ async function main(): Promise<void> {
     const banner = byId('blocked'); // the panel already says why work is stopped
     banner.hidden = !view.loggedIn || !view.blocked || (panel && link.message === view.blocked);
     renderCompanies(rows);
+    const changing = view.loggedIn && view.workFolder !== ''; // login shown for another account: it can be cancelled
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.hidden = !changing;
     if (needsLicenceCheck(current === 'settings' || panel, view.companies, view.licences)) checkCompanies(false);
   }
 
@@ -219,6 +224,7 @@ async function main(): Promise<void> {
   window.addEventListener('focus', () => {
     if (current === 'inbox') inbox.refresh();
   });
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.addEventListener('click', () => go('inbox'));
   byId('company-refresh').addEventListener('click', () => checkCompanies(true));
   byId('nolink-retry').addEventListener('click', () => {
     checkCompanies(true);

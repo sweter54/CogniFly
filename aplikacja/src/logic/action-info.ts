@@ -26,12 +26,14 @@ export const NEW_THREAD_HINT = 'Zacznij od nowa, bez poprzedniego wątku';
  *
  * Call: `acceptorFirst(task, sub)`.
  * Expects: the task and the person's CDC `sub` (null when unknown).
- * Output: true when the person asked for the task and also works on it:
- * the default acceptor is the requester, who may not accept their own
- * work, so a first send without a name would only be refused.
+ * Output: true when the task has no requester or the person is the
+ * requester: the default acceptor is the requester, who may not accept
+ * their own work (and a missing one is no one), so a send without a
+ * name would only be refused. False when someone else requested it:
+ * the default (the requester) works, naming another person is optional.
  */
 export function acceptorFirst(task: Task, sub: string | null): boolean {
-  return sub !== null && task.requester === sub && task.ownerSub === sub;
+  return task.requester === undefined || task.requester === sub;
 }
 
 /**

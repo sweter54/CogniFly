@@ -62,7 +62,7 @@
             zadanie albo eskalacja. Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
           <form id="email-form" novalidate>
             <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
-            <div class="actions"><button type="submit">Wyślij kod</button></div>
+            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Wyślij kod</button></div>
           </form>
         </div>
 
@@ -73,6 +73,7 @@
           <form id="code-form" novalidate>
             <label>Kod <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
             <div class="actions">
+              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
               <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
               <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
               <button type="submit">Zaloguj</button>
@@ -211,6 +212,7 @@
         </dl>
         <div class="actions start"><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
         <h2>Firmy</h2>
+        <p class="hint">Wybrać można firmę gotową: z aktywną licencją i zadaniami już w CDC. Pozostałe są przygaszone, z powodem.</p>
         <div id="company-list" class="company-list"></div>
         <div class="actions start"><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <h2>Folder pracy</h2>

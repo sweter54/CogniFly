@@ -8,17 +8,17 @@ const task = (over: Partial<Task>): Task => ({
 });
 
 describe('acceptorFirst', () => {
-  it('asks_for_the_acceptor_at_once_when_i_am_the_requester_and_the_worker', () => {
+  it('must_name_the_acceptor_when_i_am_the_requester_and_the_worker', () => {
     expect(acceptorFirst(task({ ownerSub: 'me', requester: 'me' }), 'me')).toBe(true);
+  });
+
+  it('must_name_the_acceptor_when_the_task_has_no_requester', () => {
+    expect(acceptorFirst(task({ ownerSub: 'me' }), 'me')).toBe(true);
+    expect(acceptorFirst(task({ ownerSub: 'me' }), null)).toBe(true);
   });
 
   it('lets_the_server_pick_when_someone_else_requested_the_task', () => {
     expect(acceptorFirst(task({ ownerSub: 'me', requester: 'other' }), 'me')).toBe(false);
-    expect(acceptorFirst(task({ ownerSub: 'me' }), 'me')).toBe(false);
-  });
-
-  it('never_asks_without_a_known_person', () => {
-    expect(acceptorFirst(task({ ownerSub: 'me', requester: 'me' }), null)).toBe(false);
   });
 });
 

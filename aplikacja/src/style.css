@@ -223,3 +223,4 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .companies .company-person { grid-column: 1; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .companies .company-status { grid-column: 1; font-size: .85rem; overflow-wrap: anywhere; }
 .companies li button { grid-column: 2; grid-row: 1 / span 3; padding: 4px 12px; font-size: .85rem; }
+.companies li[data-ready="false"]:not([data-active="true"]) { opacity: .6; }

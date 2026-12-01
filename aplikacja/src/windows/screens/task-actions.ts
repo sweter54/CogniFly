@@ -302,15 +302,15 @@ function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
 /**
  * Fills a select with company people that have a `sub`.
  *
- * Call: `fillPeople(select, ctx, picked, skip)`.
+ * Call: `fillPeople(select, ctx, picked, skip, empty?)`.
  * Expects: `skip` = a `sub` to leave out (me), or null.
  * Output: none; options are text (names are data), `picked` stays
  * selected.
  */
-function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[], skip: string | null): void {
+function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[], skip: string | null, empty = 'Wybierz osobę…'): void {
   void ctx.people().then((list) => {
     const options = list.filter((p) => p.sub && p.sub !== skip).map((p) => new Option(p.osoba, p.sub, false, picked.includes(p.sub!)));
-    select.replaceChildren(...(select.multiple ? [] : [new Option('Wybierz osobę…', '')]), ...options);
+    select.replaceChildren(...(select.multiple ? [] : [new Option(empty, '')]), ...options);
   }).catch(() => dialogError('Nie udało się pobrać listy osób. Zamknij okno i spróbuj ponownie.'));
 }
 
@@ -318,10 +318,11 @@ function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[
  * Wires "Oddaj do akceptacji": optional "Wynik", then the acceptor.
  *
  * Call: `submitForm(form, task, draft, ctx, close)`.
- * Output: none; the first send goes without an acceptor (CDC picks
- * the default); on `ZLY_AKCEPTUJACY` the person picker appears and
- * the next send names the chosen person (the controller does not
- * send the same result twice).
+ * Output: none; the person list is always shown. Without a choice the
+ * send goes without an acceptor (CDC picks the requester); when that
+ * cannot work (no requester, or the person is the requester) a choice is
+ * required, and so after `ZLY_AKCEPTUJACY` (the controller does not send
+ * the same result twice).
  */
 function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
   const text = byId<HTMLTextAreaElement>('dlg-text');
@@ -333,13 +334,13 @@ function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   text.required = false;
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
-  row.hidden = !draft.askAcceptor;
-  if (draft.askAcceptor) fillPeople(select, ctx, draft.picked, ctx.sub);
+  row.hidden = false; // the list is always there: the default (the requester) is only the first entry when it can accept
+  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: zlecający');
   select.onchange = () => (draft.picked = select.value ? [select.value] : []);
   byId<HTMLButtonElement>('dlg-send').textContent = 'Oddaj do akceptacji';
   form.onsubmit = (e) => {
     e.preventDefault();
-    const acceptor = draft.askAcceptor ? draft.picked[0] : undefined;
+    const acceptor = draft.picked[0];
     if (draft.askAcceptor && !acceptor) return dialogError('Wybierz, kto ma zaakceptować.');
     void sendSubmit(task, draft, ctx, close, acceptor);
   };
