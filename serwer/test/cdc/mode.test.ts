@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
-import { retiredRoutes, taskMode } from '../../src/cdc/mode.js';
+import { modeParameterName, retiredRoutes, taskMode } from '../../src/cdc/mode.js';
 
 const ssm = mockClient(SSMClient);
 const name = (firma: string) => `/cognifly/dev/zadania-w-cdc/${firma}`;
@@ -81,5 +81,13 @@ describe('retiredRoutes', () => {
       'POST /zadania/{id}/odrzuc', 'POST /zadania/{id}/przekaz', 'POST /zadania/{id}/stan',
       'POST /zadania/{id}/usun', 'POST /zadania/{id}/watek',
     ]);
+  });
+});
+
+describe('modeParameterName', () => {
+  test('builds_the_per_company_parameter_and_refuses_unsafe_input', () => {
+    expect(modeParameterName('test', 'pilot')).toBe('/cognifly/test/zadania-w-cdc/pilot');
+    expect(modeParameterName('', 'pilot')).toBeNull();
+    expect(modeParameterName('test', '../x')).toBeNull();
   });
 });

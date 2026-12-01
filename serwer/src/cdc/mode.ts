@@ -60,6 +60,19 @@ async function readMode(name: string): Promise<TaskMode> {
 }
 
 /**
+ * Name of the SSM parameter that holds a company's mode.
+ *
+ * Call: `modeParameterName('test', 'pilot')`.
+ * Expects: a stage name and a company id.
+ * Output: `/cognifly/test/zadania-w-cdc/pilot`; null when the stage is
+ * empty or the company id is not one safe path segment.
+ */
+export function modeParameterName(etap: string, firma: string): string | null {
+  if (etap === '' || !SAFE_SEGMENT.test(firma)) return null;
+  return `/cognifly/${etap}/zadania-w-cdc/${firma}`;
+}
+
+/**
  * Mode of a company's tasks.
  *
  * Call: `await taskMode('pilot')` (tests pass `now`, epoch ms).
@@ -72,12 +85,12 @@ async function readMode(name: string): Promise<TaskMode> {
  * with an older value known, that value is kept instead.
  */
 export async function taskMode(firma: string, now: number = Date.now()): Promise<TaskMode> {
-  const etap = process.env.COGNIFLY_ETAP ?? '';
-  if (etap === '' || !SAFE_SEGMENT.test(firma)) return 'stare';
+  const name = modeParameterName(process.env.COGNIFLY_ETAP ?? '', firma);
+  if (name === null) return 'stare';
   const known = cache.get(firma);
   if (known && now - known.at <= CACHE_MS) return known.mode;
   try {
-    const mode = await readMode(`/cognifly/${etap}/zadania-w-cdc/${firma}`);
+    const mode = await readMode(name);
     cache.set(firma, { mode, at: now });
     return mode;
   } catch (e) {

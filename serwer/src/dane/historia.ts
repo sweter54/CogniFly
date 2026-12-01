@@ -54,6 +54,32 @@ export async function oznaczOpublikowane(z: Zdarzenie): Promise<void> {
   }));
 }
 
+/**
+ * History entries a replay has to publish.
+ *
+ * Call: `await nieopublikowane('pilot', new Date('2026-12-01T10:00:00Z'))`.
+ * Expects: a company id and the earliest event time.
+ * Output: events at or after `od` whose entry has an explicit
+ * `opublikowano: false`, oldest first; entries without the field (mode
+ * `stare`) and published ones are left out. Reads all pages.
+ */
+export async function nieopublikowane(firma: string, od: Date): Promise<Zdarzenie[]> {
+  const wynik: Zdarzenie[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await klient().send(new QueryCommand({
+      TableName: nazwaTabeli(),
+      KeyConditionExpression: 'pk = :pk AND sk >= :od',
+      FilterExpression: 'opublikowano = :nie',
+      ExpressionAttributeValues: { ':pk': pkHist(firma), ':od': od.toISOString(), ':nie': false },
+      ScanIndexForward: true, ExclusiveStartKey: start,
+    }));
+    for (const it of r.Items ?? []) wynik.push(it.zdarzenie as Zdarzenie);
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return wynik;
+}
+
 /** Zdarzenia firmy w [od, doCzasu], malejąco po czasie, maks. 200. */
 export async function historia(
   firma: string,

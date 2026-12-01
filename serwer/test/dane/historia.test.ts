@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, describe, expect, test } from 'vitest';
 import { idZdarzenia, type Zdarzenie } from '@cognifly/wspolne';
 import { ustawTabeleTestowa } from './pomocnik.js';
-import { zapiszZdarzenie, historia } from '../../src/dane/historia.js';
+import { zapiszZdarzenie, historia, nieopublikowane, oznaczOpublikowane } from '../../src/dane/historia.js';
 
 const tabela = ustawTabeleTestowa('cognifly-test-historia');
 beforeAll(() => tabela.utworz());
@@ -54,5 +54,25 @@ describe('historia', () => {
     const dni = ((r.Item!.wygasa as number) * 1000 - Date.now()) / 86400_000;
     expect(dni).toBeGreaterThan(89);
     expect(dni).toBeLessThan(91);
+  });
+});
+
+describe('nieopublikowane', () => {
+  test('returns_only_explicit_false_from_the_time_oldest_first', async () => {
+    const t = Date.now();
+    const mk = (k: string, dt: number): Zdarzenie => ({ ...z, id: idZdarzenia('github', k), firma: 'f3', czas: new Date(t + dt).toISOString() });
+    const bezPola = mk('bez-pola', 1000);
+    const pierwsze = mk('pierwsze', 2000);
+    const drugie = mk('drugie', 3000);
+    const opublikowane = mk('opublikowane', 4000);
+    const stare = mk('stare', -3_600_000);
+    await zapiszZdarzenie(bezPola);
+    await zapiszZdarzenie(drugie, 90, false);
+    await zapiszZdarzenie(pierwsze, 90, false);
+    await zapiszZdarzenie(opublikowane, 90, false);
+    await zapiszZdarzenie(stare, 90, false);
+    await oznaczOpublikowane(opublikowane);
+    const wynik = await nieopublikowane('f3', new Date(t));
+    expect(wynik.map((e) => e.id)).toEqual([pierwsze.id, drugie.id]);
   });
 });
