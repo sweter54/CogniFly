@@ -256,7 +256,7 @@ function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   text.required = true;
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
-  byId<HTMLButtonElement>('dlg-send').textContent = fix ? 'Odeślij do poprawy' : 'Oddaj zadanie';
+  byId<HTMLButtonElement>('dlg-send').textContent = fix ? 'Odeślij do poprawy' : 'Zwróć jako wolne';
   form.onsubmit = (e) => {
     e.preventDefault();
     const reason = text.value;
@@ -264,7 +264,7 @@ function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
       if (fix) await ctx.call('task.sendBack', { id: task.id, reason });
       else await ctx.call('task.release', { id: task.id, note: reason });
       close();
-      return { text: fix ? 'Odesłano do poprawy.' : 'Zadanie oddane.', kind: 'ok' };
+      return { text: fix ? 'Odesłano do poprawy.' : 'Zwrócono jako wolne.', kind: 'ok' };
     });
   };
 }

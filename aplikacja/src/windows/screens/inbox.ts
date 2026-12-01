@@ -104,7 +104,11 @@ export function mountInbox(call: Call): InboxScreen {
       const outcome = await action();
       const next = await call('inbox.refresh', {});
       const task = shownId ? next.tasks.find((t) => t.id === shownId) : undefined;
-      if (task) section = followSection(section, task, next.sub); // the person's own action moved it: follow it
+      if (task) {
+        section = followSection(section, task, next.sub); // the person's own action moved it: follow it
+        selectedId = task.id; // a background redraw may have cleared the selection meanwhile
+        lostId = null;
+      }
       render(next);
       return outcome;
     }, onError);
@@ -244,6 +248,7 @@ export function mountInbox(call: Call): InboxScreen {
    * Call: `renderDetail(next, visible)`. Output: none.
    */
   function renderDetail(next: InboxView, visible: Task[]): void {
+    if (lostId && visible.some((t) => t.id === lostId)) { selectedId = lostId; lostId = null; } // it came back, or we followed it
     const keep = keepSelection(selectedId, visible.map((t) => t.id));
     if (keep.lost) { lostId = selectedId; selectedId = null; }
     const note = byId('detail-note');
