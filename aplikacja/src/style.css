@@ -148,6 +148,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .divider:hover, .divider:focus-visible, .divider[data-dragging="true"] { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; outline: none; }
 @media (max-width: 899px) {
   :root { --side: 56px; --list-min: 220px; }
+  main { padding: 12px; }
   .panes { grid-template-columns: minmax(var(--list-min), var(--list)) auto minmax(var(--detail-min), 1fr); }
   .divider { display: none; }
   #sidebar { border-right: 1px solid var(--line); }
@@ -182,3 +183,11 @@ dialog { width: min(92vw, 28rem); border: 1px solid var(--line); border-radius: 
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin-top: 0; }
 dialog textarea, dialog select { width: 100%; max-width: 100%; font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }
+
+/* review fixes */
+.dlg-error { margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--error); overflow-wrap: anywhere; }
+.nav-item .notes { color: var(--accent); font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.nav-item .notes:empty { display: none; }
+#app[data-chrome="none"] { grid-template-columns: minmax(0, 1fr); }
+#app[data-chrome="none"] > main { grid-column: 1; }
+#app[data-chrome="none"] > .divider { display: none; }

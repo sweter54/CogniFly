@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampPanes, DEFAULT_PANES, DETAIL_MIN, layoutMode, LIST_MIN, parseLayout, serializeLayout, SIDE_RANGE } from '../src/logic/layout.js';
+import { CHROME, clampPanes, DEFAULT_PANES, DETAIL_MIN, layoutMode, LIST_MIN, parseLayout, serializeLayout, SIDE_RANGE } from '../src/logic/layout.js';
 
 describe('layoutMode', () => {
   it('switches_at_900_and_640', () => {
@@ -34,8 +34,13 @@ describe('clampPanes', () => {
 
   it('leaves_room_for_the_detail_pane_in_a_small_window', () => {
     const p = clampPanes({ side: 240, list: 900 }, 900);
-    expect(p.side + p.list + DETAIL_MIN).toBeLessThanOrEqual(900);
+    expect(p.side + p.list + DETAIL_MIN + CHROME).toBeLessThanOrEqual(900);
     expect(p.list).toBeGreaterThanOrEqual(LIST_MIN);
+  });
+
+  it('the_default_panes_fit_a_900_px_window_without_a_sideways_scrollbar', () => {
+    const p = clampPanes(DEFAULT_PANES, 900);
+    expect(p.side + p.list + DETAIL_MIN + CHROME).toBeLessThanOrEqual(900);
   });
 });
 

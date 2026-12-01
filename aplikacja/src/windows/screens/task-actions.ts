@@ -5,7 +5,7 @@
 // the redrawn list, so a refresh never clears what is typed.
 // Person text is shown with textContent only: it is data.
 import type { Person, Task } from '@cognifly/wspolne/api';
-import { ACTION_HINTS, NEW_THREAD_HINT } from '../../logic/action-info.js';
+import { ACTION_HINTS, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { RpcError } from '../../logic/rpc.js';
 import { armed, button, byId, el, messageFor, setStatus, type Call } from '../ui.js';
@@ -63,6 +63,46 @@ const CONFIRM: Partial<Record<Action, string>> = {
  */
 function part<T extends HTMLElement>(li: HTMLElement, selector: string): T {
   return li.querySelector(selector) as T;
+}
+
+/**
+ * Closes the action dialog when it belongs to a task that is no longer shown.
+ *
+ * Call: `closeActionDialogUnless(shownTaskId)` after every redraw of the detail pane.
+ * Output: none.
+ */
+export function closeActionDialogUnless(shownTaskId: string | null): void {
+  if (dialogStillValid(dialogTask, shownTaskId)) return;
+  if (dialogTask) drafts.delete(dialogTask);
+  byId<HTMLDialogElement>('action-dialog').close();
+}
+
+/**
+ * Shows a message inside the dialog (the status line is behind the backdrop).
+ *
+ * Call: `dialogError(text)`; `dialogError('')` clears it. Output: none.
+ */
+function dialogError(text: string): void {
+  const p = byId('dlg-error');
+  p.textContent = text;
+  p.hidden = text === '';
+}
+
+/**
+ * Sends from the dialog with the send button locked until the answer
+ * (a double click must not send twice); errors stay inside the dialog.
+ *
+ * Call: `send(ctx, work)` where `work` returns the outcome. Output: none.
+ */
+function sendFromDialog(ctx: CardContext, work: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
+  const btn = byId<HTMLButtonElement>('dlg-send');
+  btn.disabled = true;
+  dialogError('');
+  return ctx.act(work, (e) => {
+    if (onError?.(e)) return true;
+    dialogError(messageFor(e));
+    return true;
+  }).finally(() => { btn.disabled = false; });
 }
 
 /**
@@ -185,6 +225,8 @@ function openForm(task: Task, draft: Draft, ctx: CardContext): void {
     drafts.delete(task.id);
     if (dialogTask === task.id) dialogTask = null;
   };
+  dialogError('');
+  byId<HTMLButtonElement>('dlg-send').disabled = false;
   byId('dlg-title').textContent = actionLabel(draft.action, false);
   byId<HTMLButtonElement>('dlg-cancel').onclick = close;
   for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row']) byId(id).hidden = true;
@@ -218,7 +260,7 @@ function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   form.onsubmit = (e) => {
     e.preventDefault();
     const reason = text.value;
-    void ctx.act(async () => {
+    void sendFromDialog(ctx, async () => {
       if (fix) await ctx.call('task.sendBack', { id: task.id, reason });
       else await ctx.call('task.release', { id: task.id, note: reason });
       close();
@@ -246,8 +288,8 @@ function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   form.onsubmit = (e) => {
     e.preventDefault();
     const picked = [...draft.picked];
-    if (!picked.length) return setStatus('Wybierz osobę z listy.', 'error');
-    void ctx.act(async () => {
+    if (!picked.length) return dialogError('Wybierz osobę z listy.');
+    void sendFromDialog(ctx, async () => {
       if (many) await ctx.call('task.setCandidates', { id: task.id, candidates: picked });
       else await ctx.call('task.release', { id: task.id, to: picked[0]! });
       close();
@@ -268,7 +310,7 @@ function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[
   void ctx.people().then((list) => {
     const options = list.filter((p) => p.sub && p.sub !== skip).map((p) => new Option(p.osoba, p.sub, false, picked.includes(p.sub!)));
     select.replaceChildren(...(select.multiple ? [] : [new Option('Wybierz osobę…', '')]), ...options);
-  }).catch(() => undefined);
+  }).catch(() => dialogError('Nie udało się pobrać listy osób. Zamknij okno i spróbuj ponownie.'));
 }
 
 /**
@@ -297,7 +339,7 @@ function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   form.onsubmit = (e) => {
     e.preventDefault();
     const acceptor = draft.askAcceptor ? draft.picked[0] : undefined;
-    if (draft.askAcceptor && !acceptor) return setStatus('Wybierz, kto ma zaakceptować.', 'error');
+    if (draft.askAcceptor && !acceptor) return dialogError('Wybierz, kto ma zaakceptować.');
     void sendSubmit(task, draft, ctx, close, acceptor);
   };
 }
@@ -311,7 +353,7 @@ function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
  * errors show their text.
  */
 function sendSubmit(task: Task, draft: Draft, ctx: CardContext, close: () => void, acceptor?: string): Promise<void> {
-  return ctx.act(async () => {
+  return sendFromDialog(ctx, async () => {
     await ctx.call('task.submit', { id: task.id, result: draft.text, ...(acceptor ? { acceptor } : {}) });
     close();
     return { text: 'Oddano do akceptacji.', kind: 'ok' };
@@ -319,7 +361,7 @@ function sendSubmit(task: Task, draft: Draft, ctx: CardContext, close: () => voi
     if (!(e instanceof RpcError && needsAcceptorChoice(e.code))) return false;
     draft.askAcceptor = true;
     openForm(task, draft, ctx);
-    setStatus(messageFor(e), 'error');
+    dialogError(messageFor(e));
     return true;
   });
 }

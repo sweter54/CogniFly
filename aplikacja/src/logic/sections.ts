@@ -85,3 +85,14 @@ export function keepSelection(selectedId: string | null, visibleIds: readonly st
   if (selectedId === null) return { id: null, lost: false };
   return visibleIds.includes(selectedId) ? { id: selectedId, lost: false } : { id: null, lost: true };
 }
+
+/**
+ * Section to show after the person's own action changed a task.
+ *
+ * Call: `followSection(currentSection, task, sub)`.
+ * Output: the current section while it still shows the task, else the
+ * one `sectionFor` names (so "Biorę" in "Nowe" follows the task to "Moje").
+ */
+export function followSection(current: SectionId, task: Task, sub: string | null): SectionId {
+  return inSection(current, task, sub) ? current : sectionFor(task, sub);
+}

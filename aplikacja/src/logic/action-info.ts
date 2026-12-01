@@ -19,3 +19,16 @@ export const ACTION_HINTS: Record<Action, string> = {
 
 /** Hint of the "Nowy wątek" button that sits next to "Wróć do wątku w Claude". */
 export const NEW_THREAD_HINT = 'Zacznij od nowa, bez poprzedniego wątku';
+
+/**
+ * Tells whether the open dialog still belongs to what is shown.
+ *
+ * Call: `dialogStillValid(dialogTaskId, shownTaskId)` after every redraw.
+ * Expects: the task the dialog was opened for (null when closed) and
+ * the task shown in the detail pane (null when none).
+ * Output: false when the dialog is open for a task that is no longer
+ * shown (it must close: sending would act on an invisible task).
+ */
+export function dialogStillValid(dialogTaskId: string | null, shownTaskId: string | null): boolean {
+  return dialogTaskId === null || dialogTaskId === shownTaskId;
+}

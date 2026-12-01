@@ -134,8 +134,8 @@ Okno nie ma osobnego „trybu” w stanie aplikacji: tryb wynika z szerokości i
 
 | Szerokość okna | Tryb | Zachowanie |
 |---|---|---|
-| ≥ 900 px | **trzy panele** | panel boczny 200–240 px, lista min. 260 px, szczegóły min. 340 px (razem 800 px, mieści się w 900) |
-| 640–899 px | **dwa panele** | panel boczny zwinięty do paska ikon z licznikami (56 px); przycisk ☰ rozwija pełny panel jako nakładkę; lista (min. 220 px) i szczegóły (min. 340 px) obok siebie, razem 616 px, mieści się w 640 |
+| ≥ 900 px | **trzy panele** | panel boczny 200–240 px, lista min. 260 px, szczegóły min. 340 px (razem 800 px plus 58 px: odstępy treści 2 × 20 i dwa rozdzielacze 2 × 9; 858 mieści się w 900) |
+| 640–899 px | **dwa panele** | panel boczny zwinięty do paska ikon z licznikami (56 px); przycisk ☰ rozwija pełny panel jako nakładkę; lista (min. 220 px) i szczegóły (min. 340 px) obok siebie, razem 616 px plus 24 px odstępów treści (2 × 12); 640 mieści się dokładnie |
 | < 640 px | **jeden panel naraz** | pasek sekcji u góry (☰ i nazwa sekcji), lista na całą szerokość; kliknięcie wiersza pokazuje szczegóły na całą szerokość z przyciskiem „← Wstecz” |
 
 Okno: domyślny rozmiar 900×720 (jak dziś), **minimum szerokości obniżone z 640 do 420 px**, minimum wysokości 560 → 480. Rozmiar i położenie okna pamięta system (bez zmian).

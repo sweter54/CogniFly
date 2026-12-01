@@ -5,11 +5,11 @@ import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
 import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
-import { keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
+import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
 import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
-import { wireActions, type Outcome } from './task-actions.js';
+import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
 
 /** Handle returned by `mountInbox`. */
@@ -99,9 +99,13 @@ export function mountInbox(call: Call): InboxScreen {
    * Output: none; errors become Polish messages (see `report`).
    */
   function act(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
+    const shownId = selectedId;
     return report(async () => {
       const outcome = await action();
-      render(await call('inbox.refresh', {}));
+      const next = await call('inbox.refresh', {});
+      const task = shownId ? next.tasks.find((t) => t.id === shownId) : undefined;
+      if (task) section = followSection(section, task, next.sub); // the person's own action moved it: follow it
+      render(next);
       return outcome;
     }, onError);
   }
@@ -223,7 +227,9 @@ export function mountInbox(call: Call): InboxScreen {
    * Fills the sidebar counters and marks the open section.
    * Call: `renderSidebar(counts)`. Output: none.
    */
-  function renderSidebar(counts: Record<SectionId, number>): void {
+  function renderSidebar(counts: Record<SectionId, number>, unread: number): void {
+    const notes = document.querySelector<HTMLElement>('#sidebar [data-section="nowe"] .notes');
+    if (notes) notes.textContent = unread > 0 ? `✉ ${unread}` : '';
     for (const b of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
       const id = b.dataset.section as SectionId;
       b.dataset.active = String(id === section);
@@ -245,6 +251,7 @@ export function mountInbox(call: Call): InboxScreen {
     const detail = byId('detail');
     const panes = byId('panes');
     const task = keep.id ? visible.find((t) => t.id === keep.id) : undefined;
+    closeActionDialogUnless(task?.id ?? null);
     const gone = lostId ? next.tasks.find((t) => t.id === lostId) : undefined;
     goto.hidden = true;
     note.hidden = task !== undefined;
@@ -284,12 +291,14 @@ export function mountInbox(call: Call): InboxScreen {
     autosave.hidden = !next.autosave;
     reveal(next);
     const visible = sectionTasks(section, next.tasks, next.sub);
-    renderSidebar(sectionCounts(next.tasks, next.sub));
+    renderSidebar(sectionCounts(next.tasks, next.sub), next.notifications.length);
     byId('section-title').textContent = SECTION_TITLES[section];
     const showNotes = section === 'nowe' && next.notifications.length > 0;
     byId('notifications-title').hidden = !showNotes;
     byId('notifications').replaceChildren(...(showNotes ? next.notifications.map(notificationItem) : []));
+    const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...visible.map(row));
+    if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was
     byId('rows-empty').hidden = visible.length > 0;
     renderDetail(next, visible);
     setStatus(statusText(next), next.offline ? 'error' : 'info');

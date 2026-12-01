@@ -15,6 +15,8 @@ export const SIDE_RANGE = { min: 200, max: 240 } as const;
 export const LIST_MIN = 260;
 /** Smallest detail pane. */
 export const DETAIL_MIN = 340;
+/** Width taken by the padding of the content area (2 × 20 px) and the two dividers (2 × 9 px). */
+export const CHROME = 58;
 
 /**
  * Mode for a window width.
@@ -33,12 +35,13 @@ export function layoutMode(width: number): LayoutMode {
  *
  * Call: `clampPanes(panes, window.innerWidth)`.
  * Output: sidebar within `SIDE_RANGE`; the list at least `LIST_MIN`
- * and at most what leaves `DETAIL_MIN` for the detail pane (the
- * minimum wins in a window too small for both).
+ * and at most what leaves `DETAIL_MIN` for the detail pane after the
+ * padding and dividers (`CHROME`); the minimum wins in a window too
+ * small for both.
  */
 export function clampPanes(p: Panes, windowWidth: number): Panes {
   const side = Math.min(SIDE_RANGE.max, Math.max(SIDE_RANGE.min, p.side));
-  const list = Math.max(LIST_MIN, Math.min(p.list, windowWidth - side - DETAIL_MIN));
+  const list = Math.max(LIST_MIN, Math.min(p.list, windowWidth - side - CHROME - DETAIL_MIN));
   return { side, list };
 }
 

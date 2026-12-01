@@ -1,6 +1,6 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
-import { FOCUS_ORDER, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../src/logic/sections.js';
+import { FOCUS_ORDER, followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../src/logic/sections.js';
 
 const ME = 'sub-me';
 const OTHER = 'sub-other';
@@ -105,5 +105,17 @@ describe('keepSelection', () => {
 
   it('no_selection_is_not_lost', () => {
     expect(keepSelection(null, ['a'])).toEqual({ id: null, lost: false });
+  });
+});
+
+describe('followSection', () => {
+  it('stays_when_the_task_is_still_in_the_section', () => {
+    expect(followSection('moje', t(1, 'w_trakcie', { ownerSub: ME }), ME)).toBe('moje');
+  });
+
+  it('follows_the_task_after_my_own_action_moved_it', () => {
+    expect(followSection('nowe', t(1, 'w_trakcie', { ownerSub: ME }), ME)).toBe('moje');
+    expect(followSection('moje', t(1, 'do_akceptacji', { requester: ME, ownerSub: ME }), ME)).toBe('do_akceptacji');
+    expect(followSection('moje', t(1, 'zrobione', { ownerSub: ME }), ME)).toBe('zakonczone');
   });
 });

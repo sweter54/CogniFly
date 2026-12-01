@@ -25,6 +25,7 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
  */
 function renderHeader(view: InboxView): void {
   byId('sidebar').hidden = needsSetup(view);
+  byId('app').dataset.chrome = needsSetup(view) ? 'none' : 'full';
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const banner = byId('blocked');
