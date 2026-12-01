@@ -66,6 +66,7 @@ function needsSetup(view: InboxView): boolean {
  * (the inbox marks its own section).
  */
 function showOnly(screen: Screen): void {
+  document.body.dataset.screen = screen; // the login screen has no sidebar, even for a logged-in person ("Zmień konto")
   for (const s of SCREENS) byId(`screen-${s}`).hidden = s !== screen;
   for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-go]'))) {
     item.dataset.active = String(item.dataset.go === screen);

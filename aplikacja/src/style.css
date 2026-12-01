@@ -191,3 +191,6 @@ dialog textarea, dialog select { width: 100%; max-width: 100%; font: inherit; pa
 #app[data-chrome="none"] { grid-template-columns: minmax(0, 1fr); }
 #app[data-chrome="none"] > main { grid-column: 1; }
 #app[data-chrome="none"] > .divider { display: none; }
+body[data-screen="login"] #sidebar, body[data-screen="login"] .divider { display: none; }
+body[data-screen="login"] #app { grid-template-columns: minmax(0, 1fr); }
+body[data-screen="login"] #app > main { grid-column: 1; }
