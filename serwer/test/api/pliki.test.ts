@@ -30,7 +30,7 @@ const odp = (o: Partial<WorkFilesResponse> = {}): WorkFilesResponse => ({
 });
 const klient = (r: WorkFilesResponse) =>
   ({ getWorkFiles: vi.fn(async () => r) }) as unknown as IntClient & { getWorkFiles: ReturnType<typeof vi.fn> };
-const kto = (osoba: string, firma = 'f1') => ({ sub: `sub-${osoba}`, firma, osoba });
+const kto = (osoba: string, firma = 'f1') => ({ sub: `sub-${osoba}`, firma, osoba, token: `tok-${osoba}` });
 
 describe('GET /zadania/{id}/pliki', () => {
   test('maps subs to person ids and reads the right work', async () => {

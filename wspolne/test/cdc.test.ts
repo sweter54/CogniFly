@@ -380,3 +380,22 @@ describe('refusalOf', () => {
     expect(refusalOf(e)).toEqual({ kod: 'BLAD', status: 502 });
   });
 });
+
+describe('cdcClient create', () => {
+  test('create_posts_the_draft_to_org_tasks_and_returns_the_task', async () => {
+    const { fetchFn, calls } = fake(reply(201, task({ id: 'zad_nowe' })));
+    const draft = { title: 'T', candidates: ['sub-a'], requester: 'sub-b', externalKey: 'github:review:o/r#4:m:x' };
+    const created = await client(fetchFn).create(draft);
+    expect(created.id).toBe('zad_nowe');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/tasks');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual(draft);
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer tok-1');
+  });
+
+  test('create_rejects_v1_state_as_cdc_niezgodne', async () => {
+    const { fetchFn } = fake(reply(201, { ...task(), state: 'nowe' }));
+    const e = await client(fetchFn).create({ title: 'T', candidates: [] }).catch((x: unknown) => x);
+    expect(refusalOf(e as CdcError).kod).toBe('CDC_NIEZGODNE');
+  });
+});

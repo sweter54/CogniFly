@@ -66,8 +66,22 @@ export interface ContextMeta { zadanie: string; slot: ContextSlot; zapisano: str
 /** A result or history record as CDC returns it (opaque to the client). */
 export type CdcRecord = Record<string, unknown>;
 
+/** Fields of a new task (`POST /orgs/{org}/tasks`); `candidates` are `sub`s. */
+export interface NewTask {
+  title: string;
+  description?: string;
+  candidates: string[];
+  /** Only the caller's own `sub` is accepted on the person route. */
+  requester?: string;
+  /** Idempotency key: a repeated create returns the existing task. */
+  externalKey?: string;
+  related?: string;
+}
+
 /** Client of one company's tasks in CDC (each call throws `CdcError`). */
 export interface CdcClient {
+  /** Creates a task as the person; CDC answers the existing one for a repeated `externalKey`. */
+  create(body: NewTask): Promise<Task>;
   /** All tasks of the person (`mine=1`), every page, one entry per id. */
   mine(): Promise<Task[]>;
   /** One task. */
@@ -358,6 +372,7 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       }
       return [...byId.values()];
     },
+    create: (body) => taskCall({ method: 'POST', path: `${orgPath}/tasks`, body }),
     task: (id) => taskCall({ method: 'GET', path: taskPath(id) }),
     take: (id, version) => taskCall({ method: 'POST', path: `${taskPath(id)}/take`, version }),
     state: (id, body, version) => taskCall({ method: 'POST', path: `${taskPath(id)}/state`, body, version }),
