@@ -7,10 +7,12 @@
 // Output: one JSON object with `stan`. `gh` runs without a shell.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
-import { wykonaj } from '../../../cli/lib/api.mjs';
+import { fileURLToPath } from 'node:url';
 import { Stan, czytaj, katalog, zapisz } from '../../../cli/lib/sesja.mjs';
 
 const GH = process.env.COGNIFLY_GH || 'gh';
+/** The bundled CogniFly CLI (the installed plugin has no node_modules). */
+const CLI = process.env.COGNIFLY_CLI || fileURLToPath(new URL('../../../cli/dist/cognifly.mjs', import.meta.url));
 const MAX_DIFF = 200 * 1024;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TASK = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
@@ -49,6 +51,22 @@ function gh(args, { paginate = false, input } = {}) {
       } catch { fail(new Stan('BLAD_GH', { kod: 'ZLA_ODPOWIEDZ' })); }
     });
     if (input !== undefined) p.stdin.end(JSON.stringify(input));
+  });
+}
+
+/**
+ * Runs one command of the bundled CogniFly CLI.
+ *
+ * Call: `await cognifly(['osoby'])`.
+ * Expects: CLI arguments; the environment is passed on.
+ * Output: the CLI's JSON answer, or `{stan: 'BLAD', kod: 'CLI'}`
+ * when it cannot be run or answers something else.
+ */
+function cognifly(args) {
+  return new Promise((ok) => {
+    execFile(process.execPath, [CLI, ...args], { maxBuffer: 8 * 1024 * 1024, timeout: 60_000, env: process.env }, (e, out) => {
+      try { ok(JSON.parse(out)); } catch { ok({ stan: 'BLAD', kod: 'CLI' }); }
+    });
   });
 }
 
@@ -143,7 +161,7 @@ async function context(repo, pr, task) {
   const p = await gh([`repos/${repo}/pulls/${pr}`]);
   const files = await gh([`repos/${repo}/pulls/${pr}/files`], { paginate: true });
   const [headCi, baseCi] = await Promise.all([ciOf(repo, p.head.sha), ciOf(repo, p.base.ref)]);
-  const delivery = await wykonaj(['ocena-dostarczenia', '--repo', repo, '--pr', String(pr)]);
+  const delivery = await cognifly(['ocena-dostarczenia', '--repo', repo, '--pr', String(pr)]);
   const lines = {};
   let diff = '';
   for (const f of files) {
@@ -254,22 +272,43 @@ async function send(repo, pr) {
 }
 
 /**
+ * Next step for the CR task: release it to the PR author.
+ *
+ * Call: `await handBack(draft)`.
+ * Expects: a draft with `task` and the PR author's GitHub login.
+ * Output: `{stan: 'OK', nastepnyKrok: {zwolnij: {zadanie, osoba, sub}}}`
+ * for the person of the company whose `github` login matches (case
+ * ignored) and who has a `sub`; `{stan: 'BRAK_OSOBY'}` otherwise; the
+ * CLI's error state when `osoby` fails. Nothing is changed here: the
+ * model releases the task with the gateway (`zadania_zwolnij`, `to` =
+ * `sub`) after the human agrees.
+ */
+async function handBack(d) {
+  const people = await cognifly(['osoby']);
+  if (people.stan !== 'OK') return people;
+  const login = String(d.author).toLowerCase();
+  const person = (people.osoby ?? []).find((o) => typeof o.github === 'string' && o.github.toLowerCase() === login);
+  if (!person || typeof person.sub !== 'string' || !person.sub) return { stan: 'BRAK_OSOBY' };
+  return { stan: 'OK', nastepnyKrok: { zwolnij: { zadanie: d.task, osoba: person.osoba, sub: person.sub } } };
+}
+
+/**
  * Applies the verdict to the CogniFly task.
  *
  * Call: `await updateCogniFly(draft)` after the review was sent.
  * Expects: a sent draft; `task` may be null (CR without a task).
- * Output: results of the CogniFly calls, or `{ stan: 'BEZ_ZADANIA' }`.
- * Changes → task handed to the PR author; accept → delivery watch
- * started, and only if it started, the CR task marked done (a failed
- * watch leaves the task open: `zadanieOtwarte`).
+ * Output: `{stan: 'BEZ_ZADANIA'}` without a task. Changes requested →
+ * the hand-back step (`handBack`). Accepted → the delivery watch is
+ * started first; only when it started, the hand-back step follows
+ * (`{dostarczenie, ...step}`); a failed watch gives `{dostarczenie,
+ * zadanieOtwarte: true}`. The task itself is never changed here.
  */
 async function updateCogniFly(d) {
   if (!d.task) return { stan: 'BEZ_ZADANIA' };
-  if (!d.verdict.accept) return { przekaz: await wykonaj(['przekaz', d.task, '--do-loginu', d.author]) };
-  const watch = await wykonaj(['dostarczenie', '--repo', d.repo, '--pr', String(d.pr), '--zadanie', d.task, '--sha', d.headSha]);
+  if (!d.verdict.accept) return handBack(d);
+  const watch = await cognifly(['dostarczenie', '--repo', d.repo, '--pr', String(d.pr), '--zadanie', d.task, '--sha', d.headSha]);
   if (watch.stan !== 'NASLUCH') return { dostarczenie: watch, zadanieOtwarte: true };
-  const done = await wykonaj(['stan', d.task, 'zrobione', '--postep', 'Code review zaakceptowane']);
-  return { dostarczenie: watch, stan: done };
+  return { dostarczenie: watch, ...(await handBack(d)) };
 }
 
 /**

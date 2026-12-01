@@ -1,14 +1,14 @@
-// Wywołania API CogniFly i polecenia CLI. Bez zależności.
-import { execFile } from 'node:child_process';
+// Wywołania API CogniFly i polecenia CLI. Zadania czyta wprost z CDC
+// (`./work.mjs`); bundlowane esbuildem do `cli/dist/cognifly.mjs`.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, kod, wyloguj } from './sesja.mjs';
 import { firmaPolecenia, KODY_LICENCJI, odmowaDostepu, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
+import { apiFailure } from './cdc-session.mjs';
+import { inbox, odchudz, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
 
 const DOBA = 86_400_000;
-const STANY = ['w_trakcie', 'do_akceptacji', 'zrobione'];
 export const ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
-const LOGIN_GITHUB = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 const REPO = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 const DOMYSLNA_KONF = fileURLToPath(new URL('../../konfiguracja.json', import.meta.url));
@@ -19,8 +19,8 @@ export function wczytajKonfiguracje(env = process.env) {
   let k = {};
   try { k = JSON.parse(readFileSync(env.COGNIFLY_KONFIGURACJA || DOMYSLNA_KONF, 'utf8')); } catch {}
   const pole = (v) => (typeof v === 'string' ? v.trim() : '');
-  const wtyczki = { adresApi: pole(k.adresApi), region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci) };
-  const zEnv = { adresApi: pole(env.COGNIFLY_ADRES_API), region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI) };
+  const wtyczki = { adresApi: pole(k.adresApi), region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
+  const zEnv = { adresApi: pole(env.COGNIFLY_ADRES_API), region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
   let u = {};
   if (Object.keys(wtyczki).some((n) => !zEnv[n] && !wtyczki[n])) {
     const z = czytaj(katalog(env), 'konfiguracja.json');
@@ -32,6 +32,7 @@ export function wczytajKonfiguracje(env = process.env) {
     klientCognito: pole(env.COGNIFLY_KLIENT) || wtyczki.klientCognito || pole(u.klientCognito),
     firmaDomyslna: pole(env.COGNIFLY_FIRMA) || wtyczki.firmaDomyslna || pole(u.firmaDomyslna),
     adresTozsamosci: zEnv.adresTozsamosci || wtyczki.adresTozsamosci || pole(u.adresTozsamosci),
+    cdcHost: (zEnv.cdcHost || wtyczki.cdcHost || pole(u.cdcHost)).toLowerCase(),
   };
 }
 
@@ -41,19 +42,26 @@ const ADRES = /^https?:\/\/[^\s]+$/;
 /** Identity address: https only (a bearer token is sent there). */
 const ADRES_TOZSAMOSCI = /^https:\/\/[^\s]+$/;
 
+/** CDC host as `URL.host` gives it: name or IPv4 and an optional port. */
+const HOST_CDC = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+
 /**
  * Saves the user's configuration to `<katalog>/konfiguracja.json`.
  *
  * Call: `konfiguruj(kat, opcje)` for `cognifly konfiguruj`.
- * Expects: `--adres-api`, `--klient`, optional `--region`, `--firma`
- * and `--adres-tozsamosci` (Identity, https only; empty or missing
- * → the plugin does not check access).
+ * Expects: `--adres-api`, `--klient`, optional `--region`, `--firma`,
+ * `--adres-tozsamosci` (Identity, https only; empty or missing
+ * → the plugin does not check access) and `--adres-cdc` (the one CDC
+ * host the person's token may be sent to, e.g. `cdc.example.com`;
+ * stored lower-case as `cdcHost`).
  * Output: `{stan: 'KONFIGURACJA_ZAPISANA'}`.
  * Throws: `Stan('BLAD', {kod: 'ZLE_PARAMETRY_KONFIGURACJI'})`.
  */
 function konfiguruj(kat, opcje) {
   const adres = opcje['adres-api'], klient = opcje.klient, region = opcje.region ?? 'eu-central-1', firma = opcje.firma ?? '';
   const tozsamosc = opcje['adres-tozsamosci'] ?? '';
+  const cdc = typeof opcje['adres-cdc'] === 'string' ? opcje['adres-cdc'].trim().toLowerCase() : opcje['adres-cdc'] ?? '';
+  if (typeof cdc !== 'string' || (cdc !== '' && !HOST_CDC.test(cdc))) throw new Stan('BLAD', { kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
   if (typeof adres !== 'string' || !ADRES.test(adres) || typeof klient !== 'string' || !/^[A-Za-z0-9]{1,128}$/.test(klient)
     || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma)
     || typeof tozsamosc !== 'string' || (tozsamosc !== '' && !ADRES_TOZSAMOSCI.test(tozsamosc))) {
@@ -62,11 +70,12 @@ function konfiguruj(kat, opcje) {
   zapisz(kat, 'konfiguracja.json', {
     adresApi: adres.replace(/\/+$/, ''), region, klientCognito: klient, firmaDomyslna: firma,
     ...(tozsamosc ? { adresTozsamosci: tozsamosc.replace(/\/+$/, '') } : {}),
+    ...(cdc ? { cdcHost: cdc } : {}),
   });
   return { stan: 'KONFIGURACJA_ZAPISANA' };
 }
 
-const FLAGI = ['dane']; // opcje bez wartości
+const FLAGI = ['dane', 'autozapis']; // opcje bez wartości
 
 export function parsuj(argv) {
   const poz = [], opcje = {};
@@ -197,75 +206,6 @@ export async function zSesja(ctx, metoda, sciezka, body) {
   return r;
 }
 
-// Domyślnie bez treści pochodzącej od obcych (`dane`, nazwa gałęzi); pełny obiekt tylko z --dane.
-function odchudz(z) {
-  if (!z || typeof z !== 'object') return z;
-  const { dane, podmiot, ...reszta } = z; // eslint-disable-line no-unused-vars
-  const wynik = {};
-  for (const k of ['id', 'czas', 'typ', 'zrodlo', 'opis']) if (k in reszta) wynik[k] = reszta[k];
-  if (podmiot && typeof podmiot === 'object') { const { galaz, ...p } = podmiot; wynik.podmiot = p; } // eslint-disable-line no-unused-vars
-  if ('wymagaPracy' in reszta) wynik.wymagaPracy = reszta.wymagaPracy;
-  return wynik;
-}
-
-// Po zmianie zadania pokaż je w aplikacji CogniFly (link cognifly://, tylko id zadania).
-// macOS: /usr/bin/open; COGNIFLY_OTWIERACZ podmienia program ('' = wyłączone). Błąd lub brak aplikacji = cisza.
-export function pokazWAplikacji(id, env = process.env) {
-  const otwieracz = env.COGNIFLY_OTWIERACZ ?? (process.platform === 'darwin' ? '/usr/bin/open' : '');
-  if (!otwieracz || !ID_ZADANIA.test(id)) return Promise.resolve();
-  return new Promise((ok) => {
-    execFile(otwieracz, [`cognifly://zadanie/${id}`], { timeout: 3000 }, () => ok());
-  });
-}
-
-// Wątek Claude Desktop (CLAUDE_CODE_HOST_SESSION_ID) — tylko ten format trafia do API.
-const WATEK = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/**
- * Remembers the current Claude Desktop thread for a task, so the app
- * can offer "Wróć do wątku w Claude".
- *
- * Call: `await zapamietajWatek(ctx, id, env)` after a successful call.
- * Expects: a validated task id.
- * Output: none; outside Claude Desktop or on any error nothing happens.
- */
-async function zapamietajWatek(ctx, id, env) {
-  const watek = env.CLAUDE_CODE_HOST_SESSION_ID;
-  if (!WATEK.test(watek ?? '')) return;
-  try { await zSesja(ctx, 'POST', `/zadania/${id}/watek`, { watek }); } catch { /* best effort */ }
-}
-
-/**
- * Validates a rejection reason given on the command line.
- *
- * Call: `powodOdrzucenia(opcje.powod)`.
- * Expects: the option value (may be missing or `true`).
- * Output: the trimmed reason (1–200 characters, no control chars).
- * Throws: `Stan('ZLY_POWOD')`.
- */
-function powodOdrzucenia(v) {
-  const p = typeof v === 'string' ? v.trim() : '';
-  if (!p || p.length > 200 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(p)) throw new Stan('ZLY_POWOD');
-  return p;
-}
-
-/**
- * Handover target from the options.
- *
- * Call: `adresatPrzekazania(opcje)`.
- * Expects: `--do-osoby <osoba>` or `--do-loginu <login GitHub>`.
- * Output: the request body (`{doOsoby}` or `{doLoginu}`).
- * Throws: `Stan('ZLE_PARAMETRY')` (bad person), `Stan('ZLY_LOGIN')`.
- */
-function adresatPrzekazania(opcje) {
-  if (opcje['do-osoby'] !== undefined) {
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(opcje['do-osoby']))) throw new Stan('ZLE_PARAMETRY');
-    return { doOsoby: opcje['do-osoby'] };
-  }
-  if (!LOGIN_GITHUB.test(opcje['do-loginu'] ?? '')) throw new Stan('ZLY_LOGIN');
-  return { doLoginu: opcje['do-loginu'] };
-}
-
 /**
  * Builds the call context from the configuration.
  *
@@ -280,181 +220,191 @@ export function kontekst(env, opcje, signal) {
   return { kat: katalog(env), konf, endpoint: punktCognito(konf, env), signal, opcje };
 }
 
+
+/**
+ * Session operations a CDC call needs, bound to one context.
+ *
+ * Call: `sessionDeps(ctx)` for `openCdc` and the work commands.
+ * Expects: a context from `kontekst()`; `ctx.fetchFn` (tests) is
+ * passed to the CDC client.
+ * Output: `{kat, company, cdcHost, api(metoda, sciezka, body),
+ * session(), refresh(sesja), fetchFn?}`.
+ */
+export function sessionDeps(ctx) {
+  return {
+    kat: ctx.kat,
+    company: firmaPolecenia(ctx),
+    cdcHost: ctx.konf.cdcHost,
+    api: (metoda, sciezka, body) => zSesja(ctx, metoda, sciezka, body),
+    session: () => sesjaAktualna(ctx),
+    refresh: (sesja) => odswiez({ ...daneOdswiezenia(ctx), sesja }),
+    ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}),
+  };
+}
+
+/** Commands of the CLI (the v1 task changes are gone: CDC and the gateway do them). */
+const POLECENIA = ['zaloguj', 'kod', 'zdarzenia', 'skrzynka', 'zadanie', 'ocena-dostarczenia', 'dostarczenie', 'osoby',
+  'zglos-cr', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
+
 /** Work commands: they run only with an active access (Identity). */
-const PRACA = ['skrzynka', 'zadanie', 'biore', 'stan', 'przekaz', 'odrzuc', 'usun', 'akceptuj', 'do-poprawy', 'zglos-cr', 'podsumowanie', 'zdarzenia'];
+const PRACA = ['skrzynka', 'zadanie', 'zglos-cr', 'podsumowanie', 'zdarzenia', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
 
-const blad = (r) => ({ stan: 'BLAD', kod: typeof r.json?.kod === 'string' ? r.json.kod : `HTTP_${r.status}` });
+/** Commands taking a task id as the second word. */
+const Z_ZADANIEM = ['zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
 
-export async function wykonaj(argv, env = process.env) {
+/** Commands that call CDC (it may need ~15 s to wake up; limit 25 s). */
+const CDC = ['skrzynka', 'zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
+
+/** Time budget of `podsumowanie` (the hook gives it 1,5 s in total). */
+const CZAS_PODSUMOWANIA = 1200;
+
+/**
+ * Time budget of a command.
+ *
+ * Call: `budzet('zadanie')`.
+ * Output: ms — the summary's short budget, 40 s for CDC commands
+ * (API calls before and after a slow CDC), else 10 s.
+ */
+function budzet(polecenie) {
+  if (polecenie === 'podsumowanie') return CZAS_PODSUMOWANIA;
+  return CDC.includes(polecenie) ? 40_000 : 10_000;
+}
+
+/**
+ * Keeps the public fields of a person from `GET /osoby`.
+ *
+ * Call: `osobaZApi(o)`.
+ * Expects: an entry of the API list (any value).
+ * Output: `{osoba, github?, sub?}` with strings only.
+ */
+function osobaZApi(o) {
+  const out = { osoba: String(o?.osoba ?? '') };
+  if (typeof o?.github === 'string') out.github = o.github;
+  if (typeof o?.sub === 'string') out.sub = o.sub;
+  return out;
+}
+
+/**
+ * Validates the local arguments of a command, before any I/O.
+ *
+ * Call: `const a = argumenty(polecenie, poz, opcje)`.
+ * Expects: the parsed command line.
+ * Output: `{zapytanie, id, dostawa, recenzenci}` as needed.
+ * Throws: `Stan('ZLY_PRZEDZIAL')`, `Stan('NIE_ZNALEZIONO')` (bad
+ * task id), `Stan('ZLE_PARAMETRY')`.
+ */
+function argumenty(polecenie, poz, opcje) {
+  const a = {};
+  if (polecenie === 'zdarzenia') {
+    const q = new URLSearchParams(przedzial(opcje));
+    if (opcje.zrodlo) q.set('zrodlo', opcje.zrodlo);
+    if (opcje.typ) q.set('typ', opcje.typ);
+    a.zapytanie = `?${q}`;
+  }
+  if (Z_ZADANIEM.includes(polecenie)) {
+    a.id = poz[1];
+    if (!ID_ZADANIA.test(a.id ?? '')) throw new Stan('NIE_ZNALEZIONO');
+  }
+  if (polecenie === 'zglos-cr') {
+    a.recenzenci = String(opcje.recenzenci ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!a.recenzenci.length || !a.recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan('ZLE_PARAMETRY');
+  }
+  if (['ocena-dostarczenia', 'dostarczenie', 'zglos-cr'].includes(polecenie)) {
+    a.dostawa = { repo: opcje.repo, pr: Number(opcje.pr) };
+    const zle = typeof a.dostawa.repo !== 'string' || !REPO.test(a.dostawa.repo) || a.dostawa.repo.split('/').includes('..')
+      || !Number.isInteger(a.dostawa.pr) || a.dostawa.pr < 1
+      || (polecenie === 'dostarczenie' && (!ID_ZADANIA.test(opcje.zadanie ?? '') || !SHA.test(opcje.sha ?? '')));
+    if (zle) throw new Stan('ZLE_PARAMETRY');
+  }
+  return a;
+}
+
+/**
+ * Runs a command on the CogniFly API (everything except CDC reads).
+ *
+ * Call: `await polecenieApi(ctx, polecenie, a, opcje)`.
+ * Expects: a context and validated arguments.
+ * Output: the command's JSON answer; failures via `apiFailure`.
+ */
+async function polecenieApi(ctx, polecenie, a, opcje) {
+  switch (polecenie) {
+    case 'zdarzenia': {
+      const r = await zSesja(ctx, 'GET', `/zdarzenia${a.zapytanie}`);
+      if (r.status === 200) {
+        const lista = Array.isArray(r.json.zdarzenia) ? r.json.zdarzenia : [];
+        return { stan: 'OK', zdarzenia: opcje.dane === true ? lista : lista.map(odchudz) };
+      }
+      if (r.status === 400 && r.json?.kod === 'ZLY_PRZEDZIAL') return { stan: 'ZLY_PRZEDZIAL' };
+      if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
+      return apiFailure(r);
+    }
+    case 'ocena-dostarczenia': {
+      const q = new URLSearchParams({ repo: a.dostawa.repo, pr: String(a.dostawa.pr) });
+      const r = await zSesja(ctx, 'GET', `/dostarczenia/ocena?${q}`);
+      if (r.status === 200) return { stan: 'OK', ocena: r.json.ocena };
+      if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
+      return apiFailure(r);
+    }
+    case 'dostarczenie': {
+      const r = await zSesja(ctx, 'POST', '/dostarczenia', { ...a.dostawa, zadanieId: opcje.zadanie, sha: opcje.sha });
+      if (r.status === 200) return { stan: 'NASLUCH', ocena: r.json.ocena };
+      if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
+      if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
+      return apiFailure(r);
+    }
+    case 'osoby': {
+      const r = await zSesja(ctx, 'GET', '/osoby');
+      if (r.status === 200) return { stan: 'OK', osoby: Array.isArray(r.json.osoby) ? r.json.osoby.map(osobaZApi) : [] };
+      if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
+      return apiFailure(r);
+    }
+    case 'zglos-cr': {
+      const r = await zSesja(ctx, 'POST', '/recenzje', { ...a.dostawa, recenzenci: a.recenzenci });
+      if (r.status === 200) return { stan: 'ZGLOSZONO', zadanie: r.json.zadanie };
+      if (['ZLI_RECENZENCI', 'BRAK_PR', 'PR_ZAMKNIETY'].includes(r.json?.kod)) return { stan: r.json.kod };
+      if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
+      return apiFailure(r);
+    }
+  }
+  return { stan: 'BLAD', kod: 'NIEZNANE_POLECENIE' };
+}
+
+/**
+ * Runs one CLI command.
+ *
+ * Call: `await wykonaj(process.argv.slice(2))`.
+ * Expects: argv without node and the script; the environment; stdin
+ * (text of `pakiet-zapisz`; `process.stdin` when not given).
+ * Output: one JSON-able object with `stan`; never throws. Unknown or
+ * removed commands (`biore`, `przekaz`, `stan`, ...) give
+ * `{stan: 'BLAD', kod: 'NIEZNANE_POLECENIE'}`.
+ */
+export async function wykonaj(argv, env = process.env, stdin = undefined) {
   const { poz, opcje } = parsuj(argv);
   const polecenie = poz[0];
   const kat = katalog(env);
   try {
     if (polecenie === 'wyloguj') { zapomnijDostep(kat); return wyloguj(kat); }
     if (polecenie === 'konfiguruj') return konfiguruj(kat, opcje);
-    const komendy = ['zaloguj', 'kod', 'zdarzenia', 'skrzynka', 'zadanie', 'biore', 'stan', 'przekaz', 'odrzuc', 'usun', 'akceptuj', 'do-poprawy', 'ocena-dostarczenia', 'dostarczenie', 'osoby', 'zglos-cr', 'podsumowanie'];
-    if (!komendy.includes(polecenie)) throw new Stan('BLAD', { kod: 'NIEZNANE_POLECENIE' });
+    if (!POLECENIA.includes(polecenie)) throw new Stan('BLAD', { kod: 'NIEZNANE_POLECENIE' });
+    const a = argumenty(polecenie, poz, opcje);
+    const tekst = polecenie === 'pakiet-zapisz' ? await readStdin(stdin ?? process.stdin) : undefined;
 
-    // walidacje lokalne przed siecią i konfiguracją
-    let zapytanie = '', id;
-    if (polecenie === 'zdarzenia') {
-      const p = przedzial(opcje);
-      const q = new URLSearchParams(p);
-      if (opcje.zrodlo) q.set('zrodlo', opcje.zrodlo);
-      if (opcje.typ) q.set('typ', opcje.typ);
-      zapytanie = `?${q}`;
-    }
-    if (['zadanie', 'biore', 'stan', 'przekaz', 'odrzuc', 'usun', 'akceptuj', 'do-poprawy'].includes(polecenie)) {
-      id = poz[1];
-      if (!ID_ZADANIA.test(id ?? '')) throw new Stan('NIE_ZNALEZIONO');
-    }
-    if (polecenie === 'stan' && !STANY.includes(poz[2])) throw new Stan('ZLY_STAN');
-    const adresat = polecenie === 'przekaz' ? adresatPrzekazania(opcje) : undefined;
-    const powod = ['odrzuc', 'do-poprawy'].includes(polecenie) ? powodOdrzucenia(opcje.powod) : undefined;
-    if (opcje.akceptujacy !== undefined && !/^[A-Za-z0-9._-]{1,64}$/.test(String(opcje.akceptujacy))) throw new Stan('ZLE_PARAMETRY');
-    let dostawa;
-    let recenzenci;
-    if (polecenie === 'zglos-cr') {
-      recenzenci = String(opcje.recenzenci ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-      if (!recenzenci.length || !recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan('ZLE_PARAMETRY');
-    }
-    if (['ocena-dostarczenia', 'dostarczenie', 'zglos-cr'].includes(polecenie)) {
-      dostawa = { repo: opcje.repo, pr: Number(opcje.pr) };
-      const zle = typeof dostawa.repo !== 'string' || !REPO.test(dostawa.repo) || dostawa.repo.split('/').includes('..')
-        || !Number.isInteger(dostawa.pr) || dostawa.pr < 1
-        || (polecenie === 'dostarczenie' && (!ID_ZADANIA.test(opcje.zadanie ?? '') || !SHA.test(opcje.sha ?? '')));
-      if (zle) throw new Stan('ZLE_PARAMETRY');
-    }
-
-    const ctx = kontekst(env, opcje, AbortSignal.timeout(polecenie === 'podsumowanie' ? 1200 : 10_000));
+    const start = Date.now();
+    const ctx = kontekst(env, opcje, AbortSignal.timeout(budzet(polecenie)));
     if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
+    const deps = sessionDeps(ctx);
 
     switch (polecenie) {
       case 'zaloguj': return await zaloguj({ ...ctx, email: opcje.email });
       case 'kod': return await kod({ ...ctx, kod: opcje.kod });
-      case 'zdarzenia': {
-        const r = await zSesja(ctx, 'GET', `/zdarzenia${zapytanie}`);
-        if (r.status === 200) {
-          const lista = Array.isArray(r.json.zdarzenia) ? r.json.zdarzenia : [];
-          return { stan: 'OK', zdarzenia: opcje.dane === true ? lista : lista.map(odchudz) };
-        }
-        if (r.status === 400 && r.json?.kod === 'ZLY_PRZEDZIAL') return { stan: 'ZLY_PRZEDZIAL' };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
-      case 'skrzynka': {
-        const r = await zSesja(ctx, 'GET', '/skrzynka');
-        if (r.status === 200) return { stan: 'OK', zadania: r.json.zadania ?? [] };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
-      case 'zadanie': {
-        // Zdarzenie odchudzane także tutaj (obrona w głąb): bez `dane` i nazwy gałęzi.
-        const r = await zSesja(ctx, 'GET', `/zadania/${id}`);
-        if (r.status === 200) {
-          await zapamietajWatek(ctx, id, env);
-          return { stan: 'OK', zadanie: r.json.zadanie, zdarzenie: r.json.zdarzenie ? odchudz(r.json.zdarzenie) : null };
-        }
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'biore': {
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/biore`);
-        if (r.status === 200) {
-          await zapamietajWatek(ctx, id, env);
-          await pokazWAplikacji(id, env);
-          return { stan: 'WZIETE', zadanie: r.json.zadanie };
-        }
-        if (r.status === 409) return { stan: 'ZAJETE', wlasciciel: r.json.wlasciciel };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'stan': {
-        const body = {
-          stan: poz[2],
-          ...(opcje.postep !== undefined ? { postep: opcje.postep } : {}),
-          ...(opcje.akceptujacy !== undefined ? { akceptujacy: opcje.akceptujacy } : {}),
-        };
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/stan`, body);
-        if (r.status === 200) {
-          await zapamietajWatek(ctx, id, env);
-          await pokazWAplikacji(id, env);
-          return { stan: 'OK', zadanie: r.json.zadanie };
-        }
-        if (['BRAK_AKCEPTUJACEGO', 'ZLY_AKCEPTUJACY'].includes(r.json?.kod)) return { stan: r.json.kod };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'przekaz': {
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/przekaz`, adresat);
-        if (r.status === 200) return { stan: 'PRZEKAZANE', zadanie: r.json.zadanie };
-        if (r.status === 409 && r.json?.kod === 'BRAK_OSOBY') return { stan: 'BRAK_OSOBY' };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'odrzuc': {
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/odrzuc`, { powod });
-        if (r.status === 200) return { stan: 'ODRZUCONE', zadanie: r.json.zadanie }; // zadanie wyszło ze skrzynki — nie otwieramy aplikacji
-        if (['BRAK_NADAWCY', 'KONFLIKT', 'ZLY_POWOD'].includes(r.json?.kod)) return { stan: r.json.kod };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'usun': {
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/usun`);
-        if (r.status === 200) return { stan: 'USUNIETE', zadanie: r.json.zadanie };
-        if (r.json?.kod === 'KONFLIKT') return { stan: 'KONFLIKT' };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'akceptuj':
-      case 'do-poprawy': {
-        const akcept = polecenie === 'akceptuj';
-        const r = await zSesja(ctx, 'POST', `/zadania/${id}/${polecenie}`, akcept ? undefined : { powod });
-        if (r.status === 200) return { stan: akcept ? 'ZAAKCEPTOWANE' : 'DO_POPRAWY', zadanie: r.json.zadanie };
-        if (r.json?.kod === 'KONFLIKT') return { stan: 'KONFLIKT' };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'ocena-dostarczenia': {
-        const q = new URLSearchParams({ repo: dostawa.repo, pr: String(dostawa.pr) });
-        const r = await zSesja(ctx, 'GET', `/dostarczenia/ocena?${q}`);
-        if (r.status === 200) return { stan: 'OK', ocena: r.json.ocena };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
-      case 'dostarczenie': {
-        const r = await zSesja(ctx, 'POST', '/dostarczenia', { ...dostawa, zadanieId: opcje.zadanie, sha: opcje.sha });
-        if (r.status === 200) return { stan: 'NASLUCH', ocena: r.json.ocena };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
-        return blad(r);
-      }
-      case 'osoby': {
-        const r = await zSesja(ctx, 'GET', '/osoby');
-        if (r.status === 200) return { stan: 'OK', osoby: Array.isArray(r.json.osoby) ? r.json.osoby : [] };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
-      case 'zglos-cr': {
-        const r = await zSesja(ctx, 'POST', '/recenzje', { ...dostawa, recenzenci });
-        if (r.status === 200) return { stan: 'ZGLOSZONO', zadanie: r.json.zadanie };
-        if (['ZLI_RECENZENCI', 'BRAK_PR', 'PR_ZAMKNIETY'].includes(r.json?.kod)) return { stan: r.json.kod };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
-      case 'podsumowanie': {
-        const r = await zSesja(ctx, 'GET', '/podsumowanie');
-        if (r.status === 200) return { stan: 'OK', linia: String(r.json.linia ?? '') };
-        if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
-        return blad(r);
-      }
+      case 'skrzynka': return await inbox(deps);
+      case 'podsumowanie': return await summary(deps, start + CZAS_PODSUMOWANIA);
+      case 'zadanie': return await taskDetails(deps, a.id, env);
+      case 'pakiet-zapisz': return await packageSave(deps, a.id, tekst);
+      case 'pakiet-pokaz': return await packageShow(deps, a.id);
+      case 'pakiet-usun': return await packageDelete(deps, a.id, opcje.autozapis === true);
+      default: return await polecenieApi(ctx, polecenie, a, opcje);
     }
   } catch (e) {
     if (e instanceof Stan) return { stan: e.stan, ...e.dane };

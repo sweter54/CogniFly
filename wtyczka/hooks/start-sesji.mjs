@@ -10,17 +10,32 @@ const MAKS_ZNAKOW = 160;
 
 const korzen = process.env.CLAUDE_PLUGIN_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
 
+/** The bundled CLI (the installed plugin has no node_modules). */
+const CLI = join(korzen, 'cli', 'dist', 'cognifly.mjs');
+
+/**
+ * Makes one safe line: control characters become spaces, at most
+ * 160 characters.
+ *
+ * Call: `czysc(tekst)`.
+ */
 function czysc(t) {
   return t.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAKS_ZNAKOW).trim();
 }
 
+/**
+ * Runs `cognifly podsumowanie` with the hook's time limit.
+ *
+ * Call: `await pobierz()`.
+ * Output: the CLI's stdout, or null on timeout or a failed start.
+ */
 function pobierz() {
   return new Promise((ok) => {
     let out = '', gotowe = false;
     const koniec = (v) => { if (!gotowe) { gotowe = true; clearTimeout(zegar); ok(v); } };
     let dziecko;
     try {
-      dziecko = spawn(process.execPath, [join(korzen, 'cli', 'cognifly.mjs'), 'podsumowanie'], {
+      dziecko = spawn(process.execPath, [CLI, 'podsumowanie'], {
         stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch { return ok(null); }

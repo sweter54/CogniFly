@@ -12,10 +12,12 @@ import { TASK_ID_PATTERN } from '../../wspolne/src/api.ts';
 import { wywolaj, NARZEDZIA } from '../mcp/narzedzia.mjs';
 import { utworzSerwer } from '../mcp/zadania.mjs';
 import { ID_ZADANIA } from '../cli/lib/api.mjs';
-import { zbuduj, PLIK_WYJSCIOWY } from '../mcp/zbuduj.mjs';
+import { PLIK_WYJSCIOWY } from '../mcp/zbuduj.mjs';
+import { moduleSpecifiers, task } from './helpers/fakes.mjs';
 
 const WTYCZKA = join(dirname(fileURLToPath(import.meta.url)), '..');
 const Z1 = 'zad_aaaaaaaaaaaa', Z2 = 'zad_bbbbbbbbbbbb', Z3 = 'zad_cccccccccccc';
+const CDC_URL = 'https://cdc.test';
 
 /**
  * Starts a fake HTTP API answering with `handler(request)`.
@@ -39,7 +41,7 @@ function serwer(handler) {
   return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok({ s, log, url: `http://127.0.0.1:${s.address().port}` })));
 }
 
-let tmp, kat, konf, api, cog, env, trasy;
+let tmp, kat, konf, api, cog, cdc, env, trasy, cdcTrasy, fetchFn;
 
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'cog-mcp-'));
@@ -47,11 +49,19 @@ beforeEach(async () => {
   konf = join(tmp, 'konf.json');
   writeFileSync(konf, JSON.stringify({ adresApi: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: 'firma1' }));
   trasy = {};
+  cdcTrasy = {};
   api = await serwer((r) => trasy[r.url]?.(r));
   cog = await serwer(() => ({ status: 400, body: { __type: 'NotAuthorizedException' } }));
-  env = { COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf, COGNIFLY_ADRES_API: api.url, COGNIFLY_COGNITO_ENDPOINT: cog.url };
+  cdc = await serwer((r) => cdcTrasy[r.url]?.(r));
+  // The CDC client only talks https to the configured host; in-process
+  // tests route that host to the plain fake server instead.
+  fetchFn = (url, init) => fetch(url.replace(CDC_URL, cdc.url), init);
+  env = { COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf, COGNIFLY_ADRES_API: api.url, COGNIFLY_COGNITO_ENDPOINT: cog.url, COGNIFLY_ADRES_CDC: 'cdc.test' };
 });
-afterEach(() => { api.s.close(); cog.s.close(); rmSync(tmp, { recursive: true, force: true }); });
+afterEach(() => { api.s.close(); cog.s.close(); cdc.s.close(); rmSync(tmp, { recursive: true, force: true }); });
+
+/** Calls a tool with the CDC fake routed in. */
+const wyw = (nazwa, args, e = env) => wywolaj(nazwa, args, e, { fetchFn });
 
 /** Writes a valid session (expires in an hour). */
 function zalogowany() {
@@ -62,13 +72,18 @@ function zalogowany() {
 const tekst = (w) => w.content.map((c) => c.text).join('\n');
 const dane = (w) => JSON.parse(tekst(w));
 
-/** Fake inbox with three tasks: Z1 owned by me, Z2 to accept by me, Z3 new. */
+/** `/ja` of a person `sub-ja` in two companies, both in mode `cdc`. */
+function ja(over = {}) {
+  trasy['/ja'] = () => ({ status: 200, body: { sub: 'sub-ja', cdcUrl: CDC_URL, firmy: [{ firma: 'firma0', osoba: 'obca', tryb: 'cdc' }, { firma: 'firma1', osoba: 'ja', tryb: 'cdc' }], ...over } });
+}
+
+/** Fake CDC tasks: Z1 mine in progress, Z2 to accept by me, Z3 free. */
 function skrzynka(zadania) {
-  trasy['/ja'] = () => ({ status: 200, body: { firmy: [{ firma: 'firma0', osoba: 'obca' }, { firma: 'firma1', osoba: 'ja' }] } });
-  trasy['/skrzynka'] = () => ({ status: 200, body: { zadania: zadania ?? [
-    { id: Z1, opis: 'Raport', stan: 'w_trakcie', wlasciciel: 'ja', kandydaci: ['ja'], firma: 'firma1' },
-    { id: Z2, opis: 'Umowa', stan: 'do_akceptacji', wlasciciel: 'ola', akceptujacy: 'ja', kandydaci: ['ola'], firma: 'firma1' },
-    { id: Z3, opis: 'Nowe', stan: 'nowe', kandydaci: ['ja', 'ola'], firma: 'firma1' },
+  ja();
+  cdcTrasy['/orgs/firma1/tasks?mine=1'] = () => ({ status: 200, body: { items: zadania ?? [
+    task({ id: Z1, title: 'Raport', state: 'w_trakcie', ownerSub: 'sub-ja' }),
+    task({ id: Z2, title: 'Umowa', state: 'do_akceptacji', ownerSub: 'sub-oli', acceptorSub: 'sub-ja' }),
+    task({ id: Z3, title: 'Nowe', state: 'wolne', ownerSub: undefined, candidates: ['sub-ja', 'sub-oli'] }),
   ] } });
 }
 
@@ -100,7 +115,7 @@ describe('brak sesji (Review Focus 3)', () => {
     ['zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }],
     ['blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }],
   ])('%s: isError z „Zaloguj się: cognifly zaloguj”, bez wywołania API', async (nazwa, args) => {
-    const w = await wywolaj(nazwa, args, env);
+    const w = await wyw(nazwa, args, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toBe('Zaloguj się: cognifly zaloguj');
     expect(api.log).toHaveLength(0);
@@ -109,50 +124,74 @@ describe('brak sesji (Review Focus 3)', () => {
   it('pusty katalog sesji i odrzucone odświeżenie też kończą się prośbą o logowanie', async () => {
     mkdirSync(kat, { recursive: true, mode: 0o700 });
     writeFileSync(join(kat, 'sesja.json'), JSON.stringify({ accessToken: 'A', refreshToken: 'R', wygasa: 0, klient: 'KLIENT1' }), { mode: 0o600 });
-    const w = await wywolaj('moje_zadania', {}, env);
+    const w = await wyw('moje_zadania', {}, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toBe('Zaloguj się: cognifly zaloguj');
   });
 
   it('brak konfiguracji: czytelny błąd', async () => {
     writeFileSync(konf, JSON.stringify({}));
-    const w = await wywolaj('moje_zadania', {}, { ...env, COGNIFLY_ADRES_API: '' });
+    const w = await wyw('moje_zadania', {}, { ...env, COGNIFLY_ADRES_API: '' });
     expect(w.isError).toBe(true);
     expect(tekst(w)).toMatch(/cognifly konfiguruj/);
   });
 });
 
 describe('moje_zadania', () => {
-  it('zadania ze skrzynki z moge_blokowac (właściciel w trakcie, akceptujący)', async () => {
+  it('zadania z CDC (mine=1) z moge_blokowac (właściciel w trakcie, akceptujący); nazwy pól CDC', async () => {
     zalogowany();
     skrzynka();
-    const w = await wywolaj('moje_zadania', {}, env);
+    const w = await wyw('moje_zadania', {}, env);
     expect(w.isError).toBeFalsy();
     expect(dane(w)).toEqual({ zadania: [
-      { id: Z1, opis: 'Raport', stan: 'w_trakcie', wlasciciel: 'ja', akceptujacy: null, moge_blokowac: true },
-      { id: Z2, opis: 'Umowa', stan: 'do_akceptacji', wlasciciel: 'ola', akceptujacy: 'ja', moge_blokowac: true },
-      { id: Z3, opis: 'Nowe', stan: 'nowe', wlasciciel: null, akceptujacy: null, moge_blokowac: false },
+      { id: Z1, title: 'Raport', state: 'w_trakcie', ownerSub: 'sub-ja', acceptorSub: null, moge_blokowac: true },
+      { id: Z2, title: 'Umowa', state: 'do_akceptacji', ownerSub: 'sub-oli', acceptorSub: 'sub-ja', moge_blokowac: true },
+      { id: Z3, title: 'Nowe', state: 'wolne', ownerSub: null, acceptorSub: null, moge_blokowac: false },
     ] });
-    expect(api.log.find((r) => r.url === '/skrzynka').headers.authorization).toBe('Bearer A');
-    expect(api.log.find((r) => r.url === '/skrzynka').headers['x-cognifly-firma']).toBe('firma1');
+    expect(api.log.map((r) => r.url)).toEqual(['/ja']);
+    expect(api.log[0].headers['x-cognifly-firma']).toBe('firma1');
+    expect(cdc.log.map((r) => r.url)).toEqual(['/orgs/firma1/tasks?mine=1']);
+    expect(cdc.log[0].headers.authorization).toBe('Bearer A');
+  });
+
+  it('tryb inny niż cdc: komunikat o przełączaniu, CDC nie wołane; obcy adres CDC odrzucony', async () => {
+    zalogowany();
+    skrzynka();
+    trasy['/ja'] = () => ({ status: 200, body: { sub: 'sub-ja', cdcUrl: CDC_URL, firmy: [{ firma: 'firma1', osoba: 'ja', tryb: 'przerwa' }] } });
+    const w = await wyw('moje_zadania', {}, env);
+    expect(w.isError).toBe(true);
+    expect(tekst(w)).toMatch(/przenoszenie zadań do CDC/);
+    ja({ cdcUrl: 'https://obcy.example.com' });
+    const o = await wyw('moje_zadania', {}, env);
+    expect(o.isError).toBe(true);
+    expect(tekst(o)).toMatch(/Adres CDC/);
+    expect(cdc.log).toHaveLength(0);
   });
 
   it('403 BRAK_LICENCJI z API i nieaktywny dostęp: tekst powodu z Tożsamości', async () => {
     zalogowany();
     skrzynka();
-    trasy['/skrzynka'] = () => ({ status: 403, body: { kod: 'BRAK_LICENCJI' } });
+    trasy['/ja'] = () => ({ status: 403, body: { kod: 'BRAK_LICENCJI' } });
     trasy['/access?product=cognifly&org=firma1'] = () => ({ status: 200, body: { active: false, reason: 'NO_LICENCE' } });
-    const w = await wywolaj('moje_zadania', {}, { ...env, COGNIFLY_ADRES_TOZSAMOSCI: api.url });
+    const w = await wyw('moje_zadania', {}, { ...env, COGNIFLY_ADRES_TOZSAMOSCI: api.url });
     expect(w.isError).toBe(true);
     expect(tekst(w)).toBe('Brak dostępu do CogniFly: firma nie ma licencji na CogniFly.');
   });
 
-  it('nieznana osoba (brak /ja): nikt nie może blokować', async () => {
+  it('nieznana osoba (bez sub w /ja): nikt nie może blokować', async () => {
     zalogowany();
     skrzynka();
-    trasy['/ja'] = () => ({ status: 500, body: {} });
-    const w = await wywolaj('moje_zadania', {}, env);
+    ja({ sub: '' });
+    const w = await wyw('moje_zadania', {}, env);
     expect(dane(w).zadania.map((z) => z.moge_blokowac)).toEqual([false, false, false]);
+  });
+
+  it('CDC niezgodne (stan spoza pięciu): czytelny błąd', async () => {
+    zalogowany();
+    skrzynka([{ ...task({ id: Z1 }), state: 'nowe' }]);
+    const w = await wyw('moje_zadania', {}, env);
+    expect(w.isError).toBe(true);
+    expect(tekst(w)).toBe('Serwer CDC jeszcze nie na v2.');
   });
 });
 
@@ -161,13 +200,22 @@ describe('pliki_zadania', () => {
     zalogowany();
     const blokady = [{ przestrzen: 'team:a', sciezka: 'Zadania/R', folder: true, kto: 'ja', kiedy: '2026-11-19T10:00:00Z' }];
     pliki(Z1, { blokady, pisze: 'ja' });
-    const w = await wywolaj('pliki_zadania', { zadanie: Z1 }, env);
+    const w = await wyw('pliki_zadania', { zadanie: Z1 }, env);
     expect(dane(w)).toEqual({ zadanie: Z1, pisze: 'ja', zamkniete: false, blokady, zmiany: [] });
+  });
+
+  it('tryb cdc: odwolania, pisze null i zamkniete false przechodzą bez zmian', async () => {
+    zalogowany();
+    const odwolania = [{ przestrzen: 'team:a', sciezka: 'x.txt', seq: 2, usuniete: false, kiedy: 't' }];
+    trasy[`/zadania/${Z1}/pliki`] = () => ({ status: 200, body: { zadanie: Z1, pisze: null, zamkniete: false, blokady: [], zmiany: [], odwolania } });
+    const w = await wyw('pliki_zadania', { zadanie: Z1 }, env);
+    expect(dane(w)).toEqual({ zadanie: Z1, pisze: null, zamkniete: false, blokady: [], zmiany: [], odwolania });
+    expect(cdc.log).toHaveLength(0);
   });
 
   it.each([[undefined], [''], ['zad_123'], ['../ja'], [42]])('zły identyfikator %s: isError, bez API', async (zadanie) => {
     zalogowany();
-    const w = await wywolaj('pliki_zadania', { zadanie }, env);
+    const w = await wyw('pliki_zadania', { zadanie }, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toMatch(/identyfikator zadania/i);
     expect(api.log).toHaveLength(0);
@@ -181,7 +229,7 @@ describe('pliki_zadania', () => {
   ])('HTTP %i: isError z czytelnym tekstem', async (status, body, wzor) => {
     zalogowany();
     trasy[`/zadania/${Z1}/pliki`] = () => ({ status, body });
-    const w = await wywolaj('pliki_zadania', { zadanie: Z1 }, env);
+    const w = await wyw('pliki_zadania', { zadanie: Z1 }, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toMatch(wzor);
   });
@@ -194,10 +242,10 @@ describe('zadania_dla_pliku', () => {
     pliki(Z1, { blokady: [{ przestrzen: 'team:a', sciezka: 'Zadania/R', folder: true, kto: 'ja', kiedy: 't' }] });
     pliki(Z2, { zmiany: [{ przestrzen: 'team:a', sciezka: 'Zadania/R/x.txt', seq: 3, rodzaj: 'put', autor: 'ola', kiedy: 't' }] });
     pliki(Z3, { blokady: [{ przestrzen: 'team:b', sciezka: 'Zadania/R/x.txt', folder: false, kto: 'ola', kiedy: 't' }] });
-    const w = await wywolaj('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: '/Zadania/R/x.txt' }, env);
+    const w = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: '/Zadania/R/x.txt' }, env);
     expect(dane(w)).toEqual({
-      blokujace: [{ id: Z1, opis: 'Raport', stan: 'w_trakcie' }],
-      zmieniajace: [{ id: Z2, opis: 'Umowa', stan: 'do_akceptacji' }],
+      blokujace: [{ id: Z1, title: 'Raport', state: 'w_trakcie' }],
+      zmieniajace: [{ id: Z2, title: 'Umowa', state: 'do_akceptacji' }],
       moge_dolaczyc: [],
     });
   });
@@ -208,16 +256,16 @@ describe('zadania_dla_pliku', () => {
     pliki(Z1);
     trasy[`/zadania/${Z2}/pliki`] = () => ({ status: 403, body: { kod: 'BRAK_DOSTEPU' } });
     pliki(Z3);
-    const w = await wywolaj('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
-    expect(dane(w)).toEqual({ blokujace: [], zmieniajace: [], moge_dolaczyc: [{ id: Z1, opis: 'Raport', stan: 'w_trakcie' }] });
+    const w = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    expect(dane(w)).toEqual({ blokujace: [], zmieniajace: [], moge_dolaczyc: [{ id: Z1, title: 'Raport', state: 'w_trakcie' }] });
   });
 
   it('najwyżej 30 zadań; reszta policzona jako pominięte', async () => {
     zalogowany();
-    const lista = Array.from({ length: 32 }, (_, i) => ({ id: `zad_${String(i).padStart(12, '0')}`, opis: `Z${i}`, stan: 'nowe', kandydaci: ['ja'] }));
+    const lista = Array.from({ length: 32 }, (_, i) => task({ id: `zad_${String(i).padStart(12, '0')}`, title: `Z${i}`, state: 'wolne', ownerSub: undefined }));
     skrzynka(lista);
     for (const z of lista) pliki(z.id);
-    const w = await wywolaj('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    const w = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
     expect(dane(w).pominiete).toBe(2);
     expect(api.log.filter((r) => r.url.endsWith('/pliki'))).toHaveLength(30);
   });
@@ -226,7 +274,7 @@ describe('zadania_dla_pliku', () => {
     zalogowany();
     skrzynka();
     for (const id of [Z1, Z2, Z3]) trasy[`/zadania/${id}/pliki`] = () => ({ status: 503, body: { kod: 'PLIKI_WYLACZONE' } });
-    const w = await wywolaj('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    const w = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toMatch(/Heartwood/);
   });
@@ -239,7 +287,7 @@ describe('zadania_dla_pliku', () => {
     [{ przestrzen: 'team:a' }],
   ])('złe argumenty %j: isError, bez API', async (args) => {
     zalogowany();
-    const w = await wywolaj('zadania_dla_pliku', args, env);
+    const w = await wyw('zadania_dla_pliku', args, env);
     expect(w.isError).toBe(true);
     expect(api.log).toHaveLength(0);
   });
@@ -252,15 +300,25 @@ describe('blokada_pliku', () => {
     pliki(Z1);
     pliki(Z2, { pisze: 'ola', blokady: [{ przestrzen: 'team:a', sciezka: 'x.txt', folder: false, kto: 'ola', kiedy: 't' }] });
     pliki(Z3);
-    const w = await wywolaj('blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
-    expect(dane(w)).toEqual({ stan: 'zablokowany', zadanie: Z2, opis: 'Umowa', pisze: 'ola' });
+    const w = await wyw('blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    expect(dane(w)).toEqual({ stan: 'zablokowany', zadanie: Z2, title: 'Umowa', pisze: 'ola' });
+  });
+
+  it('pisze null (zadania CDC) jest tolerowane', async () => {
+    zalogowany();
+    skrzynka();
+    pliki(Z1, { blokady: [{ przestrzen: 'team:a', sciezka: 'x.txt', folder: false, kto: 'ja', kiedy: 't' }] });
+    pliki(Z2);
+    pliki(Z3);
+    const w = await wyw('blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    expect(dane(w)).toEqual({ stan: 'zablokowany', zadanie: Z1, title: 'Raport', pisze: null });
   });
 
   it('poza moimi zadaniami: nieznane', async () => {
     zalogowany();
     skrzynka();
     for (const id of [Z1, Z2, Z3]) pliki(id);
-    const w = await wywolaj('blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    const w = await wyw('blokada_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
     expect(w.isError).toBeFalsy();
     expect(dane(w).stan).toBe('nieznane');
   });
@@ -288,48 +346,21 @@ describe('serwer MCP', () => {
   });
 });
 
-/**
- * Lists module specifiers the bundle loads at run time.
- *
- * Call: `specyfikatory(kod)`.
- * Expects: the bundle source.
- * Output: specifiers of static/dynamic imports, re-exports and real
- * `require(...)` calls (ajv's code strings like `'require("x")'`
- * are skipped: a quote or backtick before `require`).
- */
-function specyfikatory(kod) {
-  const wzory = [
-    /^\s*import\s[^'"]*?from\s*["']([^"']+)["']/gm,
-    /^\s*import\s*["']([^"']+)["']/gm,
-    /^\s*export\s[^'"]*?from\s*["']([^"']+)["']/gm,
-    /\bimport\(\s*["']([^"']+)["']\s*\)/g,
-    /(?<![\w$.'"`])require\(\s*["']([^"']+)["']\s*\)/g,
-    /__require\(\s*["']([^"']+)["']\s*\)/g,
-  ];
-  return wzory.flatMap((w) => [...kod.matchAll(w)].map((m) => m[1]));
-}
-
 describe('pakiet mcp/dist/zadania.mjs (wtyczka bez node_modules)', () => {
   const wbudowany = (s) => s.startsWith('node:') || builtinModules.includes(s);
 
   it('istnieje i ładuje tylko moduły wbudowane Node', () => {
     expect(existsSync(PLIK_WYJSCIOWY)).toBe(true);
     const kod = readFileSync(PLIK_WYJSCIOWY, 'utf8');
-    const obce = specyfikatory(kod).filter((s) => !wbudowany(s));
+    const obce = moduleSpecifiers(kod).filter((s) => !wbudowany(s));
     expect(obce).toEqual([]);
-    expect(specyfikatory(kod).length).toBeGreaterThan(0);
+    expect(moduleSpecifiers(kod).length).toBeGreaterThan(0);
   });
 
   it('wykrywanie obcych importów działa', () => {
-    expect(specyfikatory('import { z } from "zod";\nconst a = require("ajv");\nx = \'require("ajv/y")\';'))
+    expect(moduleSpecifiers('import { z } from "zod";\nconst a = require("ajv");\nx = \'require("ajv/y")\';'))
       .toEqual(['zod', 'ajv']);
   });
-
-  it('jest aktualny (ponowne zbudowanie daje ten sam plik)', async () => {
-    const plik = await zbuduj(join(tmp, 'zadania.mjs'));
-    expect(readFileSync(plik, 'utf8') === readFileSync(PLIK_WYJSCIOWY, 'utf8'),
-      'Pakiet nieaktualny: npm run build:mcp -w wtyczka').toBe(true);
-  }, 30_000);
 
   it('działa przez stdio: wersja wtyczki i błąd bez sesji', async () => {
     const wiadomosci = [

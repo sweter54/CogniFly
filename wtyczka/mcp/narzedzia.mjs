@@ -1,16 +1,16 @@
 // Tools of the `cognifly-zadania` MCP server: plain functions, no
-// transport. Read-only; session and API calls reuse the CLI modules.
+// transport. Read-only; tasks come from CDC (as in the CLI), files and
+// locks from `GET /zadania/{id}/pliki` of the CogniFly API (Heartwood).
 import { Stan } from '../cli/lib/sesja.mjs';
-import { ID_ZADANIA, kontekst, zSesja } from '../cli/lib/api.mjs';
+import { ID_ZADANIA, kontekst, sessionDeps, zSesja } from '../cli/lib/api.mjs';
+import { asStan, openCdc } from '../cli/lib/cdc-session.mjs';
 
 /** Most tasks whose files one tool call reads. */
 export const LIMIT_ZADAN = 30;
 
-/** Time budget of one tool call (all its API calls). */
-const CZAS_NARZEDZIA = 20_000;
+/** Time budget of one tool call (API calls around a CDC call of up to 25 s). */
+const CZAS_NARZEDZIA = 40_000;
 
-/** States in which the task owner works on the files. */
-const STANY_WLASCICIELA = ['wziete', 'w_trakcie'];
 
 /** Polish messages for the error states a tool can end with. */
 const KOMUNIKATY = {
@@ -31,13 +31,14 @@ const KOMUNIKATY = {
  *
  * Call: `wynikBledu(e)` in a tool's catch.
  * Expects: any thrown value; `Stan` carries the state.
- * Output: an MCP tool result with one Polish text (for
- * `BRAK_DOSTEPU_FIRMY` the reason text from the CLI modules).
+ * Output: an MCP tool result with one Polish text (the `komunikat`
+ * the CLI modules attached, e.g. reasons and CDC refusals, else the
+ * text of the state).
  */
 function wynikBledu(e) {
   const stan = e instanceof Stan ? e.stan : 'NIEOCZEKIWANY';
   const kod = e instanceof Stan && e.dane?.kod ? e.dane.kod : stan;
-  const komunikat = stan === 'BRAK_DOSTEPU_FIRMY' ? e.dane?.komunikat : undefined;
+  const komunikat = e instanceof Stan && typeof e.dane?.komunikat === 'string' ? e.dane.komunikat : undefined;
   const tekst = komunikat ?? KOMUNIKATY[stan] ?? `Błąd CogniFly (kod: ${kod}).`;
   return { content: [{ type: 'text', text: tekst }], isError: true };
 }
@@ -95,52 +96,34 @@ function plikZArgumentow({ przestrzen, sciezka } = {}) {
  * Tells whether a task lets the user lock and attach files, like
  * `canLockFiles` in the app (without the local daemon state).
  *
- * Call: `mogeBlokowac(zadanie, ja)`.
- * Expects: a task from the inbox and the person id (null: unknown).
- * Output: true for the owner of a taken / in-progress task and the
- * acceptor of a task waiting for acceptance.
+ * Call: `mogeBlokowac(task, sub)`.
+ * Expects: a CDC task and the person's `sub` ('' = unknown).
+ * Output: true for the owner of a task in progress and the acceptor
+ * of a task waiting for acceptance.
  */
-function mogeBlokowac(z, ja) {
-  if (ja === null) return false;
-  if (z.stan === 'do_akceptacji') return z.akceptujacy === ja;
-  return STANY_WLASCICIELA.includes(z.stan) && z.wlasciciel === ja;
+function mogeBlokowac(t, sub) {
+  if (!sub) return false;
+  if (t.state === 'do_akceptacji') return t.acceptorSub === sub;
+  return t.state === 'w_trakcie' && t.ownerSub === sub;
 }
 
 /**
- * Finds the user's person id in the selected company.
- *
- * Call: `await ktoJa(ctx)`.
- * Expects: a context from `kontekst()`.
- * Output: the person id from `GET /ja` for the default company (or
- * the only one); null when it cannot be told.
- * Throws: session errors (`WYMAGA_LOGOWANIA`, ...).
- */
-async function ktoJa(ctx) {
-  const r = await zSesja(ctx, 'GET', '/ja');
-  const firmy = r.status === 200 && Array.isArray(r.json?.firmy) ? r.json.firmy : [];
-  const domyslna = ctx.konf.firmaDomyslna;
-  const wpis = domyslna ? firmy.find((f) => f?.firma === domyslna) : firmy.length === 1 ? firmy[0] : null;
-  return typeof wpis?.osoba === 'string' ? wpis.osoba : null;
-}
-
-/**
- * Tool `moje_zadania`: the user's inbox tasks.
+ * Tool `moje_zadania`: the user's tasks from CDC (`mine=1`).
  *
  * Call: `await mojeZadania(ctx)`.
  * Expects: a context from `kontekst()`.
- * Output: `{zadania: [{id, opis, stan, wlasciciel, akceptujacy,
- * moge_blokowac}]}` (missing people as null), tasks the user can
- * lock first.
- * Throws: `Stan` on session or API errors.
+ * Output: `{zadania: [{id, title, state, ownerSub, acceptorSub,
+ * moge_blokowac}]}` with CDC field names (missing people as null),
+ * tasks the user can lock first.
+ * Throws: `Stan` on session, `/ja` or CDC errors (with `komunikat`).
  */
 async function mojeZadania(ctx) {
-  const ja = await ktoJa(ctx);
-  const r = await zSesja(ctx, 'GET', '/skrzynka');
-  if (r.status !== 200) odmowa(r);
-  const lista = Array.isArray(r.json?.zadania) ? r.json.zadania : [];
-  const zadania = lista.map((z) => ({
-    id: z.id, opis: z.opis ?? '', stan: z.stan, wlasciciel: z.wlasciciel ?? null,
-    akceptujacy: z.akceptujacy ?? null, moge_blokowac: mogeBlokowac(z, ja),
+  const { client, sub } = await openCdc(sessionDeps(ctx));
+  let lista;
+  try { lista = await client.mine(); } catch (e) { throw asStan(e); }
+  const zadania = lista.map((t) => ({
+    id: t.id, title: t.title, state: t.state, ownerSub: t.ownerSub ?? null,
+    acceptorSub: t.acceptorSub ?? null, moge_blokowac: mogeBlokowac(t, sub),
   }));
   // Stable sort: lockable tasks first, so the cut keeps them.
   zadania.sort((a, b) => Number(b.moge_blokowac) - Number(a.moge_blokowac));
@@ -152,7 +135,8 @@ async function mojeZadania(ctx) {
  *
  * Call: `await plikiZadania(ctx, id)`.
  * Expects: a validated task id.
- * Output: the body of `GET /zadania/{id}/pliki`.
+ * Output: the body of `GET /zadania/{id}/pliki` (in mode `cdc` with
+ * `odwolania[]`, `pisze: null`, `zamkniete: false`).
  * Throws: `Stan` (`BRAK_DOSTEPU`, `NIE_ZNALEZIONO`, `PLIKI_WYLACZONE`).
  */
 async function plikiZadania(ctx, id) {
@@ -165,7 +149,7 @@ async function plikiZadania(ctx, id) {
  * Reads the files of the user's tasks (at most `LIMIT_ZADAN`).
  *
  * Call: `await plikiMoichZadan(ctx)`.
- * Expects: a context; `/ja` runs first, so a stale token is
+ * Expects: a context; `/ja` and CDC run first, so a stale token is
  * refreshed once before the parallel calls.
  * Output: `{wpisy: [{zadanie, pliki}], pominiete}`; tasks without
  * access (403/404) are skipped.
@@ -210,8 +194,8 @@ function obejmuje(blokada, plik) {
   return blokada.folder === true ? podSciezka(plik.sciezka, s) : s === plik.sciezka;
 }
 
-/** Short task reference returned by the file tools. */
-const skrot = (z) => ({ id: z.id, opis: z.opis, stan: z.stan });
+/** Short task reference returned by the file tools (CDC field names). */
+const skrot = (z) => ({ id: z.id, title: z.title, state: z.state });
 
 /**
  * Tool `zadania_dla_pliku`: the user's tasks related to a file.
@@ -238,14 +222,15 @@ async function zadaniaDlaPliku(ctx, plik) {
  *
  * Call: `await blokadaPliku(ctx, plik)`.
  * Expects: a normalized `{przestrzen, sciezka}`.
- * Output: `{stan: 'zablokowany', zadanie, opis, pisze}` or, as locks
- * of other tasks are not visible, `{stan: 'nieznane', powod}`.
+ * Output: `{stan: 'zablokowany', zadanie, title, pisze}` (`pisze` is
+ * null for CDC tasks: CogniFly no longer tracks the writer) or, as
+ * locks of other tasks are not visible, `{stan: 'nieznane', powod}`.
  * Throws: `Stan` on session errors or `PLIKI_WYLACZONE`.
  */
 async function blokadaPliku(ctx, plik) {
   const { wpisy, pominiete } = await plikiMoichZadan(ctx);
   const w = wpisy.find((x) => (x.pliki?.blokady ?? []).some((b) => obejmuje(b, plik)));
-  if (w) return { stan: 'zablokowany', zadanie: w.zadanie.id, opis: w.zadanie.opis, pisze: w.pliki.pisze ?? null };
+  if (w) return { stan: 'zablokowany', zadanie: w.zadanie.id, title: w.zadanie.title, pisze: w.pliki.pisze ?? null };
   const powod = 'Żadne z Twoich zadań nie blokuje tego pliku; blokad innych zadań connector nie widzi.';
   return { stan: 'nieznane', powod, ...(pominiete ? { pominiete } : {}) };
 }
@@ -257,7 +242,7 @@ async function blokadaPliku(ctx, plik) {
 export const NARZEDZIA = [
   {
     nazwa: 'moje_zadania',
-    opis: 'Zadania z mojej skrzynki CogniFly: id, opis, stan, właściciel, akceptujący i czy mogę blokować ich pliki.',
+    opis: 'Moje zadania z CDC (id, title, state, ownerSub, acceptorSub) i czy mogę blokować ich pliki.',
     argumenty: [],
     sprawdz: () => ({}),
     tylkoOdczyt: true,
@@ -265,7 +250,7 @@ export const NARZEDZIA = [
   },
   {
     nazwa: 'pliki_zadania',
-    opis: 'Pliki zadania z Heartwood: blokady, zmiany, kto pisze i czy praca jest zamknięta.',
+    opis: 'Pliki zadania z Heartwood: blokady, zmiany i odwołania (pola pisze i zamkniete są dla zadań CDC zawsze puste).',
     argumenty: ['zadanie'],
     sprawdz: (a) => ({ zadanie: idZadania(a.zadanie) }),
     tylkoOdczyt: true,
@@ -281,7 +266,7 @@ export const NARZEDZIA = [
   },
   {
     nazwa: 'blokada_pliku',
-    opis: 'Czy plik jest zablokowany przez jedno z moich zadań i kto w nim pisze; poza moimi zadaniami stan „nieznane”.',
+    opis: 'Czy plik jest zablokowany przez jedno z moich zadań; poza moimi zadaniami stan „nieznane”.',
     argumenty: ['przestrzen', 'sciezka'],
     sprawdz: plikZArgumentow,
     tylkoOdczyt: true,
@@ -300,16 +285,17 @@ export const OPISY_ARGUMENTOW = {
  * Runs one tool and wraps the answer for MCP.
  *
  * Call: `await wywolaj('moje_zadania', {}, process.env)`.
- * Expects: a tool name, its arguments and the environment.
+ * Expects: a tool name, its arguments, the environment and optional
+ * `{fetchFn}` for the CDC client (tests).
  * Output: `{content: [{type: 'text', text: JSON}]}`, or `isError`
  * with a Polish message (never throws).
  */
-export async function wywolaj(nazwa, args, env = process.env) {
+export async function wywolaj(nazwa, args, env = process.env, { fetchFn } = {}) {
   const n = NARZEDZIA.find((x) => x.nazwa === nazwa);
   if (!n) return { content: [{ type: 'text', text: `Nieznane narzędzie: ${nazwa}` }], isError: true };
   try {
     const a = n.sprawdz(args && typeof args === 'object' ? args : {});
-    const ctx = kontekst(env, {}, AbortSignal.timeout(CZAS_NARZEDZIA));
+    const ctx = { ...kontekst(env, {}, AbortSignal.timeout(CZAS_NARZEDZIA)), ...(fetchFn ? { fetchFn } : {}) };
     const wynik = await n.wykonaj(ctx, a);
     return { content: [{ type: 'text', text: JSON.stringify(wynik, null, 2) }] };
   } catch (e) {
