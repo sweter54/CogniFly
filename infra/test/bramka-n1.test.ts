@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { BRAK, checkGate, gateDeps, OSTRZEZENIE_KONTEKST, type GateDeps } from '../skrypty/bramka-n1.js';
 
-const HEALTH_OK = { kontrakt: 2, notifications: true, context: true };
+const HEALTH_OK = { kontrakt: 2, notifications: true, channels: true, context: true };
 
 /** Fake CDC readers; each answer can be replaced per test. */
 const deps = (health: unknown = HEALTH_OK, settings: unknown = { external_channels: true }): GateDeps => ({
@@ -15,9 +15,17 @@ describe('checkGate', () => {
   });
 
   test('gate_fails_without_notifications_capability', async () => {
-    const r = await checkGate('pilot', deps({ kontrakt: 2, context: true }));
+    const r = await checkGate('pilot', deps({ kontrakt: 2, channels: true, context: true }));
     expect(r.ok).toBe(false);
     expect(r.brak).toEqual([BRAK.skrzynka]);
+  });
+
+  test('gate_fails_when_channel_adapters_missing', async () => {
+    for (const channels of [false, undefined, 'true']) {
+      const r = await checkGate('pilot', deps({ ...HEALTH_OK, channels }));
+      expect(r.ok).toBe(false);
+      expect(r.brak).toEqual([BRAK.adaptery]);
+    }
   });
 
   test('gate_fails_when_external_channels_off', async () => {
@@ -37,7 +45,7 @@ describe('checkGate', () => {
   });
 
   test('gate_warns_but_does_not_block_without_context_capability', async () => {
-    const r = await checkGate('pilot', deps({ kontrakt: 2, notifications: true }));
+    const r = await checkGate('pilot', deps({ kontrakt: 2, notifications: true, channels: true }));
     expect(r.ok).toBe(true);
     expect(r.brak).toEqual([]);
     expect(r.ostrzezenia).toEqual([OSTRZEZENIE_KONTEKST]);
@@ -47,7 +55,7 @@ describe('checkGate', () => {
   test('lists_every_unmet_item_and_asks_settings_for_the_company', async () => {
     const d = deps({ kontrakt: 1 }, { external_channels: false });
     const r = await checkGate('inna', d);
-    expect(r.brak).toEqual([BRAK.kontrakt, BRAK.skrzynka, BRAK.kanaly]);
+    expect(r.brak).toEqual([BRAK.kontrakt, BRAK.skrzynka, BRAK.adaptery, BRAK.kanaly]);
     expect(d.settings).toHaveBeenCalledWith('inna');
   });
 

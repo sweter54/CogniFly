@@ -2,9 +2,11 @@
  * Gate N1 (spec 3.10, N14): may a company enter `przerwa` or `cdc`?
  *
  * The gate is read-only and per company. It needs two answers from CDC:
- *  (a) `GET {cdcUrl}/health` reports `kontrakt: 2` and `notifications: true`
- *      (the notification inbox works); `context: true` (the private
- *      `me/context` store) only produces a warning;
+ *  (a) `GET {cdcUrl}/health` reports `kontrakt: 2`, `notifications: true`
+ *      (the notification inbox works) and `channels: true` (the e-mail and
+ *      Discord adapters exist: without them a company entering `cdc` would
+ *      lose both channels); `context: true` (the private `me/context`
+ *      store) only produces a warning;
  *  (b) the company's `external_channels` setting is `true`, read with
  *      `GET /int/orgs/{org}/settings` (SigV4, operator role).
  *
@@ -32,6 +34,7 @@ export interface GateDeps {
 export const BRAK = {
   kontrakt: 'CDC nie zgłasza kontraktu 2 (/health: kontrakt)',
   skrzynka: 'CDC nie zgłasza działającej skrzynki powiadomień (/health: notifications)',
+  adaptery: 'CDC nie zgłasza działających kanałów e-mail i Discord (/health: channels); firma straciłaby je po przełączeniu',
   kanaly: 'external_channels wyłączone dla firmy (GET /int/orgs/{org}/settings)',
 } as const;
 
@@ -59,8 +62,8 @@ async function ask(read: () => Promise<unknown>, what: string): Promise<{ body: 
  *
  * Call: `await checkGate('pilot', deps)`.
  * Expects: a company id and injectable CDC readers.
- * Output: `ok` only when `kontrakt === 2`, `notifications === true` and the
- * company's `external_channels === true`; `brak` lists every unmet item;
+ * Output: `ok` only when `kontrakt === 2`, `notifications === true`,
+ * `channels === true` and the company's `external_channels === true`; `brak` lists every unmet item;
  * `ostrzezenia` has the `me/context` warning when `context !== true`.
  * Never throws: a failed read is an unmet item.
  */
@@ -75,6 +78,7 @@ export async function checkGate(firma: string, deps: GateDeps): Promise<GateResu
     const h = isObject(health.body) ? health.body : {};
     if (h.kontrakt !== 2) brak.push(BRAK.kontrakt);
     if (h.notifications !== true) brak.push(BRAK.skrzynka);
+    if (h.channels !== true) brak.push(BRAK.adaptery);
     if (h.context !== true) ostrzezenia.push(OSTRZEZENIE_KONTEKST);
   }
 

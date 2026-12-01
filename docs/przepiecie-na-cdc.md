@@ -31,8 +31,11 @@ pozycje oznaczone „blokuje” nie są spełnione.
 
 - [ ] CDC v2 stoi na `cdc-test` (dziś v1). Blokuje: bramka N1 odmówi.
 - [ ] Skrzynka powiadomień działa, a `GET <CDC>/health` zwraca `kontrakt: 2`,
-      `notifications: true` i `context: true`. Blokuje (kontrakt i skrzynka);
-      `context` jest tylko ostrzeżeniem (patrz „S13 i S14 odroczone”).
+      `notifications: true`, `channels: true` i `context: true`. Blokuje (kontrakt,
+      skrzynka i kanały); `context` jest tylko ostrzeżeniem (patrz „S13 i S14
+      odroczone”). `channels: true` CDC zgłasza dopiero, gdy adaptery e-mail i
+      Discord istnieją; do tego czasu firma po przełączeniu straciłaby oba kanały
+      (CogniFly wyłącza własne powiadomienia), więc bramka odmawia.
 - [ ] `external_channels` dla firmy `pilot` jest włączone
       (`GET /int/orgs/pilot/settings`). Blokuje. Bramka sprawdza ustawienie, nie
       dostarczenie: e-mail i Discord potwierdza się ręcznie w S3 i S7.
@@ -143,7 +146,7 @@ npx tsx infra/skrypty/ustaw-tryb.ts --firma pilot --tryb przerwa
 npx tsx infra/skrypty/ustaw-tryb.ts --firma pilot --tryb przerwa --zastosuj
 ```
 
-Bramka N1 (kontrakt 2, skrzynka, `external_channels`) musi być spełniona; inaczej
+Bramka N1 (kontrakt 2, skrzynka, `channels`, `external_channels`) musi być spełniona; inaczej
 skrypt wypisuje braki, kończy kodem 1 i nie rusza flagi. Brak `me/context` to tylko
 ostrzeżenie. Od teraz zapisy zadań dają 503 `PRZERWA`, a `Przetwarzanie`,
 `Eskalacja`, strumień pracy Heartwood i sygnały dostarczeń nic nie zapisują.
@@ -315,8 +318,8 @@ okno sprawdza na żywo, na Claude Desktop:
 6. **Zaległe eskalacje.** Dla identyfikatorów z linii „Zaległa eskalacja”
    `przenies-do-cdc` sprawdź `task.alarm` po przebiegu `Reconcile` CDC. Jeśli alarmu
    nie ma długo po przebiegu, zgłoś to operatorowi CDC; ręcznie nie tworzysz alarmu.
-7. **Dostarczenie e-maila i Discorda** w S3 i S7 (bramka N1 sprawdza ustawienie,
-   nie dostarczenie).
+7. **Dostarczenie e-maila i Discorda** w S3 i S7 (bramka N1 sprawdza, że CDC zgłasza
+   `channels: true` i że ustawienie jest włączone, nie samo dostarczenie).
 
 ## Wycofanie
 
