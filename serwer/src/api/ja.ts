@@ -1,4 +1,4 @@
-import type { MeResponse } from '@cognifly/wspolne/api';
+import type { MeResponseV1 as MeResponse } from '@cognifly/wspolne/v1';
 import { firmyZTokenu, type Odpowiedz, type ZdarzenieApi } from './kontekst.js';
 
 /**

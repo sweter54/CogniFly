@@ -1,5 +1,6 @@
 // Pure mapping of a CogniFly task to Heartwood's work state.
-import { TASK_ID_PATTERN, type Task } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
+import { type TaskV1 as Task } from '@cognifly/wspolne/v1';
 
 /** Heartwood work state; `writer` is a CogniFly person id. */
 export type WorkState = { writer: string | null; closed: boolean };

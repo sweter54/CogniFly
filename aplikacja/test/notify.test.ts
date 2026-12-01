@@ -1,4 +1,4 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { describe, expect, it } from 'vitest';
 import { loadSeen, notificationBody, notificationTitle, pickNew, saveSeen, trayTitle, trayTooltip } from '../src/logic/notify.js';
 import { memoryStore } from '../src/logic/storage.js';

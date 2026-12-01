@@ -1,6 +1,6 @@
 // Pure presentation rules of the inbox list (no DOM): order of tasks
 // and which state the "change state" select shows.
-import { USER_SETTABLE_STATES, WAITING_STATES, type Task } from '@cognifly/wspolne/api';
+import { USER_SETTABLE_STATES_V1 as USER_SETTABLE_STATES, WAITING_STATES_V1 as WAITING_STATES, type TaskV1 as Task } from '@cognifly/wspolne/v1';
 
 /** States after which nothing more is expected from the owner. */
 const FINISHED_STATES: readonly string[] = ['zrobione', 'usuniete'];

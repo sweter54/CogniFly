@@ -6,7 +6,9 @@
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./api": "./src/api.ts"
+    "./api": "./src/api.ts",
+    "./v1": "./src/v1.ts",
+    "./odpowiedzi": "./src/odpowiedzi.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests"

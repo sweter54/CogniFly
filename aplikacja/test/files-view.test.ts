@@ -1,4 +1,4 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { describe, expect, it } from 'vitest';
 import {
   adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,

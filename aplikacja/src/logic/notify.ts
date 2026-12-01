@@ -1,6 +1,6 @@
 // What to notify about and what the tray shows. Only the server-built
 // `opis` ever reaches a notification (other task text is data).
-import { RETURNED_STATES, WAITING_STATES, type Task } from '@cognifly/wspolne/api';
+import { RETURNED_STATES_V1 as RETURNED_STATES, WAITING_STATES_V1 as WAITING_STATES, type TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { readJson, writeJson, type KeyValueStore } from './storage.js';
 import { plural } from './text.js';
 

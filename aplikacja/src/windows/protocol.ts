@@ -1,6 +1,6 @@
 // Contract between UI windows and the background window: method names,
 // window labels and pushed events. Shared by both sides.
-import type { Task, UserSettableState } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task, UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */

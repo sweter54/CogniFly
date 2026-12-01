@@ -3,7 +3,7 @@ import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { Kanal } from '@cognifly/wspolne';
 import { klient, nazwaTabeli, pauza, transakcja } from './tabela.js';
-import type { Escalation, Task, TaskState } from '@cognifly/wspolne/api';
+import type { EscalationV1 as Escalation, TaskV1 as Task, TaskStateV1 as TaskState } from '@cognifly/wspolne/v1';
 
 // Kontrakt API żyje w @cognifly/wspolne/api (współdzielony z aplikacją).
 export type StanZadania = TaskState;

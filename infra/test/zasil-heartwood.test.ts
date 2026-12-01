@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import {
   opisz, planZasilenia, przeczytajOpcje, wykonaj, zasil, type Zaleznosci,
 } from '../skrypty/zasil-heartwood.js';

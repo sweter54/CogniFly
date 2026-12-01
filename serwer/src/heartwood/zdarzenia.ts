@@ -1,7 +1,7 @@
 // Turns Heartwood events from the host bus into CogniFly events,
 // tasks and notifications (source `pliki`, decision D7 of the plan).
 import { idZdarzenia, zwalidujZdarzenie, type Kanal, type Zdarzenie } from '@cognifly/wspolne';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { przytnij } from '../powiadomienia/format.js';
 import type { WyslijPowiadomienia } from '../przetwarzanie/obsluz.js';
 import { taskIdOf, workStateOf } from './praca.js';

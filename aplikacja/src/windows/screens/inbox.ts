@@ -1,6 +1,7 @@
 // Inbox screen: the user's tasks with "biorę" and state changes.
 // Task text is inserted with textContent only (it is data).
-import type { Person, Task, UserSettableState } from '@cognifly/wspolne/api';
+import type { Person } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task, UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
 import { displayOrder, isFinished, selectValue, taskNote } from '../../logic/inbox-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';

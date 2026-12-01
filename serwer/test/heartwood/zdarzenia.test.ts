@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { idZdarzenia, zwalidujZdarzenie, type Zdarzenie } from '@cognifly/wspolne';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import {
   handleHeartwoodEvent, plan, writerOfWork, type HwEvent, type Lookup,
 } from '../../src/heartwood/zdarzenia.js';

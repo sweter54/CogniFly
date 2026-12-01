@@ -2,7 +2,8 @@
 // sender's choices for a rejected task ("Pliki zadania" are in
 // task-files.ts). Person text (the reason) is shown with textContent
 // only: it is data.
-import type { Person, Task } from '@cognifly/wspolne/api';
+import type { Person } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { canReject, isAcceptor } from '../../logic/inbox-view.js';
 import { armed, type Call } from '../ui.js';
 

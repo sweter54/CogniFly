@@ -1,4 +1,4 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { describe, expect, it } from 'vitest';
 import { attentionEntries, attentionQueue, MAX_ATTENTION_ITEMS, menuText, type AttentionItem } from '../src/logic/attention.js';
 import { conflictKey } from '../src/logic/files-view.js';

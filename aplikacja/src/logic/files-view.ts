@@ -1,7 +1,8 @@
 // What the "Pliki" screen and the task file buttons show: pure view
 // model built from the files part of the view. Paths, names and
 // reasons from the daemon are data; the UI sets them via textContent.
-import { TASK_ID_PATTERN, type Task } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
+import { type TaskV1 as Task } from '@cognifly/wspolne/v1';
 import {
   hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
   type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,

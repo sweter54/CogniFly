@@ -1,7 +1,8 @@
 // Brain of the background window: owns config, session, polling,
 // notifications and the rpc handlers. Platform effects are injected
 // as ports, so the whole flow is unit-tested without Tauri.
-import { TASK_ID_PATTERN, THREAD_PATTERN, type Task, type UserSettableState } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN, THREAD_PATTERN } from '@cognifly/wspolne/api';
+import { type TaskV1 as Task, type UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
 import type { InboxView, Methods, Screen } from '../windows/protocol.js';
 import {
   accessMessage, ACCESS_EVERY_MS, checkAccess, companyChoiceMessage, companySwitchedMessage, isLicenceError, licenceMessage,

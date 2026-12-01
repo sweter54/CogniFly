@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import type { DynamoDBStreamEvent } from 'aws-lambda';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { IntError, type IntClient } from '../../src/heartwood/klient.js';
 import { changedWork, handleStream } from '../../src/heartwood/strumien.js';
 

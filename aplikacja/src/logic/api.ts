@@ -1,7 +1,6 @@
 // Client of the CogniFly HTTP API (Cognito JWT + X-Cognifly-Firma).
-import {
-  isRepo, TASK_ID_PATTERN, USER_SETTABLE_STATES, type MeResponse, type Person, type Task, type UserSettableState,
-} from '@cognifly/wspolne/api';
+import { isRepo, TASK_ID_PATTERN, type Person } from '@cognifly/wspolne/api';
+import { USER_SETTABLE_STATES_V1 as USER_SETTABLE_STATES, type MeResponseV1 as MeResponse, type TaskV1 as Task, type UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
 import type { AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
