@@ -161,14 +161,14 @@ Nowa czysta warstwa w `aplikacja/src/logic/` (nazwy do ustalenia przez budownicz
 
 Zgodnie z decyzją z §2 aplikacja nie ma sekcji GitHuba. Zadania, które powstały ze zdarzeń GitHuba (reguła CDC, `POST /recenzje`, „Dostarcz”), są zwykłymi zadaniami: widać je w Moje, Nowe, Do akceptacji, Alarmy i Wszystkie według roli, z tymi samymi akcjami co inne. Aplikacja nie czyta `externalKey` ani `sourceKey` do żadnej logiki widoku.
 
-Istniejący przycisk „Poproś o code review” zostaje **tymczasowo**, bo nie ma jeszcze konektora, który go zastąpi, a jego usunięcie byłoby utratą funkcji. Przenosi się do górnego paska aplikacji, a formularz (repo, numer PR, recenzenci) otwiera się jako dialog zamiast być wstawiony w stronę. Jego usunięcie to część osobnego projektu przeniesienia GitHuba do konektora.
+Przycisk „Poproś o code review” i jego obsługa w kliencie (formularz, rpc `review.request`, `api.requestReview`) **są usuwane** (decyzja Michała, 2026-12-01): prośby o review będą sprawą skilla w Claude. Serwerowy `POST /recenzje` zostaje bez zmian dla projektu konektora.
 
 ### 5.6 Co się nie zmienia
 
 - Logowanie (cztery kroki) i jego ekran: na logowaniu nie ma panelu bocznego, formularz jest jedną wyśrodkowaną kolumną; panel boczny pojawia się po zalogowaniu.
 - Górny pasek (nazwa, e-mail, „Wyloguj”) zostaje. Zakładki `#nav` zastępuje panel boczny. Paski komunikatów (`#blocked`, `#status`, `#tasks-note`, `#autosave`) zostają nad panelami, na całą szerokość, i zawijają tekst.
 - Ekrany Pliki i Ustawienia: ta sama zawartość, wchodzą jako pozycje panelu bocznego i dostają reguły rozmiarów z §5.3 (zawijanie, brak obcinania). Nie przebudowuję drzewa plików.
-- Wszystkie rpc (`inbox.refresh`, `task.*`, `review.request`, …) i ich semantyka.
+- Wszystkie rpc (`inbox.refresh`, `task.*`, …) i ich semantyka, poza usuniętym `review.request`.
 - Powiadomienia: lista nieprzeczytanych jest dziś nad zadaniami. Po zmianie wchodzi do sekcji „Nowe” (nad wierszami zadań), z tymi samymi przyciskami „Pokaż zadanie” i „Przeczytane”. Dotyczy to wszystkich nieprzeczytanych powiadomień, także o zadaniach spoza „Nowe”.
 - Nawigacja do zadania (`highlight`, `task.focus`, kliknięcie powiadomienia w zasobniku, „Pokaż zadanie”): okno wybiera **pierwszą sekcję w kolejności Nowe, Moje, Do akceptacji, Alarmy, Wszystkie, w której zadanie jest**, zaznacza je i podświetla na 5 s jak dziś. Zadanie zakończone: sekcja „Zakończone”.
 

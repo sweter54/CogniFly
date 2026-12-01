@@ -19,7 +19,7 @@
 - Progi: ≥ 900 px trzy panele (boczny 200–240, lista min. 260, szczegóły min. 340); 640–899 px dwa panele (pasek 56, lista min. 220, szczegóły min. 340); < 640 px jeden panel. Minimum okna: szerokość 420, wysokość 480 (`aplikacja/src-tauri/tauri.conf.json`).
 - Zapis `localStorage` klucz `cognifly.layout`, tylko po przeciągnięciu rozdzielacza; przy wczytaniu przycinany do granic; błąd lub brak zapisu = wartości domyślne.
 - Kolejność sekcji panelu bocznego: Moje, Nowe, Do akceptacji, Alarmy, Wszystkie, Pliki, Ustawienia, Zakończone. Kolejność wyboru sekcji dla zadania: Nowe, Moje, Do akceptacji, Alarmy, Wszystkie (zakończone: Zakończone).
-- GitHub nie jest odpowiedzialnością CogniFly (decyzja Michała, spec §2): żadnej sekcji, grupowania ani logiki widoku opartej na `externalKey`/`sourceKey`. Przycisk „Poproś o code review” zostaje tymczasowo (patrz Zadanie 5).
+- GitHub nie jest odpowiedzialnością CogniFly (decyzja Michała, spec §2): żadnej sekcji, grupowania ani logiki widoku opartej na `externalKey`/`sourceKey`. Przycisk „Poproś o code review” i jego obsługa w kliencie są usuwane (Task 5); serwerowy `POST /recenzje` zostaje dla projektu konektora.
 - Wszystkie dzisiejsze akcje zostają i działają jak dziś (S5 ze specyfikacji), w tym drugie kliknięcie przy „Zakończ sam”, „Zaakceptuj”, „Anuluj zadanie” i dwa przyciski Claude przy istniejącym wątku.
 - Uruchomienie: `cd aplikacja && npx vitest run && npx tsc --noEmit`. Aplikacja dev działa w tle (`npm run tauri dev`); HTML i CSS przeładowuje Vite. Nie uruchamiaj jej drugi raz.
 - Commity po polsku lub angielsku w stylu repozytorium (`feat(aplikacja): …`), z linią `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Bez pushu.
@@ -152,22 +152,20 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 
 ---
 
-### Task 5: prośba o code review w dialogu (bez sekcji GitHuba)
+### Task 5: usunięcie „Poproś o code review” z aplikacji
 
-GitHub nie jest odpowiedzialnością CogniFly, więc nie ma sekcji ani grupowania. Przycisk „Poproś o code review” zostaje tymczasowo (do czasu konektora), ale w nowym układzie jako dialog w górnym pasku.
+Decyzja Michała (2026-12-01, po zatwierdzeniu planu): GitHub nie jest odpowiedzialnością CogniFly, a przycisk też ma wylecieć; prośby o review będą sprawą skilla w Claude. Zadanie usuwa całą funkcję z klienta. Serwer (`POST /recenzje`) zostaje bez zmian: należy do osobnego projektu konektora.
 
 **Pliki:**
-- Modify: `aplikacja/main.html` (przycisk „Poproś o code review” w górnym pasku, widoczny po zalogowaniu; `#review-form` staje się `<dialog id="review-dialog">`), `aplikacja/src/windows/screens/review-request.ts`, `aplikacja/src/style.css`
+- Delete: `aplikacja/src/windows/screens/review-request.ts`
+- Modify: `aplikacja/main.html` (usuń `#review-open`, `#review-form` i cały formularz), `aplikacja/src/windows/main.ts` (usuń import i `mountReviewRequest`), `aplikacja/src/windows/protocol.ts` (usuń `'review.request'`), `aplikacja/src/logic/controller.ts` (usuń handler `review.request` i `requestReview`), `aplikacja/src/logic/api.ts` (usuń `requestReview` i pomocnik odczytu id zadania prośby, jeśli nie jest już używany), `aplikacja/src/style.css` (usuń reguły wyłącznie dla formularza prośby, jeśli takie są)
+- Modify tests: `aplikacja/test/controller.test.ts` (usuń przypadki `review.request`, w tym w macierzach licencji i parametrów), `aplikacja/test/api.test.ts` (usuń testy `requestReview`)
 
-**Interfaces:**
-- `mountReviewRequest(call, me, onSent)` zachowuje podpis i zwraca `ReviewRequestForm { close(): void }`; zmienia się tylko to, że element formularza otwiera się jako dialog (`showModal`).
+**Zachowanie:** nic w aplikacji nie wysyła `POST /recenzje`; `grep -rn "review.request\|requestReview\|review-open\|review-form" aplikacja/src aplikacja/test aplikacja/main.html` nie zwraca niczego. Reszta rpc działa bez zmian.
 
-**Zachowanie:** pola i wysyłka bez zmian (`review.request`); Esc i „Anuluj” zamykają; po sukcesie `onSent()` odświeża skrzynkę. Żadnego odczytu `externalKey` ani `sourceKey` w kodzie widoku.
-
-- [ ] **Krok 1: Przenieś przycisk i zamień formularz w `<dialog>`** zgodnie z zachowaniem.
-- [ ] **Krok 2: Automatyczne:** `npx vitest run && npx tsc --noEmit`.
-- [ ] **Krok 3: Ręcznie:** dialog otwiera się, lista recenzentów się ładuje, Esc zamyka; wysłanie prośby to zapis do CDC, więc robimy je tylko za zgodą Michała na zadaniu testowym.
-- [ ] **Krok 4: Commit:** `feat(aplikacja): prośba o code review jako dialog w górnym pasku`.
+- [ ] **Krok 1: Usuń testy** funkcji (to jedyne „testy” tego zadania: ich zniknięcie ma być jedyną zmianą wyniku), potem kod z wymienionych plików. Bez nowych testów: usuwamy zachowanie.
+- [ ] **Krok 2: Sprawdzenia:** `cd aplikacja && npx vitest run && npx tsc --noEmit` zielone; `grep` z zachowania wyżej puste.
+- [ ] **Krok 3: Commit:** `refactor(aplikacja): usuń prośbę o code review z klienta (GitHub poza CogniFly)`.
 
 ---
 
