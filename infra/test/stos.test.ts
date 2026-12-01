@@ -176,9 +176,9 @@ describe('stos CogniFly', () => {
     for (const s of stm) expect(s.Resource).not.toBe('*');
   });
 
-  test('HTTP API: webhook bez autoryzatora, 18 tras API z JWT (Platforma)', () => {
+  test('HTTP API: webhook bez autoryzatora, 19 tras API z JWT (Platforma)', () => {
     const trasy = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties);
-    expect(trasy).toHaveLength(19);
+    expect(trasy).toHaveLength(20);
     const wh = trasy.find((r) => r.RouteKey === 'POST /webhook/github/{firma}');
     expect(wh).toBeDefined();
     expect(wh.AuthorizationType ?? 'NONE').toBe('NONE');
@@ -274,6 +274,24 @@ describe('stos CogniFly', () => {
       expect(r, k).toBeDefined();
       expect(r.AuthorizationType, k).toBe('JWT');
     }
+  });
+
+  test('new_routes_exist_event_by_id', () => {
+    const trasa = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties).find((x) => x.RouteKey === 'GET /zdarzenia/{id}');
+    expect(trasa).toBeDefined();
+    expect(trasa.AuthorizationType).toBe('JWT');
+    expect(JSON.stringify(trasa.Target)).toContain('ApiIntegracja');
+  });
+
+  test('api_lambda_can_read_task_mode_parameters', () => {
+    const [, f] = zasoby('AWS::Lambda::Function').find(([id]) => id.startsWith('Api') && !id.includes('Logi'))!;
+    expect(f.Properties.Environment.Variables).toMatchObject({ COGNIFLY_ETAP: 'test' });
+    expect(f.Properties.Environment.Variables).toHaveProperty('CDC_URL');
+    const [, p] = zasoby('AWS::IAM::Policy').find(([id]) => id.startsWith('ApiServiceRole'))!;
+    const stm: any[] = p.Properties.PolicyDocument.Statement.filter((s: any) => ([] as string[]).concat(s.Action).includes('ssm:GetParameter'));
+    expect(stm).toHaveLength(1);
+    expect(stm[0].Action).toBe('ssm:GetParameter');
+    expect(JSON.stringify(stm[0].Resource)).toContain(':parameter/cognifly/test/zadania-w-cdc/*');
   });
 
   test('dostarczenia: Lambda, reguła sygnałów z webhooka (poza potokiem zdarzeń) i harmonogram co 10 min', () => {

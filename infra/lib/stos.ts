@@ -42,6 +42,18 @@ export function ssm(scope: Construct, nazwa: string): string {
   return StringParameter.valueForStringParameter(scope, `/platforma/${ETAP}/${nazwa}`);
 }
 
+/**
+ * Reads the CDC API address of this stage at synth time.
+ *
+ * Call: `adresCdc(this)`.
+ * Expects: a stack with explicit account and region.
+ * Output: the value of SSM `/cdc/<ETAP>/api-url`; '' when the
+ *   parameter does not exist (clients then see no CDC address).
+ */
+function adresCdc(scope: Construct): string {
+  return StringParameter.valueFromLookup(scope, `/cdc/${ETAP}/api-url`, '');
+}
+
 /** Detail types of Identity events handled by `TozsamoscZdarzenia`. */
 const TYPY_TOZSAMOSCI = ['person.added', 'person.role_changed', 'person.removed'];
 
@@ -182,8 +194,17 @@ export class StosCogniFly extends Stack {
     const adresTozsamosci = ssm(this, 'tozsamosc/api-url');
     const api = wspolne('Api', 'api/index.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, TOZSAMOSC_URL: adresTozsamosci,
+      COGNIFLY_ETAP: ETAP, // etap in the task-mode parameter name `/cognifly/<etap>/zadania-w-cdc/<firma>`
+      CDC_URL: adresCdc(this), // returned by `GET /ja`; '' while CDC publishes no address
       ...(heartwood ? { HEARTWOOD_INT_URL: heartwood.intUrl } : {}),
     });
+    // Tryb zadań per firma (serwer/src/cdc/mode.ts) czyta parametry SSM zadania-w-cdc/<firma>.
+    api.addToRolePolicy(new PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [this.formatArn({
+        service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/zadania-w-cdc/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+      })],
+    }));
     // Nasłuch dostarczeń: ocenia zaakceptowane PR (tylko odczyt GitHuba) i tworzy zadania „Dostarcz”.
     const dostarczenia = wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI });
 
@@ -392,7 +413,7 @@ export class StosCogniFly extends Stack {
     });
     const apiIntegracja = new HttpLambdaIntegration('ApiIntegracja', api);
     for (const [metoda, sciezka] of [
-      [HttpMethod.GET, '/zdarzenia'], [HttpMethod.GET, '/skrzynka'], [HttpMethod.GET, '/zadania/{id}'],
+      [HttpMethod.GET, '/zdarzenia'], [HttpMethod.GET, '/zdarzenia/{id}'], [HttpMethod.GET, '/skrzynka'], [HttpMethod.GET, '/zadania/{id}'],
       [HttpMethod.GET, '/zadania/{id}/pliki'],
       [HttpMethod.POST, '/zadania/{id}/biore'], [HttpMethod.POST, '/zadania/{id}/przekaz'], [HttpMethod.POST, '/zadania/{id}/stan'],
       [HttpMethod.POST, '/zadania/{id}/odrzuc'], [HttpMethod.POST, '/zadania/{id}/usun'], [HttpMethod.POST, '/zadania/{id}/watek'],
