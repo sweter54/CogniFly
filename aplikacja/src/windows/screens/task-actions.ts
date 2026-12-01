@@ -289,11 +289,12 @@ function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
     e.preventDefault();
     const picked = [...draft.picked];
     if (!picked.length) return dialogError('Wybierz osobę z listy.');
+    const who = Array.from(select.selectedOptions).map((o) => o.textContent ?? '').filter(Boolean).join(', '); // names for the confirmation
     void sendFromDialog(ctx, async () => {
       if (many) await ctx.call('task.setCandidates', { id: task.id, candidates: picked });
       else await ctx.call('task.release', { id: task.id, to: picked[0]! });
       close();
-      return { text: many ? 'Zmieniono kandydatów.' : 'Przekazano.', kind: 'ok' };
+      return { text: many ? `Zmieniono kandydatów: ${who}.` : `Przekazano: ${who}.`, kind: 'ok' };
     });
   };
 }

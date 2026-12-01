@@ -100,6 +100,8 @@ export function mountInbox(call: Call): InboxScreen {
    */
   function act(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
     const shownId = selectedId;
+    setStatus('Zapisuję zmianę…'); // the answer of CDC and the refresh take a moment: show that something is happening
+    document.body.dataset.busy = 'true'; // CSS locks the action buttons until the answer
     return report(async () => {
       const outcome = await action();
       const next = await call('inbox.refresh', {});
@@ -107,11 +109,13 @@ export function mountInbox(call: Call): InboxScreen {
       if (task) {
         section = followSection(section, task, next.sub); // the person's own action moved it: follow it
         selectedId = task.id; // a background redraw may have cleared the selection meanwhile
-        lostId = null;
+      } else if (shownId) {
+        selectedId = null; // handed over or closed by this action: not "lost", just gone from my list
       }
+      lostId = null;
       render(next);
       return outcome;
-    }, onError);
+    }, onError).finally(() => { delete document.body.dataset.busy; });
   }
 
   /**
@@ -266,7 +270,7 @@ export function mountInbox(call: Call): InboxScreen {
     } else {
       detail.replaceChildren();
       if (lostId) {
-        note.textContent = 'To zadanie nie jest już w tej sekcji.';
+        note.textContent = gone ? 'To zadanie nie jest już w tej sekcji.' : 'To zadanie zniknęło z Twojej listy (przekazane, zamknięte lub cofnięte).';
         if (gone) {
           const target = sectionFor(gone, next.sub);
           goto.textContent = `Pokaż w: ${SECTION_TITLES[target]}`;

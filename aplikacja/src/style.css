@@ -198,3 +198,4 @@ body[data-screen="login"] #app > main { grid-column: 1; }
 /* task description (free text, may be long or empty) */
 .task .description { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
 .task .description:empty { display: none; }
+body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
