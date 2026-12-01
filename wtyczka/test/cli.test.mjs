@@ -656,6 +656,13 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
       expect(cdc.log).toHaveLength(0);
       for (const t of Object.values(TOK)) expect(r.out).not.toContain(t);
     }
+    for (const cdcUrl of ['', undefined]) {
+      apiHandler = (r) => (r.url === '/ja' ? ja({ cdcUrl }) : undefined);
+      const pusty = await cli(['skrzynka']);
+      expect(pusty.json).toMatchObject({ stan: 'BLAD', kod: 'ADRES_CDC' });
+      expect(pusty.json.komunikat).toMatch(/^CogniFly nie zna adresu CDC/);
+      expect(cdc.log).toHaveLength(0);
+    }
     apiHandler = (r) => (r.url === '/ja' ? ja() : undefined);
     const bez = await cli(['skrzynka'], { COGNIFLY_ADRES_CDC: '' });
     expect(bez.json.stan).toBe('BRAK_KONFIGURACJI');

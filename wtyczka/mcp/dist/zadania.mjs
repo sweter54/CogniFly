@@ -22057,6 +22057,7 @@ function refusalOf(e) {
 
 // cli/lib/cdc-session.mjs
 var NO_CDC_HOST = "Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-api \u2026 --klient \u2026 --adres-cdc <host>.";
+var NO_CDC_URL = "CogniFly nie zna adresu CDC (serwer go nie poda\u0142); nic nie wys\u0142ano. Spr\xF3buj p\xF3\u017Aniej albo daj zna\u0107 prowadz\u0105cemu.";
 var FOREIGN_HOST = "Adres CDC podany przez serwer nie zgadza si\u0119 z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wys\u0142ano.";
 function refusalState(refusal) {
   const { kod: kod2, status, ...fields } = refusal;
@@ -22114,9 +22115,11 @@ async function openCdc(deps, { timeoutMs } = {}) {
   if (!entry) throw new Stan("BRAK_DOSTEPU_FIRMY", { komunikat: komunikat({ kod: "BRAK_DOSTEPU_FIRMY" }) });
   if (entry.tryb !== "cdc") throw new Stan("PRZELACZANIE", { komunikat: komunikat({ kod: "PRZERWA" }) });
   if (!deps.cdcHost) throw new Stan("BRAK_KONFIGURACJI", { komunikat: NO_CDC_HOST });
+  const cdcUrl = typeof r.json.cdcUrl === "string" ? r.json.cdcUrl.trim() : "";
+  if (!cdcUrl) throw new Stan("BLAD", { kod: "ADRES_CDC", komunikat: NO_CDC_URL });
   const { token, fetchFn } = tokenSource(deps);
   const client = cdcClient({
-    cdcUrl: String(r.json.cdcUrl ?? ""),
+    cdcUrl,
     allowedHost: deps.cdcHost,
     token,
     org: entry.firma,

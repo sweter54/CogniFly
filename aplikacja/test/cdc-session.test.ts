@@ -47,6 +47,12 @@ describe('taskAccess', () => {
     expect(switchingNote('przerwa')).toBe(komunikat({ kod: 'PRZERWA' }));
   });
 
+  it('an_empty_cdc_url_from_the_server_has_its_own_note', () => {
+    const { a, calls } = access([], me('cdc', ''));
+    expect(a).toMatchObject({ kind: 'refused', note: expect.stringMatching(/^CogniFly nie zna adresu CDC/) });
+    expect(calls).toHaveLength(0);
+  });
+
   it('host_outside_config_is_refused', () => {
     for (const url of ['https://evil.example/v2', `http://${HOST}/v2`, `https://user:pw@${HOST}/`, '', 'nie-adres']) {
       const { a, calls } = access([], me('cdc', url));

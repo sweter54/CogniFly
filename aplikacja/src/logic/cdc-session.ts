@@ -47,14 +47,18 @@ export interface AccessOptions {
  * Expects: `GET /ja` of the person and the current company.
  * Output: `switching` when the company's `tryb` is not `cdc` (a
  * company missing from `/ja` counts as `stare`); `refused` when the
- * app has no CDC host or `cdcUrl` is not `https` on exactly that
- * host (nothing is sent, not even the token); else a CDC client
+ * app has no CDC host, `/ja` gives no `cdcUrl` (own note) or `cdcUrl`
+ * is not `https` on exactly that host (nothing is sent, not even the
+ * token); else a CDC client
  * with the person's `sub`.
  */
 export function taskAccess(me: Me, org: string, opts: AccessOptions): TaskAccess {
   const mode = me.companies.find((m) => m.firma === org)?.tryb ?? 'stare';
   if (mode !== 'cdc') return { kind: 'switching', mode, note: switchingNote(mode) };
   if (!opts.cdcHost) return { kind: 'refused', note: 'Ta wersja aplikacji nie zna adresu CDC. Zaktualizuj aplikację.' };
+  if (!me.cdcUrl.trim()) {
+    return { kind: 'refused', note: 'CogniFly nie zna adresu CDC (serwer go nie podał). Spróbuj później albo daj znać prowadzącemu.' };
+  }
   if (!isAllowed(me.cdcUrl, opts.cdcHost)) {
     return { kind: 'refused', note: 'Adres CDC z serwera nie zgadza się z adresem w aplikacji. Zaktualizuj aplikację.' };
   }

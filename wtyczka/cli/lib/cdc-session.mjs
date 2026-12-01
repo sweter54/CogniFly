@@ -9,6 +9,9 @@ import { Stan } from './sesja.mjs';
 /** Text when `cdcHost` is not configured. */
 const NO_CDC_HOST = 'Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-api … --klient … --adres-cdc <host>.';
 
+/** Text when `/ja` gives no CDC address at all (server not configured). */
+const NO_CDC_URL = 'CogniFly nie zna adresu CDC (serwer go nie podał); nic nie wysłano. Spróbuj później albo daj znać prowadzącemu.';
+
 /** Text when `/ja` points to a host other than the configured one. */
 const FOREIGN_HOST = 'Adres CDC podany przez serwer nie zgadza się z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wysłano.';
 
@@ -120,7 +123,8 @@ function tokenSource(deps) {
  * Throws: `Stan` — `WYMAGA_AKTUALIZACJI`/`PRZERWA` (with `komunikat`)
  * from the API, `BRAK_DOSTEPU` (403), `BRAK_DOSTEPU_FIRMY` (company
  * not in `/ja`), `PRZELACZANIE` (mode other than `cdc`, CDC not
- * called), `BRAK_KONFIGURACJI` (no `cdcHost`), session errors.
+ * called), `BRAK_KONFIGURACJI` (no `cdcHost`), `BLAD`/`ADRES_CDC`
+ * with its own text when `/ja` gives no CDC address, session errors.
  */
 export async function openCdc(deps, { timeoutMs } = {}) {
   const r = await deps.api('GET', '/ja');
@@ -133,9 +137,11 @@ export async function openCdc(deps, { timeoutMs } = {}) {
   if (!entry) throw new Stan('BRAK_DOSTEPU_FIRMY', { komunikat: komunikat({ kod: 'BRAK_DOSTEPU_FIRMY' }) });
   if (entry.tryb !== 'cdc') throw new Stan('PRZELACZANIE', { komunikat: komunikat({ kod: 'PRZERWA' }) });
   if (!deps.cdcHost) throw new Stan('BRAK_KONFIGURACJI', { komunikat: NO_CDC_HOST });
+  const cdcUrl = typeof r.json.cdcUrl === 'string' ? r.json.cdcUrl.trim() : '';
+  if (!cdcUrl) throw new Stan('BLAD', { kod: 'ADRES_CDC', komunikat: NO_CDC_URL });
   const { token, fetchFn } = tokenSource(deps);
   const client = cdcClient({
-    cdcUrl: String(r.json.cdcUrl ?? ''), allowedHost: deps.cdcHost, token, org: entry.firma, fetchFn,
+    cdcUrl, allowedHost: deps.cdcHost, token, org: entry.firma, fetchFn,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
   return { client, sub: typeof r.json.sub === 'string' ? r.json.sub : '', firma: entry.firma };
