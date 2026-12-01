@@ -4,6 +4,7 @@
 import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protocol.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
+import { mountLayout } from './layout-controls.js';
 import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
   const login = mountLogin(call, () => view.workFolder !== '');
   const inbox = mountInbox(call);
   const files = mountFiles(call);
+  mountLayout();
   const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'));
 
   /**
