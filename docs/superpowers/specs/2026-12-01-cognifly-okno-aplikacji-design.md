@@ -17,28 +17,27 @@ Dzisiejszy ekran nie służy temu dobrze. Pokazałem to na żywo w oknie pilota 
 
 - Wszystko jest jedną pionową listą kart. Przy 28 zadaniach nie widać, co jest nowe i co jest moje.
 - Przyciski akcji wypełniają kartę kilkoma rzędami, a część etykiet („Przekaż…”, „Nie mogę…”) jest obcięta (zrzut ekranu Michała), czyli nieczytelna.
-- Zadania z GitHuba (code review) są wymieszane ze zwykłymi, bez grupowania po PR.
 - Okno ma sztywne minimum 640×560, więc nie da się zrobić małego „podsumowania”.
 - Formularze (powód, osoba, wynik, akceptujący) rozpychają kartę w liście.
 
 **Sukces** poznamy po tym, że:
 
 - (S1) Żadna etykieta przycisku ani stanu nie jest obcięta przy żadnym dozwolonym rozmiarze okna.
-- (S2) Z listy widać jednym spojrzeniem: nowe dla mnie, moje w toku, do akceptacji, alarmy, code review.
+- (S2) Z listy widać jednym spojrzeniem: nowe dla mnie, moje w toku, do akceptacji, alarmy.
 - (S3) Z zadania da się wejść do Claude jednym kliknięciem, a obok jest widoczne, czy sesja już istnieje.
 - (S4) Okno można zmniejszyć do ok. 420 px szerokości i dalej ono działa (jeden panel naraz).
 - (S5) Wszystkie dotychczasowe akcje (biorę, przekaż, oddaj do akceptacji, zakończ sam, nie mogę, zaakceptuj, do poprawy, anuluj, pracuj w Claude, kontynuuj tutaj) są dostępne i działają jak dziś.
 
 ## 2. Cele, nie-cele, anty-cele
 
-**Cele:** S1 do S5 oraz osobna sekcja „Code review” (GitHub).
+**Cele:** S1 do S5.
 
 **Nie-cele:**
 
 - Nowe funkcje. Zakres akcji i danych zostaje jak w kontrakcie CDC v2.
 - Zmiany w serwerze CogniFly, CDC, wtyczce i Heartwood.
 - Ciemny motyw, własne ikony, animacje, ustawienia wyglądu.
-- Naprawa połączenia GitHuba z serwerem. To osobne śledztwo (patrz §8, punkt O1). Ten projekt tylko pokazuje to, co aplikacja dostaje.
+- GitHub. **Decyzja Michała (2026-12-01): GitHub nie jest odpowiedzialnością CogniFly.** Integracja z nim ma wyjść do osobnego konektora, a CogniFly tylko przyjmuje zgłoszenia zdarzeń. Dlatego aplikacja nie dostaje sekcji GitHuba, grupowania po PR ani rozpoznawania zadań po kluczu GitHuba: zadania pochodzące z GitHuba są zwykłymi zadaniami CDC i pokazują się w zwykłych sekcjach. Przebudowa serwera, webhooka, `POST /recenzje`, `POST /dostarczenia` i skilla `cognifly:github` to osobny projekt (patrz §8).
 - Przebudowa ekranów Pliki i Ustawienia poza przeniesieniem ich do nowego panelu bocznego (zawartość zostaje, dostają tylko nową ramkę i reguły rozmiarów).
 
 **Anty-cele (porażka, nawet gdyby „działało”):**
@@ -80,8 +79,6 @@ Dzisiejszy ekran nie służy temu dobrze. Pokazałem to na żywo w oknie pilota 
 │ Nowe   2   │  sekcji)         │ lista akcji z opisami        │
 │ Do akc. 1  │                  │ pliki zadania                │
 │ Alarmy 1   │                  │                              │
-│ ─ GitHub ─ │                  │                              │
-│ Code review│                  │                              │
 │ ──         │                  │                              │
 │ Pliki      │                  │                              │
 │ Ustawienia │                  │                              │
@@ -95,13 +92,12 @@ Dzisiejszy ekran nie służy temu dobrze. Pokazałem to na żywo w oknie pilota 
 3. **Do akceptacji**: zadania `do_akceptacji`, w których jestem akceptującym albo zlecającym.
 4. **Alarmy**: zadania z flagą `alarm` lub `zwrocone`, w których jestem właścicielem, zlecającym lub akceptującym („dotyczą mnie” = jedna z tych trzech ról).
 5. **Wszystkie**: każde otwarte zadanie widoczne dla mnie (siatka bezpieczeństwa: żadne zadanie nie może zniknąć z aplikacji, nawet takie, które nie pasuje do żadnej z sekcji wyżej, np. oddane przeze mnie do akceptacji komuś albo zlecone przeze mnie wolne).
-6. **Code review** (grupa „GitHub”): zadania z GitHuba, grupowane po PR. Patrz §5.5.
-7. **Pliki** i **Ustawienia**: dotychczasowe ekrany, bez zmian zawartości.
-8. **Zakończone** jako zwijana pozycja z licznikiem (zrobione, anulowane), bo dziś są pod listą.
+6. **Pliki** i **Ustawienia**: dotychczasowe ekrany, bez zmian zawartości.
+7. **Zakończone** jako zwijana pozycja z licznikiem (zrobione, anulowane), bo dziś są pod listą.
 
 Przy każdej sekcji licznik. Licznik „Nowe” ma wyróżniony kolor, gdy jest większy od zera. Domyślnie po starcie zaznaczone jest **Moje**, a gdy „Nowe” jest niepuste, wskaźnik w panelu bocznym to pokazuje (nie przełączamy sekcji sami, żeby nie zabierać kontroli).
 
-Jedno zadanie może być w kilku sekcjach naraz (np. moje i z alarmem, moje i code review). To widok, nie podział: każda sekcja jest filtrem po tych samych danych z kontrolera i ma własny licznik. Zadanie z code review zostaje więc także w Moje, Nowe itd. zgodnie z rolą; sekcja Code review to dodatkowy widok pogrupowany po PR.
+Jedno zadanie może być w kilku sekcjach naraz (np. moje i z alarmem). To widok, nie podział: każda sekcja jest filtrem po tych samych danych z kontrolera i ma własny licznik.
 
 **Lista** pokazuje wiersze zaznaczonej sekcji. Wiersz: tytuł (do 2 linii z podpowiedzią pełnego tekstu), znaczek stanu, flagi (alarm, zwrócone, czeka na), po prawej wskaźnik sesji Claude: „● Claude” (jest wątek lokalny) albo „○ brak sesji”. Wiersz jest zaznaczalny strzałkami, Enter otwiera w szczegółach.
 
@@ -157,17 +153,15 @@ Okno: domyślny rozmiar 900×720 (jak dziś), **minimum szerokości obniżone z 
 
 Kontroler (`controller.ts`) i protokół okna (`protocol.ts`, `InboxView`) **nie zmieniają się**. Widok dostaje te same `tasks`, `notifications`, `threads`, `takenHere`, `savedState` itd.
 
-Nowa czysta warstwa w `aplikacja/src/logic/` (nazwy do ustalenia przez budowniczego, np. `sections.ts`): z `InboxView` i `sub` liczy sekcje (przynależność zadania do Moje, Nowe, Do akceptacji, Alarmy, Code review, Zakończone), liczniki i grupy PR. Test jednostkowy na tabelach przypadków (każda rola × stan z `actionsFor`).
+Nowa czysta warstwa w `aplikacja/src/logic/` (nazwy do ustalenia przez budowniczego, np. `sections.ts`): z `InboxView` i `sub` liczy sekcje (przynależność zadania do Moje, Nowe, Do akceptacji, Alarmy, Wszystkie, Zakończone) i liczniki. Test jednostkowy na tabelach przypadków (każda rola × stan z `actionsFor`).
 
 `render(view)` w `inbox.ts` dziś buduje całą listę od nowa. Po zmianie: przebudowuje listę zaznaczonej sekcji i szczegóły **zachowując**: zaznaczone `id`, przewinięcie listy, otwarty dialog i fokus w polu tekstowym (dzisiejsza logika `typingId`/`typingSel` zostaje, tylko przenosi się do dialogu, który i tak nie jest przebudowywany).
 
-### 5.5 Sekcja „Code review” (GitHub)
+### 5.5 GitHub poza aplikacją
 
-- Aplikacja pokazuje tu zadania GitHuba. **Rozpoznanie opiera się na `externalKey`, nie na `sourceKey`:** zadania z „Poproś o code review” (`POST /recenzje`) mają `github:review:<repo>#<pr>:<osoba>:<losowe>`, zadania „Dostarcz” mają `github:deliver:<repo>#<pr>:<sha>` (kod: `serwer/src/api/recenzje.ts`, `dostarczenia.ts`). `isCodeReview(task)` = `externalKey` zaczyna się od `github:`; numer PR i repozytorium czytane z tego klucza. `sourceKey` nie jest dziś w odczycie CDC (Q5 nie jest potwierdzone), więc nie polegam na nim.
-- Zadania stworzone przez regułę CDC `pilot-github-pr` mogą nie mieć `externalKey` o tym kształcie. Takie zadanie nie jest rozpoznane jako code review i zostaje w zwykłych sekcjach (Moje, Nowe, Wszystkie); nigdy nie znika. Sprawdzenie na żywych danych: O2.
-- Grupowanie po PR: nagłówek grupy „repo#numer” (z `externalKey`), pod nim wiersze zadań (np. „Zrób CR”, „Dostarcz PR”).
-- Przycisk „Poproś o code review” przenosi się z paska nad skrzynką do nagłówka sekcji „Code review” i otwiera dialog z formularzem (repo, numer PR, recenzenci) zamiast formularza wstawionego w stronę.
-- „Dostarcz PR” zostaje zwykłą akcją zadania (bez zmian logiki). Znane ograniczenie z §8 (O1) dotyczy tego, czy serwer rozpozna zadanie.
+Zgodnie z decyzją z §2 aplikacja nie ma sekcji GitHuba. Zadania, które powstały ze zdarzeń GitHuba (reguła CDC, `POST /recenzje`, „Dostarcz”), są zwykłymi zadaniami: widać je w Moje, Nowe, Do akceptacji, Alarmy i Wszystkie według roli, z tymi samymi akcjami co inne. Aplikacja nie czyta `externalKey` ani `sourceKey` do żadnej logiki widoku.
+
+Istniejący przycisk „Poproś o code review” zostaje **tymczasowo**, bo nie ma jeszcze konektora, który go zastąpi, a jego usunięcie byłoby utratą funkcji. Przenosi się do górnego paska aplikacji, a formularz (repo, numer PR, recenzenci) otwiera się jako dialog zamiast być wstawiony w stronę. Jego usunięcie to część osobnego projektu przeniesienia GitHuba do konektora.
 
 ### 5.6 Co się nie zmienia
 
@@ -193,11 +187,11 @@ Nowa czysta warstwa w `aplikacja/src/logic/` (nazwy do ustalenia przez budownicz
 | F9 | Tekst z danych (tytuł, powód) wstrzykuje HTML | Tylko `textContent`, jak dziś; opisy akcji ze słownika w kodzie, nie z danych |
 | F10 | Klawiatura: fokus ginie przy przebudowie listy albo w dialogu | Fokus wraca na wiersz po `id`; dialog używa wbudowanego pułapu fokusu `<dialog>`; Esc zamyka |
 | F11 | Zmiana zakłóca działającą skrzynkę, bo `inbox.ts` i `task-actions.ts` są mocno powiązane z szablonem karty | Zmiana warstwowa: najpierw czysta logika sekcji (testy), potem szkielet układu z dotychczasową kartą w szczegółach, dopiero potem akcje i dialogi, każdy krok z działającą aplikacją |
-| F12 | Zadanie nie pasuje do żadnej sekcji albo `isCodeReview` go nie rozpoznaje (O2) | Sekcja „Wszystkie” zawiera każde otwarte zadanie; test: suma otwartych zadań = zawartość „Wszystkie” dla wszystkich ról × stanów; Code review może być pusta bez straty |
+| F12 | Zadanie nie pasuje do żadnej sekcji | Sekcja „Wszystkie” zawiera każde otwarte zadanie; test: suma otwartych zadań = zawartość „Wszystkie” dla wszystkich ról × stanów |
 
 **Świadomie zostawiam:**
 
-- O1: połączenie GitHuba z serwerem (czy reguła `pilot-github-pr` w CDC jest załadowana, czy webhook dochodzi, czy „Dostarcz PR” odpowiada zadaniom z reguły). To osobne badanie po stronie serwera i CDC. Ten projekt nie próbuje tego naprawiać, tylko pokazuje poprawnie to, co aplikacja dostaje.
+- O1: przeniesienie GitHuba do konektora (webhook, `POST /recenzje`, `POST /dostarczenia`, skill `cognifly:github`, przycisk „Poproś o code review”) i znana luka „Dostarcz PR” dla zadań z reguły `pilot-github-pr` (Q5). To osobny projekt, poza tym dokumentem.
 - Brak testów wizualnych w CI. Układ sprawdzam ręcznie w oknie dev (trzy szerokości) i zrzutami ekranu.
 - Bez trwałego zapisu zaznaczonej sekcji między uruchomieniami (po starcie zawsze „Moje”).
 
@@ -213,8 +207,7 @@ Nowa czysta warstwa w `aplikacja/src/logic/` (nazwy do ustalenia przez budownicz
 
 ## 8. Otwarte pytania (dla budowniczego i dla Michała)
 
-- O1: czy połączenie GitHuba z serwerem działa po przełączeniu pilota na `cdc` (poza tym projektem).
-- O2: jaki `externalKey` mają zadania stworzone przez regułę `pilot-github-pr` w CDC (dane pilota). Dopóki nie wiadomo, nie są rozpoznawane jako code review (patrz §5.5).
+- O1: przeniesienie GitHuba do konektora. Osobny projekt do zaprojektowania z sesją konektora; ten dokument go nie rozstrzyga.
 
 ## 9. Zostawione budowniczemu
 

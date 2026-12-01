@@ -4,7 +4,7 @@
 
 **Cel:** Zastąpić jednokolumnową skrzynkę układem panel boczny + lista + szczegóły, z akcjami w czytelnej liście, formularzami w oknach dialogowych, sekcją „Code review” i trzema trybami szerokości okna.
 
-**Architektura:** Czysta logika (sekcje, rozpoznawanie code review, tryby i szerokości paneli) w `aplikacja/src/logic/` z testami vitest. Warstwa DOM (`main.html`, `style.css`, `windows/`) buduje na niej szkielet CSS grid z `@media (min-width)`. Kontroler, protokół okna i rpc się nie zmieniają.
+**Architektura:** Czysta logika (sekcje, tryby i szerokości paneli) w `aplikacja/src/logic/` z testami vitest. Warstwa DOM (`main.html`, `style.css`, `windows/`) buduje na niej szkielet CSS grid z `@media (min-width)`. Kontroler, protokół okna i rpc się nie zmieniają.
 
 **Stos:** Tauri, TypeScript, zwykły HTML i CSS, vitest (środowisko node, bez DOM), Vite.
 
@@ -18,7 +18,8 @@
 - Etykiety przycisków i znaczków stanu nigdy nie są obcinane. Tytuły zadań w liście: maks. 2 linie (`-webkit-line-clamp: 2`) z `title` wiersza.
 - Progi: ≥ 900 px trzy panele (boczny 200–240, lista min. 260, szczegóły min. 340); 640–899 px dwa panele (pasek 56, lista min. 220, szczegóły min. 340); < 640 px jeden panel. Minimum okna: szerokość 420, wysokość 480 (`aplikacja/src-tauri/tauri.conf.json`).
 - Zapis `localStorage` klucz `cognifly.layout`, tylko po przeciągnięciu rozdzielacza; przy wczytaniu przycinany do granic; błąd lub brak zapisu = wartości domyślne.
-- Kolejność sekcji panelu bocznego: Moje, Nowe, Do akceptacji, Alarmy, Wszystkie, Code review, Pliki, Ustawienia, Zakończone. Kolejność wyboru sekcji dla zadania: Nowe, Moje, Do akceptacji, Alarmy, Wszystkie (zakończone: Zakończone).
+- Kolejność sekcji panelu bocznego: Moje, Nowe, Do akceptacji, Alarmy, Wszystkie, Pliki, Ustawienia, Zakończone. Kolejność wyboru sekcji dla zadania: Nowe, Moje, Do akceptacji, Alarmy, Wszystkie (zakończone: Zakończone).
+- GitHub nie jest odpowiedzialnością CogniFly (decyzja Michała, spec §2): żadnej sekcji, grupowania ani logiki widoku opartej na `externalKey`/`sourceKey`. Przycisk „Poproś o code review” zostaje tymczasowo (patrz Zadanie 5).
 - Wszystkie dzisiejsze akcje zostają i działają jak dziś (S5 ze specyfikacji), w tym drugie kliknięcie przy „Zakończ sam”, „Zaakceptuj”, „Anuluj zadanie” i dwa przyciski Claude przy istniejącym wątku.
 - Uruchomienie: `cd aplikacja && npx vitest run && npx tsc --noEmit`. Aplikacja dev działa w tle (`npm run tauri dev`); HTML i CSS przeładowuje Vite. Nie uruchamiaj jej drugi raz.
 - Commity po polsku lub angielsku w stylu repozytorium (`feat(aplikacja): …`), z linią `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Bez pushu.
@@ -29,9 +30,8 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 1. Zadanie bez roli użytkownika (oddane przeze mnie komuś do akceptacji, zlecone przeze mnie wolne, `sub = null`) musi być w „Wszystkie”, nigdy nigdzie indziej niewidoczne (Zadanie 1).
 2. Odświeżenie danych w tle usuwa zaznaczone zadanie z listy: aplikacja nie wybiera po cichu innego zadania, tylko pokazuje komunikat z sekcją, w której zadanie jest (Zadanie 1, `keepSelection`).
-3. Zapisane szerokości paneli większe niż okno albo uszkodzony JSON w `localStorage` nie psują układu (Zadanie 3).
-4. `externalKey` obcego kształtu (`github:review:` bez `#`, wielka litera w repo, pusty, `undefined`) nie rzuca wyjątku i daje „nie code review” (Zadanie 2).
-5. Bardzo długi tytuł bez spacji i długa ścieżka zawijają się (`overflow-wrap: anywhere`) i nie dają poziomego paska przewijania na 420 px (Zadanie 4, sprawdzenie ręczne).
+3. Zapisane szerokości paneli większe niż okno albo uszkodzony JSON w `localStorage` nie psują układu (Zadanie 2).
+4. Bardzo długi tytuł bez spacji i długa ścieżka zawijają się (`overflow-wrap: anywhere`) i nie dają poziomego paska przewijania na 420 px (Zadanie 2, sprawdzenie ręczne).
 
 ---
 
@@ -43,18 +43,17 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 **Interfaces:**
 - Consumes: `Task` z `@cognifly/wspolne/api`; `isFinished` z `./inbox-view.js`.
-- Produces (używają zadania 4, 6, 7):
+- Produces (używa Zadanie 3):
   ```ts
-  export type SectionId = 'moje' | 'nowe' | 'do_akceptacji' | 'alarmy' | 'wszystkie' | 'code_review' | 'zakonczone';
-  export const SECTION_TITLES: Record<SectionId, string>;      // „Moje”, „Nowe”, „Do akceptacji”, „Alarmy”, „Wszystkie”, „Code review”, „Zakończone”
+  export type SectionId = 'moje' | 'nowe' | 'do_akceptacji' | 'alarmy' | 'wszystkie' | 'zakonczone';
+  export const SECTION_TITLES: Record<SectionId, string>;      // „Moje”, „Nowe”, „Do akceptacji”, „Alarmy”, „Wszystkie”, „Zakończone”
   export const FOCUS_ORDER: readonly SectionId[];              // ['nowe','moje','do_akceptacji','alarmy','wszystkie']
-  export function inSection(section: SectionId, task: Task, sub: string | null, isReview: (t: Task) => boolean): boolean;
-  export function sectionTasks(section: SectionId, tasks: readonly Task[], sub: string | null, isReview: (t: Task) => boolean): Task[];
-  export function sectionCounts(tasks: readonly Task[], sub: string | null, isReview: (t: Task) => boolean): Record<SectionId, number>;
+  export function inSection(section: SectionId, task: Task, sub: string | null): boolean;
+  export function sectionTasks(section: SectionId, tasks: readonly Task[], sub: string | null): Task[];
+  export function sectionCounts(tasks: readonly Task[], sub: string | null): Record<SectionId, number>;
   export function sectionFor(task: Task, sub: string | null): SectionId;   // pierwsza z FOCUS_ORDER, w której jest; zakończone → 'zakonczone'
   export function keepSelection(selectedId: string | null, visibleIds: readonly string[]): { id: string | null; lost: boolean };
   ```
-  `isReview` jest wstrzykiwane (z Zadania 2), żeby logika sekcji nie zależała od formatu kluczy.
 
 **Reguły (dokładnie):**
 - `nowe`: `state === 'wolne'` i (`candidates.length === 0` lub `candidates` zawiera `sub`); przy `sub === null` tylko `candidates.length === 0`.
@@ -62,11 +61,10 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 - `do_akceptacji`: `state === 'do_akceptacji'` i (`acceptorSub === sub` lub `requester === sub`).
 - `alarmy`: zadanie otwarte z `alarm` lub `returned`, w którym `sub` jest `ownerSub`, `requester` albo `acceptorSub`.
 - `wszystkie`: każde zadanie otwarte (`!isFinished`).
-- `code_review`: zadanie otwarte, dla którego `isReview(task)`.
 - `zakonczone`: `isFinished(task)`.
 - `sectionTasks` zachowuje kolejność wejścia. `keepSelection`: `lost = true` i `id = null`, gdy `selectedId` nie ma w `visibleIds`; gdy `selectedId` jest `null`, `lost = false`, `id = null`.
 
-- [ ] **Krok 1: Napisz testy** w `aplikacja/test/sections.test.ts` (fabryka `t(n, state, over)` jak w `inbox-view.test.ts`). Test `every_open_task_is_in_wszystkie`: dla macierzy stan × rola (właściciel, zlecający, akceptujący, kandydat, nikt, `sub = null`) każde otwarte zadanie jest w `sectionTasks('wszystkie', …)`, a zamknięte tylko w `zakonczone`. Test `counts_equal_list_lengths`: `sectionCounts(...)[s]` równa się `sectionTasks(s, …).length` dla każdej sekcji. Test `alarm_only_for_my_roles`: zadanie z `alarm`, którego nie dotyczę, nie jest w `alarmy`, ale jest w `wszystkie`. Test `review_task_stays_in_role_sections`: zadanie z `isReview` true i `w_trakcie` mojego właściciela jest w `moje` i w `code_review`. Testy `sectionFor` (kolejność FOCUS_ORDER, zakończone) i `keepSelection` (brak, obecny, `null`).
+- [ ] **Krok 1: Napisz testy** w `aplikacja/test/sections.test.ts` (fabryka `t(n, state, over)` jak w `inbox-view.test.ts`). Test `every_open_task_is_in_wszystkie`: dla macierzy stan × rola (właściciel, zlecający, akceptujący, kandydat, nikt, `sub = null`) każde otwarte zadanie jest w `sectionTasks('wszystkie', …)`, a zamknięte tylko w `zakonczone`. Test `counts_equal_list_lengths`: `sectionCounts(...)[s]` równa się `sectionTasks(s, …).length` dla każdej sekcji. Test `alarm_only_for_my_roles`: zadanie z `alarm`, którego nie dotyczę, nie jest w `alarmy`, ale jest w `wszystkie`. Testy `sectionFor` (kolejność FOCUS_ORDER, zakończone) i `keepSelection` (brak, obecny, `null`).
 - [ ] **Krok 2: Uruchom i potwierdź, że padają:** `cd aplikacja && npx vitest run test/sections.test.ts`. Oczekiwane: FAIL, brak modułu.
 - [ ] **Krok 3: Zaimplementuj `sections.ts`** według reguł wyżej.
 - [ ] **Krok 4: Uruchom testy:** oczekiwane PASS, a `npx tsc --noEmit` bez błędów.
@@ -74,41 +72,14 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 ---
 
-### Zadanie 2: rozpoznawanie code review (czysta logika)
-
-**Pliki:**
-- Create: `aplikacja/src/logic/code-review.ts`
-- Test: `aplikacja/test/code-review.test.ts`
-
-**Interfaces:**
-- Consumes: `Task`.
-- Produces (używa Zadanie 4 i 6):
-  ```ts
-  export interface PrRef { kind: 'review' | 'deliver'; repo: string; pr: number }
-  export function parsePrKey(externalKey: string | undefined): PrRef | null;
-  export function isCodeReview(task: Task): boolean;     // parsePrKey(task.externalKey) !== null
-  export interface PrGroup { key: string; repo: string; pr: number; tasks: Task[] }   // key = `${repo}#${pr}`
-  export function groupByPr(tasks: readonly Task[]): PrGroup[];   // tylko zadania code review, kolejność pierwszego wystąpienia
-  ```
-
-**Format kluczy** (z `serwer/src/api/recenzje.ts` i `dostarczenia.ts`): `github:review:<repo>#<pr>:<osoba>:<losowe>` i `github:deliver:<repo>#<pr>:<sha>`; `<repo>` jest małymi literami w postaci `owner/name`, `<pr>` to liczba całkowita ≥ 1. `parsePrKey` zwraca `null` dla każdego innego kształtu i nigdy nie rzuca.
-
-- [ ] **Krok 1: Napisz testy:** poprawny `review` i `deliver` (repo, numer), klucze błędne zwracają `null` (`undefined`, `''`, `github:review:bez-krzyzyka`, `github:review:o/r#0:x`, `github:review:o/r#abc:x`, `github:issue:o/r#1:x`, `GITHUB:review:o/r#1:x`), `groupByPr` grupuje dwa zadania tego samego PR razem i pomija zadania bez klucza, a `isCodeReview` zwraca wartość boolean.
-- [ ] **Krok 2: Uruchom:** `cd aplikacja && npx vitest run test/code-review.test.ts`. Oczekiwane: FAIL.
-- [ ] **Krok 3: Zaimplementuj** jednym wyrażeniem regularnym zakotwiczonym `^…$` na pierwszych trzech segmentach (`^github:(review|deliver):([a-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*):`).
-- [ ] **Krok 4: Testy PASS i `npx tsc --noEmit` czysto.**
-- [ ] **Krok 5: Commit:** `feat(aplikacja): rozpoznawanie zadań code review po externalKey`.
-
----
-
-### Zadanie 3: tryby okna i szerokości paneli (czysta logika)
+### Zadanie 2: tryby okna i szerokości paneli (czysta logika)
 
 **Pliki:**
 - Create: `aplikacja/src/logic/layout.ts`
 - Test: `aplikacja/test/layout.test.ts`
 
 **Interfaces:**
-- Produces (używa Zadanie 7):
+- Produces (używa Zadanie 6):
   ```ts
   export type LayoutMode = 'three' | 'two' | 'one';
   export function layoutMode(width: number): LayoutMode;          // ≥900 'three', ≥640 'two', inaczej 'one'
@@ -129,25 +100,25 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 ---
 
-### Zadanie 4: szkielet układu (trzy panele, lista, szczegóły ze starą kartą)
+### Zadanie 3: szkielet układu (trzy panele, lista, szczegóły ze starą kartą)
 
-Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazują dotychczasową kartę (z jej akcjami i formularzami). Akcje i dialogi przebudowuje Zadanie 5.
+Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazują dotychczasową kartę (z jej akcjami i formularzami). Akcje i dialogi przebudowuje Zadanie 4.
 
 **Pliki:**
 - Modify: `aplikacja/main.html` (zakładki `#nav` zastępuje panel boczny; nowe kontenery), `aplikacja/src/style.css`, `aplikacja/src/windows/main.ts`, `aplikacja/src/windows/screens/inbox.ts`, `aplikacja/src-tauri/tauri.conf.json` (`minWidth` 420, `minHeight` 480)
 
 **Interfaces:**
-- Consumes: `sectionTasks`, `sectionCounts`, `sectionFor`, `keepSelection`, `SECTION_TITLES`, `SectionId` (Zadanie 1); `isCodeReview` (Zadanie 2); `Screen` z `protocol.ts`; `item(task)` w `inbox.ts` (obecny budowniczy karty z `#task-template`).
+- Consumes: `sectionTasks`, `sectionCounts`, `sectionFor`, `keepSelection`, `SECTION_TITLES`, `SectionId` (Zadanie 1); `Screen` z `protocol.ts`; `item(task)` w `inbox.ts` (obecny budowniczy karty z `#task-template`).
 - Produces: nowy ekran skrzynki. `InboxScreen` zyskuje `select(section: SectionId): void`. `main.ts` przełącza ekrany panelem bocznym: pozycje `Pliki` i `Ustawienia` wołają `go('files')` i `go('settings')`, pozycje sekcji wołają `go('inbox')` i `inbox.select(section)`.
 
 **Struktura HTML** (po zalogowaniu; ekran logowania bez panelu bocznego):
-`<div id="app">` zawiera `<aside id="sidebar">` (lista przycisków sekcji z licznikami `.count`, grupa „GitHub” z „Code review”, na końcu Pliki, Ustawienia, Zakończone) oraz `<main>` z `#panes`. W ekranie skrzynki: `#list-pane` (`<ul id="rows">`, powiadomienia nad wierszami w sekcji „Nowe”) i `#detail-pane` (puste zadanie: komunikat „Wybierz zadanie z listy”). Paski `#blocked`, `#status`, `#tasks-note`, `#autosave` zostają nad `#app`, na całą szerokość. Górny pasek: nazwa, e-mail, „Wyloguj” (bez `#nav`).
+`<div id="app">` zawiera `<aside id="sidebar">` (lista przycisków sekcji z licznikami `.count`, na końcu Pliki, Ustawienia, Zakończone) oraz `<main>` z `#panes`. W ekranie skrzynki: `#list-pane` (`<ul id="rows">`, powiadomienia nad wierszami w sekcji „Nowe”) i `#detail-pane` (puste zadanie: komunikat „Wybierz zadanie z listy”). Paski `#blocked`, `#status`, `#tasks-note`, `#autosave` zostają nad `#app`, na całą szerokość. Górny pasek: nazwa, e-mail, „Wyloguj” (bez `#nav`).
 
 **Wiersz listy:** `<li class="row-task" data-id data-state>` z tytułem (2 linie), znaczkiem stanu, flagami (`flagLabels`), po prawej „● Claude” (jest `view.threads[task.id]`) albo „○ brak sesji”. Wiersz jest przyciskiem (fokus i Enter wybierają). Zaznaczenie trzymane po `id` w zmiennej modułu; po `render` użyj `keepSelection` i przy `lost` pokaż w szczegółach „To zadanie nie jest już w tej sekcji” z przyciskiem do `sectionFor(...)`.
 
 - [ ] **Krok 1: Szkielet HTML i CSS.** Przebuduj `main.html` zgodnie ze strukturą wyżej. CSS: `#app { display: grid; grid-template-columns: var(--side) minmax(var(--list-min), var(--list)) minmax(var(--detail-min), 1fr); }` z domyślnymi zmiennymi na `:root`; `@media (max-width: 899px)` zwija panel boczny do 56 px (tylko ikony i liczniki, etykiety w `title`) i ustawia `--list-min: 220px`; `@media (max-width: 639px)` jeden panel (`#detail-pane` ukryty, dopóki wiersz nie wybrany, wtedy lista ukryta). Podnieś bazową czcionkę do 15 px i rozmiary nowych elementów w `rem`. `.row-task .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }`.
 - [ ] **Krok 2: `tauri.conf.json`:** `minWidth: 420`, `minHeight: 480`.
-- [ ] **Krok 3: `inbox.ts`.** Dodaj stan `section` (domyślnie `'moje'`) i `selectedId`; w `render(view)` licz `sectionCounts` i `sectionTasks(section, …)` z `isCodeReview` z Zadania 2; rysuj wiersze, liczniki i szczegóły (`item(task)` w `#detail-pane`). Przenieś nasłuch kliknięcia odczytu powiadomień (`opened`) na wybór wiersza. `highlight(taskId)` i `task.focus` wybierają `sectionFor(task, view.sub)`, zaznaczają zadanie i podświetlają jego wiersz na 5 s (klasa `.flash` z istniejącego `flasher`, wyszukiwanie po `.row-task`). Zachowaj logikę `typingId` (formularz w szczegółach nie może być przebudowany w trakcie pisania: przebudowuj szczegóły tylko gdy zmienił się `id`, `version` zadania lub widok przy braku fokusu w polu tekstowym).
+- [ ] **Krok 3: `inbox.ts`.** Dodaj stan `section` (domyślnie `'moje'`) i `selectedId`; w `render(view)` licz `sectionCounts` i `sectionTasks(section, …)`; rysuj wiersze, liczniki i szczegóły (`item(task)` w `#detail-pane`). Przenieś nasłuch kliknięcia odczytu powiadomień (`opened`) na wybór wiersza. `highlight(taskId)` i `task.focus` wybierają `sectionFor(task, view.sub)`, zaznaczają zadanie i podświetlają jego wiersz na 5 s (klasa `.flash` z istniejącego `flasher`, wyszukiwanie po `.row-task`). Zachowaj logikę `typingId` (formularz w szczegółach nie może być przebudowany w trakcie pisania: przebudowuj szczegóły tylko gdy zmienił się `id`, `version` zadania lub widok przy braku fokusu w polu tekstowym).
 - [ ] **Krok 4: `main.ts`.** Usuń `byId('nav')` i `.tab`; sidebar pokazuj tylko gdy `!needsSetup(view)`; oznaczaj aktywną pozycję (`data-active`). Pliki i Ustawienia dalej renderują ekrany `#screen-files`, `#screen-settings` w `#panes` (ich zawartość bez zmian; dodaj im reguły zawijania z Global Constraints).
 - [ ] **Krok 5: Sprawdzenia automatyczne:** `cd aplikacja && npx vitest run && npx tsc --noEmit` (wszystko zielone).
 - [ ] **Krok 6: Sprawdzenie ręczne w oknie dev** (zrzut ekranu po każdym): 900×720 trzy panele; ~700 px pasek ikon; ~450 px jedna kolumna i wybór wiersza pokazuje szczegóły. Wpisz w formularz „Nie mogę…” tekst i poczekaj na odświeżenie listy: tekst zostaje. Tytuł bez spacji o 200 znakach nie daje poziomego paska przewijania.
@@ -155,7 +126,7 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 
 ---
 
-### Zadanie 5: akcje jako lista z opisami i formularze w oknach dialogowych
+### Zadanie 4: akcje jako lista z opisami i formularze w oknach dialogowych
 
 **Pliki:**
 - Create: `aplikacja/src/logic/action-info.ts`, `aplikacja/test/action-info.test.ts`
@@ -181,32 +152,32 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 
 ---
 
-### Zadanie 6: sekcja „Code review” i prośba o review w dialogu
+### Zadanie 5: prośba o code review w dialogu (bez sekcji GitHuba)
+
+GitHub nie jest odpowiedzialnością CogniFly, więc nie ma sekcji ani grupowania. Przycisk „Poproś o code review” zostaje tymczasowo (do czasu konektora), ale w nowym układzie jako dialog w górnym pasku.
 
 **Pliki:**
-- Modify: `aplikacja/main.html` (przycisk „Poproś o code review” przenosi się do nagłówka sekcji; `#review-form` staje się `<dialog id="review-dialog">`), `aplikacja/src/windows/screens/inbox.ts`, `aplikacja/src/windows/screens/review-request.ts`, `aplikacja/src/style.css`
+- Modify: `aplikacja/main.html` (przycisk „Poproś o code review” w górnym pasku, widoczny po zalogowaniu; `#review-form` staje się `<dialog id="review-dialog">`), `aplikacja/src/windows/screens/review-request.ts`, `aplikacja/src/style.css`
 
 **Interfaces:**
-- Consumes: `groupByPr`, `PrGroup` (Zadanie 2); `sectionTasks('code_review', …)` (Zadanie 1).
 - `mountReviewRequest(call, me, onSent)` zachowuje podpis i zwraca `ReviewRequestForm { close(): void }`; zmienia się tylko to, że element formularza otwiera się jako dialog (`showModal`).
 
-**Zachowanie:** w sekcji „Code review” lista pokazuje grupy po PR (`groupByPr`): nagłówek „repo#numer” (zwykły tekst, repo i numer z `externalKey`), pod nim wiersze zadań. Zadania z `externalKey` obcego kształtu w tej sekcji się nie pojawiają (zostają w Moje, Nowe, Wszystkie). Przycisk „Poproś o code review” jest w nagłówku listy tej sekcji.
+**Zachowanie:** pola i wysyłka bez zmian (`review.request`); Esc i „Anuluj” zamykają; po sukcesie `onSent()` odświeża skrzynkę. Żadnego odczytu `externalKey` ani `sourceKey` w kodzie widoku.
 
-- [ ] **Krok 1: Zaimplementuj grupowanie w widoku** sekcji (używając `groupByPr`, bez nowej logiki w DOM poza renderowaniem nagłówków).
-- [ ] **Krok 2: Przenieś formularz prośby do `<dialog>`** (pola i wysyłka bez zmian; Esc i „Anuluj” zamykają; po sukcesie `onSent()` odświeża skrzynkę).
-- [ ] **Krok 3: Automatyczne:** `npx vitest run && npx tsc --noEmit`.
-- [ ] **Krok 4: Ręcznie:** sekcja Code review na pilocie pokazuje zadania „Zrób CR”/„Dostarcz” zgrupowane po PR; jeśli pilot nie ma zadań z kluczem `github:`, zapisz to w raporcie (to O2 ze specyfikacji, nie usterka tego zadania) i sprawdź grupowanie na utworzonym przez „Poproś o code review” zadaniu testowym tylko za zgodą Michała (to zapis do CDC).
-- [ ] **Krok 5: Commit:** `feat(aplikacja): sekcja Code review po PR i dialog prośby o review`.
+- [ ] **Krok 1: Przenieś przycisk i zamień formularz w `<dialog>`** zgodnie z zachowaniem.
+- [ ] **Krok 2: Automatyczne:** `npx vitest run && npx tsc --noEmit`.
+- [ ] **Krok 3: Ręcznie:** dialog otwiera się, lista recenzentów się ładuje, Esc zamyka; wysłanie prośby to zapis do CDC, więc robimy je tylko za zgodą Michała na zadaniu testowym.
+- [ ] **Krok 4: Commit:** `feat(aplikacja): prośba o code review jako dialog w górnym pasku`.
 
 ---
 
-### Zadanie 7: rozdzielacze, nakładka paska bocznego i tryb jednego panelu
+### Zadanie 6: rozdzielacze, nakładka paska bocznego i tryb jednego panelu
 
 **Pliki:**
 - Modify: `aplikacja/src/windows/main.ts` (lub nowy `aplikacja/src/windows/layout-controls.ts`, jeśli `main.ts` przekroczy ok. 200 linii), `aplikacja/main.html`, `aplikacja/src/style.css`
 
 **Interfaces:**
-- Consumes: `layoutMode`, `clampPanes`, `parseLayout`, `serializeLayout`, `DEFAULT_PANES`, `SIDE_RANGE`, `LIST_MIN`, `DETAIL_MIN` (Zadanie 3).
+- Consumes: `layoutMode`, `clampPanes`, `parseLayout`, `serializeLayout`, `DEFAULT_PANES`, `SIDE_RANGE`, `LIST_MIN`, `DETAIL_MIN` (Zadanie 2).
 - Produces: `mountLayout(): void` (jedno wywołanie w `main()`).
 
 **Zachowanie:**
@@ -214,14 +185,14 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 - Tryb `two`: przycisk ☰ w pasku ikon otwiera pełny panel boczny jako nakładkę (`#sidebar[data-open="true"]`), zamyka klik poza nim i Esc; wybór sekcji też zamyka.
 - Tryb `one`: wybór wiersza pokazuje szczegóły na całą szerokość z przyciskiem „← Wstecz” (wraca do listy, zaznaczenie zostaje); przy zwężeniu do `one` z już wybranym zadaniem pokazuje się szczegóły (szczegóły mają pierwszeństwo), a przy rozszerzeniu do `two`/`three` oba panele są widoczne.
 
-- [ ] **Krok 1: Zaimplementuj `mountLayout`** według zachowania wyżej (logika liczb tylko przez funkcje z Zadania 3).
+- [ ] **Krok 1: Zaimplementuj `mountLayout`** według zachowania wyżej (logika liczb tylko przez funkcje z Zadania 2).
 - [ ] **Krok 2: Automatyczne:** `npx vitest run && npx tsc --noEmit`.
 - [ ] **Krok 3: Ręcznie, trzy szerokości (sprawdzian §7 specyfikacji, punkty 1 do 3 i 5):** 900 px (przeciągnij rozdzielacz, uruchom aplikację ponownie: szerokość zapamiętana; dwuklik: domyślna), 700 px (☰ otwiera nakładkę), 420 px (lista, wiersz, „← Wstecz”). Wymuś uszkodzony zapis (`localStorage.setItem('cognifly.layout','{x')` w konsoli webview) i uruchom ponownie: układ domyślny, bez błędu w konsoli.
 - [ ] **Krok 4: Commit:** `feat(aplikacja): rozdzielacze, nakładka paska bocznego i tryb jednego panelu`.
 
 ---
 
-### Zadanie 8: sprawdzian końcowy
+### Zadanie 7: sprawdzian końcowy
 
 **Pliki:**
 - Modify: `docs/superpowers/specs/2026-12-01-cognifly-okno-aplikacji-design.md` (tylko dopisek „Odbiór” na końcu, jeśli sprawdzian wykaże odstępstwa)
