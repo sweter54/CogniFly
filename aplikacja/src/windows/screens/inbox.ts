@@ -141,6 +141,7 @@ export function mountInbox(call: Call): InboxScreen {
     badge.dataset.state = task.state;
     badge.textContent = STATE_BADGES[task.state];
     (li.querySelector('.desc') as HTMLElement).textContent = task.title;
+    (li.querySelector('.description') as HTMLElement).textContent = task.description ?? ''; // free text from CDC: text only
     (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
     (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
     (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf);

@@ -194,3 +194,7 @@ dialog textarea, dialog select { width: 100%; max-width: 100%; font: inherit; pa
 body[data-screen="login"] #sidebar, body[data-screen="login"] .divider { display: none; }
 body[data-screen="login"] #app { grid-template-columns: minmax(0, 1fr); }
 body[data-screen="login"] #app > main { grid-column: 1; }
+
+/* task description (free text, may be long or empty) */
+.task .description { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
+.task .description:empty { display: none; }
