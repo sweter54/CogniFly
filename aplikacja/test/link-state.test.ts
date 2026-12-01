@@ -1,8 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { linkState, NO_LINK_TEXT, type LinkView } from '../src/logic/link-state.js';
+import { CHOOSE_COMPANY_TEXT, linkState, linkStatus, NO_LINK_TEXT, type LinkView } from '../src/logic/link-state.js';
 
 const view = (over: Partial<LinkView> = {}): LinkView => ({
-  loggedIn: true, workFolder: '/w', offline: false, updatedAt: '2026-12-01T10:00:00Z', tasksNote: null, ...over,
+  loggedIn: true, workFolder: '/w', offline: false, updatedAt: '2026-12-01T10:00:00Z', tasksNote: null, chooseCompany: false, ...over,
+});
+
+describe('linkStatus', () => {
+  it('offline_is_brak_even_with_a_note', () => {
+    expect(linkStatus(view({ offline: true }))).toBe('brak');
+    expect(linkStatus(view({ offline: true, tasksNote: 'CDC nie odpowiada' }))).toBe('brak');
+  });
+
+  it('a_note_without_offline_is_odmowa', () => {
+    expect(linkStatus(view({ tasksNote: 'Przełączanie zadań' }))).toBe('odmowa');
+  });
+
+  it('no_poll_yet_is_sprawdzam_and_a_poll_is_ok', () => {
+    expect(linkStatus(view({ updatedAt: null }))).toBe('sprawdzam');
+    expect(linkStatus(view())).toBe('ok');
+  });
+});
+
+describe('choose company', () => {
+  it('choose_company_is_a_lost_link_with_its_own_message', () => {
+    expect(linkState(view({ chooseCompany: true }))).toEqual({ down: true, message: CHOOSE_COMPANY_TEXT });
+    expect(CHOOSE_COMPANY_TEXT).toBe('Wybierz firmę, w której chcesz pracować.');
+    expect(linkState(view({ chooseCompany: true, loggedIn: false })).down).toBe(false);
+    expect(linkState(view({ chooseCompany: true, workFolder: '' })).down).toBe(false);
+    expect(linkState(view({ chooseCompany: true, tasksNote: 'x' })).message).toBe(CHOOSE_COMPANY_TEXT);
+  });
 });
 
 describe('linkState', () => {

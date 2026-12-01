@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessMessage, ACCESS_EVERY_MS, checkAccess, isLicenceError, LOGOUT_REASONS } from '../src/logic/access.js';
+import { accessMessage, ACCESS_EVERY_MS, checkAccess, isLicenceError, LOGOUT_REASONS, reasonText } from '../src/logic/access.js';
 import { ApiError, NetworkError } from '../src/logic/errors.js';
 import { header, scriptedFetch } from './helpers.js';
 
@@ -34,6 +34,14 @@ describe('checkAccess', () => {
   it('non_200_is_network_error', async () => {
     const f = scriptedFetch([{ status: 401, body: {} }, { status: 500 }, { status: 200, body: { active: 'yes' } }, new TypeError('offline')]);
     for (let i = 0; i < 4; i++) await expect(checkAccess(f.fetch, ID_URL, 'A', 'pilot')).rejects.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe('reasonText', () => {
+  it('is_the_reason_without_the_prefix', () => {
+    expect(reasonText('NO_LICENCE')).toBe('firma nie ma licencji na CogniFly.');
+    expect(reasonText('X_Y')).toBe('odmowa dostępu (X_Y).');
+    expect(accessMessage('NO_LICENCE')).toBe(`Brak dostępu do CogniFly: ${reasonText('NO_LICENCE')}`);
   });
 });
 

@@ -89,7 +89,7 @@ export interface Ports {
 export function initialView(workFolder: string): InboxView {
   return {
     loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, workFolder,
-    files: filesView(DISABLED_INFO, null), blocked: null, ...NO_TASKS,
+    files: filesView(DISABLED_INFO, null), blocked: null, chooseCompany: false, ...NO_TASKS,
   };
 }
 

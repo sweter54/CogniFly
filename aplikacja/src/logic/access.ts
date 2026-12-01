@@ -93,7 +93,19 @@ function parseAccess(json: unknown): Access {
  * `odmowa dostępu (<code>).` for an unknown code.
  */
 export function accessMessage(reason: string): string {
-  return PREFIX + (REASON_TEXTS[reason] ?? `odmowa dostępu (${reason}).`);
+  return PREFIX + reasonText(reason);
+}
+
+/**
+ * Polish text of a reason, without the prefix.
+ *
+ * Call: `reasonText('NO_LICENCE')`.
+ * Expects: a reason code.
+ * Output: the reason's text, or `odmowa dostępu (<code>).` for an
+ * unknown code.
+ */
+export function reasonText(reason: string): string {
+  return REASON_TEXTS[reason] ?? `odmowa dostępu (${reason}).`;
 }
 
 /**

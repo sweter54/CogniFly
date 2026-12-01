@@ -1,0 +1,72 @@
+// Rows of the company list: for each company of the person whether it is
+// ready for work in CogniFly, why not, and (for the active one) the state
+// of the link. Pure rules, no DOM.
+import { reasonText } from './access.js';
+import type { Membership } from './api.js';
+
+/** Result of the licence check of one company. */
+export type Licence =
+  | { state: 'pending' }
+  | { state: 'unchecked' }
+  | { state: 'active' }
+  | { state: 'inactive'; reason: string };
+
+/** State of the link to the tasks of the active company; `''` for the others. */
+export type LinkStatus = 'sprawdzam' | 'ok' | 'brak' | 'odmowa' | '';
+
+/** One line of the company list. */
+export interface CompanyRow {
+  firma: string;
+  /** The person's id in this company (data, shown as text). */
+  osoba: string;
+  active: boolean;
+  ready: boolean;
+  /** Polish reason the company is not ready; `''` when ready. */
+  reason: string;
+  link: LinkStatus;
+}
+
+/** Why a company whose tasks are not in CDC yet cannot be used. */
+const MODE_REASONS: Record<string, string> = {
+  stare: 'zadania tej firmy jeszcze nie przeszły do CDC',
+  przerwa: 'przełączanie zadań w toku',
+};
+
+/**
+ * Reason of a licence result that is not `active`.
+ *
+ * Call: `licenceReason(licence)`. Output: Polish text.
+ */
+function licenceReason(licence: Licence): string {
+  switch (licence.state) {
+    case 'active': return '';
+    case 'inactive': return reasonText(licence.reason);
+    case 'unchecked': return 'nie sprawdzono';
+    case 'pending': return 'sprawdzam…';
+  }
+}
+
+/**
+ * Rows of the company list.
+ *
+ * Call: `companyRows(me.companies, view.company, view.licences, linkStatus(view))`.
+ * Expects: the person's companies, the active company, licence
+ * results by company (a missing one counts as pending) and the link
+ * state of the active company.
+ * Output: one row per company, sorted by name. A company is ready
+ * when its licence is active and its task mode is `cdc`; the reason
+ * is the licence's first, then the mode's. Only the active row has a
+ * link state.
+ */
+export function companyRows(
+  companies: readonly Membership[], active: string, licences: Readonly<Record<string, Licence>>, link: LinkStatus,
+): CompanyRow[] {
+  return [...companies]
+    .sort((a, b) => a.firma.localeCompare(b.firma))
+    .map((m) => {
+      const licence = licences[m.firma] ?? { state: 'pending' as const };
+      const reason = licence.state !== 'active' ? licenceReason(licence) : MODE_REASONS[m.tryb] ?? '';
+      const isActive = m.firma === active;
+      return { firma: m.firma, osoba: m.osoba, active: isActive, ready: reason === '', reason, link: isActive ? link : '' };
+    });
+}

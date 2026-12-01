@@ -33,6 +33,8 @@ export interface InboxView {
    * v2, CDC unreachable, a refused CDC address; else `null`.
    */
   tasksNote: string | null;
+  /** The app does not know which company to work in: the person must choose one. */
+  chooseCompany: boolean;
   /** Unread notifications in CDC (full count; the icon number). */
   unread: number;
   /** Unread notifications (first page); titles are data. */
