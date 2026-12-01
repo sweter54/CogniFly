@@ -1,5 +1,5 @@
-// Bundles the MCP server into one file: the installed plugin has no
-// node_modules. Run: `npm run build:mcp -w wtyczka`.
+// Bundles the MCP server and the CLI into one file each: the installed
+// plugin has no node_modules. Run: `npm run build -w wtyczka`.
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
@@ -9,29 +9,57 @@ const WTYCZKA = fileURLToPath(new URL('..', import.meta.url));
 /** Default output, referenced by `.mcp.json`. */
 export const PLIK_WYJSCIOWY = fileURLToPath(new URL('./dist/zadania.mjs', import.meta.url));
 
+/** Default CLI output, called by the hooks and the skills. */
+export const CLI_OUTPUT = fileURLToPath(new URL('../cli/dist/cognifly.mjs', import.meta.url));
+
 /**
- * Builds `mcp/zadania.mjs` with all packages into one ESM file.
+ * Bundles one entry point with all packages into one ESM file.
  *
- * Call: `await zbuduj()` or `await zbuduj('/tmp/x.mjs')` (tests).
- * Expects: esbuild and the dependencies installed.
+ * Call: `await bundle('mcp/zadania.mjs', '/tmp/x.mjs')`.
+ * Expects: esbuild and the dependencies (incl. `@cognifly/wspolne`)
+ * installed; the entry path relative to the plugin root.
  * Output: the written file; only `node:` built-ins stay external.
- * The bundle keeps `mcp/dist/` two levels below the plugin root, as
- * `cli/lib/api.mjs` expects for `konfiguracja.json`.
  */
-export async function zbuduj(plik = PLIK_WYJSCIOWY) {
+async function bundle(entry, file) {
   await build({
     absWorkingDir: WTYCZKA,
-    entryPoints: ['mcp/zadania.mjs'],
-    outfile: plik,
+    entryPoints: [entry],
+    outfile: file,
     bundle: true,
     platform: 'node',
     format: 'esm',
     target: 'node20',
     legalComments: 'none',
     logLevel: 'error',
-    banner: { js: '// Generated from mcp/zadania.mjs by `npm run build:mcp -w wtyczka`. Do not edit.' },
+    banner: { js: `// Generated from ${entry} by \`npm run build -w wtyczka\`. Do not edit.` },
   });
-  return plik;
+  return file;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await zbuduj();
+/**
+ * Builds `mcp/zadania.mjs` into one file.
+ *
+ * Call: `await zbuduj()` or `await zbuduj('/tmp/x.mjs')` (tests).
+ * Output: the written file. The bundle keeps `mcp/dist/` two levels
+ * below the plugin root, as `cli/lib/api.mjs` expects for
+ * `konfiguracja.json`.
+ */
+export function zbuduj(plik = PLIK_WYJSCIOWY) {
+  return bundle('mcp/zadania.mjs', plik);
+}
+
+/**
+ * Builds the CLI `cli/cognifly.mjs` into one file.
+ *
+ * Call: `await buildCli()` or `await buildCli('/tmp/w/cli/dist/c.mjs')`.
+ * Output: the written file; like the source it must sit two levels
+ * below the plugin root (`cli/dist/`) to find `konfiguracja.json`.
+ */
+export function buildCli(file = CLI_OUTPUT) {
+  return bundle('cli/cognifly.mjs', file);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await zbuduj();
+  await buildCli();
+}

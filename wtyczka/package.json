@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "bin": {
-    "cognifly": "cli/cognifly.mjs"
+    "cognifly": "cli/dist/cognifly.mjs"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",
+    "build": "node mcp/zbuduj.mjs",
     "build:mcp": "node mcp/zbuduj.mjs"
   },
   "dependencies": {
