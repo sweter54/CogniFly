@@ -1,5 +1,7 @@
 # CogniFly jako producent zdarzeń i interfejs zadań CDC — plan implementacji
 
+> **Zastąpiony 2026-12-01** przez `2026-12-01-cognifly-klient-cdc-v2.md` (kontrakt CDC v2). Ten plan mapuje stany v1 i używa trasy `pass`, której CDC v2 nie ma; nie implementować według niego.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** CogniFly przestaje przechowywać zadania: trasy API stają się fasadą nad API zadań CDC, webhook GitHub
