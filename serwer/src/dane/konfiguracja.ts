@@ -89,14 +89,18 @@ export async function subOsoby(firma: string, osoba: string): Promise<string | n
   return typeof r.Item?.sub === 'string' ? r.Item.sub : null;
 }
 
-/** Członkowie firmy z loginem GitHub (jeśli powiązany), posortowani po id; bez e-maili. */
-export async function osobyFirmy(firma: string): Promise<{ osoba: string; github?: string }[]> {
+/** Członkowie firmy z loginem GitHub i `sub` (jeśli są), posortowani po id; bez e-maili. */
+export async function osobyFirmy(firma: string): Promise<{ osoba: string; github?: string; sub?: string }[]> {
   const [osoby, loginy] = await Promise.all([activePeople(firma), wszystkie(firma, 'GITHUB#')]);
   const login = new Map(loginy.map((it) => [it.osoba as string, (it.sk as string).slice('GITHUB#'.length)]));
   return osoby
-    .map((it) => (it.sk as string).slice('OSOBA#'.length))
-    .sort()
-    .map((osoba) => (login.has(osoba) ? { osoba, github: login.get(osoba)! } : { osoba }));
+    .map((it) => ({ osoba: (it.sk as string).slice('OSOBA#'.length), sub: it.sub }))
+    .sort((a, b) => (a.osoba < b.osoba ? -1 : a.osoba > b.osoba ? 1 : 0))
+    .map(({ osoba, sub }) => ({
+      osoba,
+      ...(login.has(osoba) ? { github: login.get(osoba)! } : {}),
+      ...(typeof sub === 'string' ? { sub } : {}),
+    }));
 }
 
 /**

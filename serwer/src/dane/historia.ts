@@ -101,3 +101,32 @@ export async function zdarzenieZadania(firma: string, zdarzenieId: string, utwor
   } while (start);
   return null;
 }
+
+/**
+ * One event of a company by its id, wherever it lies in the history.
+ *
+ * Call: `await zdarzeniePoId('pilot', 'evt_…')`.
+ * Expects: a company id and an event id. The history key starts with
+ * the event time, which a caller holding only the id does not know, so
+ * the company's history (retention 90 days) is read with a filter.
+ * Output: the event, or null when it is not there (or has expired).
+ */
+export async function zdarzeniePoId(firma: string, id: string): Promise<Zdarzenie | null> {
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await klient().send(
+      new QueryCommand({
+        TableName: nazwaTabeli(),
+        KeyConditionExpression: 'pk = :pk',
+        FilterExpression: '#z.#id = :id',
+        ExpressionAttributeNames: { '#z': 'zdarzenie', '#id': 'id' },
+        ExpressionAttributeValues: { ':pk': pkHist(firma), ':id': id },
+        ExclusiveStartKey: start,
+      }),
+    );
+    const it = r.Items?.[0];
+    if (it) return it.zdarzenie as Zdarzenie;
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return null;
+}
