@@ -1,11 +1,14 @@
-// Buttons of one task, built from `actionsFor` (spec §3.5), and their
-// forms: a reason, a person, and "Oddaj do akceptacji" with an
-// optional "Wynik" and, after `ZLY_AKCEPTUJACY`, the acceptor picker.
+// Actions of one task, built from `actionsFor` (spec §3.5): a list of
+// rows (label + what it does), and one dialog for the forms: a reason,
+// a person, and "Oddaj do akceptacji" with an optional "Wynik" and,
+// after `ZLY_AKCEPTUJACY`, the acceptor picker. The dialog is outside
+// the redrawn list, so a refresh never clears what is typed.
 // Person text is shown with textContent only: it is data.
 import type { Person, Task } from '@cognifly/wspolne/api';
+import { ACTION_HINTS, NEW_THREAD_HINT } from '../../logic/action-info.js';
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { RpcError } from '../../logic/rpc.js';
-import { armed, button, messageFor, setStatus, type Call } from '../ui.js';
+import { armed, button, byId, el, messageFor, setStatus, type Call } from '../ui.js';
 
 /** Outcome message of a user action. */
 export type Outcome = { text: string; kind: 'ok' | 'error' };
@@ -32,7 +35,7 @@ export interface CardContext {
   people: () => Promise<Person[]>;
 }
 
-/** An open form of a task, kept across redraws of the list. */
+/** The open form of a task (shown in the dialog). */
 interface Draft {
   form: 'reason' | 'person' | 'submit';
   action: Action;
@@ -45,6 +48,8 @@ interface Draft {
 
 /** Open forms by task id. */
 const drafts = new Map<string, Draft>();
+/** Task whose form the dialog shows now. */
+let dialogTask: string | null = null;
 
 /** Confirmation questions of the final one-click actions. */
 const CONFIRM: Partial<Record<Action, string>> = {
@@ -53,7 +58,7 @@ const CONFIRM: Partial<Record<Action, string>> = {
 
 /**
  * Finds a control inside a task item.
- * Call: `part(li, '.reason-form')`. Expects: the task template markup.
+ * Call: `part(li, '.action-list')`. Expects: the task template markup.
  * Output: the element.
  */
 function part<T extends HTMLElement>(li: HTMLElement, selector: string): T {
@@ -61,38 +66,57 @@ function part<T extends HTMLElement>(li: HTMLElement, selector: string): T {
 }
 
 /**
- * Builds the buttons of a task and reopens its open form.
+ * Builds the action rows of a task.
  *
- * Call: `wireActions(li, task, ctx)` for each list item.
- * Expects: the task template markup with `.buttons` and the forms.
- * Output: none; one button per action of `actionsFor` in table
- * order; "Pracuj w Claude" with a local thread gets a second button
- * "Nowy wątek". A form open before a redraw stays open with its text.
+ * Call: `wireActions(li, task, ctx)` for the card of the selected task.
+ * Expects: the task template markup with `.action-list`.
+ * Output: none; one row per action of `actionsFor` in table order;
+ * "Pracuj w Claude" with a local thread gets a second row "Nowy
+ * wątek". An open dialog stays open (and is closed when its action is
+ * no longer allowed for the task).
  */
 export function wireActions(li: HTMLElement, task: Task, ctx: CardContext): void {
   const actions = actionsFor(task, ctx.sub, { hasThread: ctx.thread !== undefined, takenHere: ctx.takenHere });
-  const box = part<HTMLElement>(li, '.buttons');
-  box.replaceChildren(...actions.flatMap((a) => buttonsFor(li, task, a, ctx)));
+  part<HTMLElement>(li, '.action-list').replaceChildren(...actions.flatMap((a) => rowsFor(task, a, ctx)));
   const draft = drafts.get(task.id);
-  if (draft && actions.includes(draft.action)) openForm(li, task, draft, ctx);
-  else drafts.delete(task.id);
+  if (draft && !actions.includes(draft.action)) {
+    drafts.delete(task.id);
+    if (dialogTask === task.id) byId<HTMLDialogElement>('action-dialog').close();
+  }
 }
 
 /**
- * The button(s) of one action.
+ * One row of the action list: the button (label only: a final action
+ * swaps it for its question) and what it does under it.
  *
- * Call: `buttonsFor(li, task, action, ctx)`.
- * Output: one button (two for "Pracuj w Claude" with a thread).
+ * Call: `actionRow(b, hint)`. Output: the `<li>`.
  */
-function buttonsFor(li: HTMLElement, task: Task, action: Action, ctx: CardContext): HTMLButtonElement[] {
-  const b = button(actionLabel(action, ctx.thread !== undefined), action === 'biore' || action === 'zaakceptuj' ? '' : 'secondary');
+function actionRow(b: HTMLButtonElement, hint: string): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'action-item';
+  li.append(b, el('span', hint, 'action-hint'));
+  return li;
+}
+
+/**
+ * The row(s) of one action.
+ *
+ * Call: `rowsFor(task, action, ctx)`.
+ * Output: one row (two for "Pracuj w Claude" with a thread).
+ */
+function rowsFor(task: Task, action: Action, ctx: CardContext): HTMLLIElement[] {
+  const primary = action === 'biore' || action === 'zaakceptuj';
+  const b = button(actionLabel(action, ctx.thread !== undefined), primary ? 'action-btn' : 'action-btn secondary');
   const question = CONFIRM[action];
   if (question) armed(b, question, () => ctx.act(() => runFinal(task, action, ctx.call)));
-  else b.addEventListener('click', () => start(li, task, action, ctx));
-  if (action !== 'pracuj_w_claude' || ctx.thread === undefined) return [b];
-  const fresh = button('Nowy wątek', 'secondary');
-  fresh.addEventListener('click', () => void openClaude(task, true, ctx));
-  return [b, fresh];
+  else b.addEventListener('click', () => start(task, action, ctx));
+  const rows = [actionRow(b, ACTION_HINTS[action])];
+  if (action === 'pracuj_w_claude' && ctx.thread !== undefined) {
+    const fresh = button('Nowy wątek', 'action-btn secondary');
+    fresh.addEventListener('click', () => void openClaude(task, true, ctx));
+    rows.push(actionRow(fresh, NEW_THREAD_HINT));
+  }
+  return rows;
 }
 
 /**
@@ -112,11 +136,11 @@ async function runFinal(task: Task, action: Action, call: Call): Promise<Outcome
 /**
  * Handles a click on a button without confirmation.
  *
- * Call: `start(li, task, action, ctx)`.
+ * Call: `start(task, action, ctx)`.
  * Output: none; "Biorę" and the Claude buttons run at once, the
- * others open their form.
+ * others open their form in the dialog.
  */
-function start(li: HTMLElement, task: Task, action: Action, ctx: CardContext): void {
+function start(task: Task, action: Action, ctx: CardContext): void {
   if (action === 'biore') {
     void ctx.act(async () => {
       await ctx.call('inbox.take', { id: task.id });
@@ -131,7 +155,7 @@ function start(li: HTMLElement, task: Task, action: Action, ctx: CardContext): v
   const form: Draft['form'] = action === 'oddaj_do_akceptacji' ? 'submit' : action === 'przekaz' || action === 'zmien_kandydatow' ? 'person' : 'reason';
   const draft: Draft = { form, action, text: '', picked: action === 'zmien_kandydatow' ? [...task.candidates] : [], askAcceptor: false };
   drafts.set(task.id, draft);
-  openForm(li, task, draft, ctx);
+  openForm(task, draft, ctx);
 }
 
 /**
@@ -148,42 +172,52 @@ function openClaude(task: Task, newThread: boolean, ctx: CardContext): Promise<v
 }
 
 /**
- * Shows the form of a draft and wires it.
+ * Shows the form of a draft in the dialog and wires it.
  *
- * Call: `openForm(li, task, draft, ctx)`.
- * Output: none; the other forms of the task are hidden.
+ * Call: `openForm(task, draft, ctx)`.
+ * Output: none; the dialog opens (or is reconfigured when open).
  */
-function openForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext): void {
-  for (const f of ['.reason-form', '.person-form', '.submit-form']) part<HTMLFormElement>(li, f).hidden = true;
-  const close = () => {
+function openForm(task: Task, draft: Draft, ctx: CardContext): void {
+  const dlg = byId<HTMLDialogElement>('action-dialog');
+  const form = byId<HTMLFormElement>('dlg-form');
+  const close = () => dlg.close();
+  dlg.onclose = () => {
     drafts.delete(task.id);
-    part<HTMLFormElement>(li, `.${draft.form}-form`).hidden = true;
+    if (dialogTask === task.id) dialogTask = null;
   };
-  if (draft.form === 'reason') reasonForm(li, task, draft, ctx, close);
-  else if (draft.form === 'person') personForm(li, task, draft, ctx, close);
-  else submitForm(li, task, draft, ctx, close);
+  byId('dlg-title').textContent = actionLabel(draft.action, false);
+  byId<HTMLButtonElement>('dlg-cancel').onclick = close;
+  for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row']) byId(id).hidden = true;
+  byId<HTMLTextAreaElement>('dlg-text').required = false; // a hidden required field would block the submit
+  if (draft.form === 'reason') reasonForm(form, task, draft, ctx, close);
+  else if (draft.form === 'person') personForm(form, task, draft, ctx, close);
+  else submitForm(form, task, draft, ctx, close);
+  dialogTask = task.id;
+  if (!dlg.open) dlg.showModal();
+  const first = form.querySelector<HTMLElement>('label:not([hidden]) textarea, label:not([hidden]) select');
+  if (first && !dlg.contains(document.activeElement?.closest('label') ?? null)) first.focus();
 }
 
 /**
  * Wires the reason form ("Nie mogę", "Do poprawy").
  *
- * Call: `reasonForm(li, task, draft, ctx, close)`.
+ * Call: `reasonForm(form, task, draft, ctx, close)`.
  * Output: none; the reason is required (CDC also refuses without
  * one: `WYMAGA_POWODU`).
  */
-function reasonForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
-  const form = part<HTMLFormElement>(li, '.reason-form');
-  const input = part<HTMLInputElement>(form, '.reason');
+function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
   const fix = draft.action === 'do_poprawy';
-  input.placeholder = fix ? 'Co poprawić' : 'Dlaczego nie możesz (powód)';
-  input.setAttribute('aria-label', input.placeholder);
-  part<HTMLButtonElement>(form, '.send').textContent = fix ? 'Odeślij do poprawy' : 'Oddaj zadanie';
-  input.value = draft.text;
-  input.oninput = () => (draft.text = input.value);
-  part<HTMLButtonElement>(form, '.cancel').onclick = close;
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = fix ? 'Co poprawić' : 'Dlaczego nie możesz (powód)';
+  text.maxLength = 500;
+  text.required = true;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
+  byId<HTMLButtonElement>('dlg-send').textContent = fix ? 'Odeślij do poprawy' : 'Oddaj zadanie';
   form.onsubmit = (e) => {
     e.preventDefault();
-    const reason = input.value;
+    const reason = text.value;
     void ctx.act(async () => {
       if (fix) await ctx.call('task.sendBack', { id: task.id, reason });
       else await ctx.call('task.release', { id: task.id, note: reason });
@@ -191,27 +225,24 @@ function reasonForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext,
       return { text: fix ? 'Odesłano do poprawy.' : 'Zadanie oddane.', kind: 'ok' };
     });
   };
-  form.hidden = false;
-  if (!document.activeElement?.matches('input, textarea, select')) input.focus();
 }
 
 /**
  * Wires the person form ("Przekaż…", "Zmień kandydatów…").
  *
- * Call: `personForm(li, task, draft, ctx, close)`.
+ * Call: `personForm(form, task, draft, ctx, close)`.
  * Output: none; people come from `people.list` (only those with a
  * `sub`: CDC knows people by it); candidates are a multiple choice.
  */
-function personForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
-  const form = part<HTMLFormElement>(li, '.person-form');
-  const select = part<HTMLSelectElement>(form, '.person');
+function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const select = byId<HTMLSelectElement>('dlg-person');
   const many = draft.action === 'zmien_kandydatow';
+  byId('dlg-person-row').hidden = false;
   select.multiple = many;
-  part<HTMLElement>(form, '.person-label').textContent = many ? 'Kandydaci:' : 'Komu:';
-  part<HTMLButtonElement>(form, '.send').textContent = many ? 'Zapisz kandydatów' : 'Przekaż';
+  byId('dlg-person-label').textContent = many ? 'Kandydaci' : 'Komu';
+  byId<HTMLButtonElement>('dlg-send').textContent = many ? 'Zapisz kandydatów' : 'Przekaż';
   fillPeople(select, ctx, draft.picked, many ? null : ctx.sub);
   select.onchange = () => (draft.picked = Array.from(select.selectedOptions).map((o) => o.value).filter(Boolean));
-  part<HTMLButtonElement>(form, '.cancel').onclick = close;
   form.onsubmit = (e) => {
     e.preventDefault();
     const picked = [...draft.picked];
@@ -223,7 +254,6 @@ function personForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext,
       return { text: many ? 'Zmieniono kandydatów.' : 'Przekazano.', kind: 'ok' };
     });
   };
-  form.hidden = false;
 }
 
 /**
@@ -244,41 +274,43 @@ function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[
 /**
  * Wires "Oddaj do akceptacji": optional "Wynik", then the acceptor.
  *
- * Call: `submitForm(li, task, draft, ctx, close)`.
+ * Call: `submitForm(form, task, draft, ctx, close)`.
  * Output: none; the first send goes without an acceptor (CDC picks
  * the default); on `ZLY_AKCEPTUJACY` the person picker appears and
  * the next send names the chosen person (the controller does not
  * send the same result twice).
  */
-function submitForm(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
-  const form = part<HTMLFormElement>(li, '.submit-form');
-  const result = part<HTMLTextAreaElement>(form, '.result');
-  const row = part<HTMLElement>(form, '.acceptor-row');
-  const select = part<HTMLSelectElement>(form, '.acceptor');
-  result.value = draft.text;
-  result.oninput = () => (draft.text = result.value);
+function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  const row = byId('dlg-acceptor-row');
+  const select = byId<HTMLSelectElement>('dlg-acceptor');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = 'Wynik (opcjonalnie)';
+  text.maxLength = 4000;
+  text.required = false;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
   row.hidden = !draft.askAcceptor;
   if (draft.askAcceptor) fillPeople(select, ctx, draft.picked, ctx.sub);
   select.onchange = () => (draft.picked = select.value ? [select.value] : []);
-  part<HTMLButtonElement>(form, '.cancel').onclick = close;
+  byId<HTMLButtonElement>('dlg-send').textContent = 'Oddaj do akceptacji';
   form.onsubmit = (e) => {
     e.preventDefault();
     const acceptor = draft.askAcceptor ? draft.picked[0] : undefined;
     if (draft.askAcceptor && !acceptor) return setStatus('Wybierz, kto ma zaakceptować.', 'error');
-    void sendSubmit(li, task, draft, ctx, close, acceptor);
+    void sendSubmit(task, draft, ctx, close, acceptor);
   };
-  form.hidden = false;
 }
 
 /**
  * Sends "Oddaj do akceptacji" and handles the acceptor refusal.
  *
- * Call: `await sendSubmit(li, task, draft, ctx, close, acceptor)`.
- * Output: none; success closes the form and reloads the list;
+ * Call: `await sendSubmit(task, draft, ctx, close, acceptor)`.
+ * Output: none; success closes the dialog and reloads the list;
  * `ZLY_AKCEPTUJACY` shows the picker with the refusal text; other
  * errors show their text.
  */
-function sendSubmit(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext, close: () => void, acceptor?: string): Promise<void> {
+function sendSubmit(task: Task, draft: Draft, ctx: CardContext, close: () => void, acceptor?: string): Promise<void> {
   return ctx.act(async () => {
     await ctx.call('task.submit', { id: task.id, result: draft.text, ...(acceptor ? { acceptor } : {}) });
     close();
@@ -286,7 +318,7 @@ function sendSubmit(li: HTMLElement, task: Task, draft: Draft, ctx: CardContext,
   }, (e) => {
     if (!(e instanceof RpcError && needsAcceptorChoice(e.code))) return false;
     draft.askAcceptor = true;
-    openForm(li, task, draft, ctx);
+    openForm(task, draft, ctx);
     setStatus(messageFor(e), 'error');
     return true;
   });

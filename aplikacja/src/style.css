@@ -69,10 +69,6 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .card h2 { margin-top: 0; }
 fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 6px; min-width: 0; }
 fieldset label { display: flex; gap: 8px; align-items: center; font-weight: 400; }
-.reason-form, .person-form, .submit-form { margin-top: 8px; }
-.submit-form label { display: block; margin-bottom: 6px; }
-.submit-form textarea { width: 100%; box-sizing: border-box; }
-.task form .reason { flex: 1; min-width: 0; }
 .banner { overflow-wrap: anywhere; margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: color-mix(in srgb, #d97706 15%, transparent); color: CanvasText; }
 .rows { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
 .rows li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
@@ -160,3 +156,13 @@ fieldset label { display: flex; gap: 8px; align-items: center; font-weight: 400;
   #list-pane, #detail-pane { padding: 0; border: 0; }
   #detail-back { display: inline-block; }
 }
+
+/* ---- actions: a row per action (label + what it does) and one dialog ---- */
+.action-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.action-item { display: grid; gap: 2px; min-width: 0; }
+.action-btn { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 8px 12px; font-weight: 600; }
+.action-hint { color: var(--muted); font-size: .85rem; padding: 0 4px 4px; overflow-wrap: anywhere; }
+dialog { width: min(92vw, 28rem); border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: Canvas; color: CanvasText; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { margin-top: 0; }
+dialog textarea, dialog select { width: 100%; max-width: 100%; font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }

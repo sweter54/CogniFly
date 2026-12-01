@@ -249,10 +249,7 @@ export function mountInbox(call: Call): InboxScreen {
     goto.hidden = true;
     note.hidden = task !== undefined;
     if (task) {
-      const active = document.activeElement?.matches('.reason, .result') ? document.activeElement : null;
-      const typingSel = active?.matches('.result') ? '.result' : '.reason';
-      detail.replaceChildren(item(task));
-      if (active) taskElement(task.id)?.querySelector<HTMLElement>(typingSel)?.focus(); // keep typing
+      detail.replaceChildren(item(task)); // forms live in the dialog, so a redraw loses no typing
     } else {
       detail.replaceChildren();
       if (lostId) {

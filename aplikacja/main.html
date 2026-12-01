@@ -132,7 +132,7 @@
             <ul class="flags"></ul>
             <p class="saved"></p>
             <p class="meta"></p>
-            <div class="actions buttons"></div>
+            <ul class="action-list"></ul>
             <details class="task-files" hidden>
               <summary>Pliki zadania</summary>
               <div class="actions start">
@@ -149,24 +149,6 @@
               <p class="changes-empty muted" hidden>Brak zmian w tym zadaniu.</p>
               <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
             </details>
-            <form class="reason-form actions" hidden>
-              <input class="reason" maxlength="500" required>
-              <button type="submit" class="send"></button>
-              <button type="button" class="cancel secondary">Anuluj</button>
-            </form>
-            <form class="person-form actions" hidden>
-              <label><span class="person-label"></span> <select class="person"></select></label>
-              <button type="submit" class="send"></button>
-              <button type="button" class="cancel secondary">Anuluj</button>
-            </form>
-            <form class="submit-form" hidden>
-              <label>Wynik (opcjonalnie) <textarea class="result" rows="3" maxlength="4000" placeholder="Co zostało zrobione"></textarea></label>
-              <label class="acceptor-row" hidden>Kto akceptuje: <select class="acceptor"><option value="">Wybierz osobę…</option></select></label>
-              <div class="actions">
-                <button type="submit">Oddaj do akceptacji</button>
-                <button type="button" class="cancel secondary">Anuluj</button>
-              </div>
-            </form>
           </li>
         </template>
       </section>
@@ -237,6 +219,18 @@
       </section>
     </main>
     </div>
+    <dialog id="action-dialog" aria-labelledby="dlg-title">
+      <form id="dlg-form">
+        <h2 id="dlg-title"></h2>
+        <label id="dlg-text-row"><span id="dlg-text-label"></span><textarea id="dlg-text" rows="3"></textarea></label>
+        <label id="dlg-person-row"><span id="dlg-person-label"></span><select id="dlg-person"></select></label>
+        <label id="dlg-acceptor-row" hidden>Kto akceptuje <select id="dlg-acceptor"></select></label>
+        <div class="actions">
+          <button type="button" id="dlg-cancel" class="secondary">Anuluj</button>
+          <button type="submit" id="dlg-send"></button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/windows/main.ts"></script>
   </body>
 </html>
