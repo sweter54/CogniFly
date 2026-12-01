@@ -916,6 +916,8 @@ async function packageDelete(deps, id, snapshot) {
 // cli/lib/autosave.mjs
 var SETTINGS_FILE = "ustawienia.json";
 var STATE_DIR = "autozapis";
+var STATE_TTL_MS = 90 * 864e5;
+var PRUNE_LIMIT = 50;
 var isPlain2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function readSettings(kat) {
   const settings = czytaj(kat, SETTINGS_FILE);
@@ -940,11 +942,25 @@ function readStates(kat) {
     if (!name.endsWith(".json") || name.startsWith(".")) continue;
     try {
       const state = czytaj(dir, name);
-      if (isPlain2(state)) states.push(state);
+      if (isPlain2(state)) states.push({ name, state });
     } catch {
     }
   }
   return states;
+}
+function pruneStates(kat, states, now) {
+  let deleted = 0;
+  for (const { name, state } of states) {
+    if (deleted >= PRUNE_LIMIT) break;
+    const last = at(state.proba);
+    if (last === -Infinity || now.getTime() - last <= STATE_TTL_MS) continue;
+    try {
+      usun(join3(kat, STATE_DIR), name);
+      deleted++;
+    } catch {
+    }
+  }
+  return deleted;
 }
 function at(value) {
   const ms = Date.parse(value);
@@ -953,9 +969,11 @@ function at(value) {
 function newest(states, field) {
   return states.filter((s) => at(s[field]) > -Infinity).sort((a, b) => at(b[field]) - at(a[field]))[0];
 }
-function autosaveStatus(kat) {
+function autosaveStatus(kat, now = /* @__PURE__ */ new Date()) {
   const wlaczony = readSettings(kat).autozapis === true;
-  const states = readStates(kat);
+  const files = readStates(kat);
+  pruneStates(kat, files, now);
+  const states = files.map((f) => f.state).filter((st) => at(st.proba) === -Infinity || now.getTime() - at(st.proba) <= STATE_TTL_MS);
   const success = newest(states, "ostatniSukces")?.ostatniSukces;
   const error = newest(states, "proba")?.ostatniBlad;
   return {

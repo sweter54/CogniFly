@@ -205,8 +205,74 @@ describe('redactSecrets', () => {
     expect(() => JSON.parse(out.slice(out.indexOf('{')))).not.toThrow();
   });
 
+  it('masks Basic credentials, cookies, PGP blocks, npm, GitLab, Google tokens and OAuth codes', () => {
+    const pgp = '-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF9abc\n-----END PGP PRIVATE KEY BLOCK-----';
+    const secrets = ['dXNlcjpwYXNzd29yZDEyMw==', 'sesja=abc123def', 'lQOYBF9abc', `npm_${'a1B2'.repeat(9)}`, 'glpat-abcdefghij0123456789',
+      `AIza${'Sy-_'.repeat(8)}abc`, 'KOD-OAUTH-123'];
+    const src = ['Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==', 'Cookie: sesja=abc123def; inne=1', 'Set-Cookie: sid=zzz', pgp, secrets[3], secrets[4], secrets[5],
+      'https://x.example/cb?state=1&code=KOD-OAUTH-123&x=2'].join('\n');
+    const out = redactSecrets(src);
+    for (const s of [...secrets, 'sid=zzz', 'inne=1']) expect(out, s).not.toContain(s);
+    expect(out).toContain('cb?state=1&code=[ukryte]&x=2');
+    expect(redactSecrets('Basic functionality and exit code=1')).toBe('Basic functionality and exit code=1');
+  });
+
   it('redacts a private key block that has no end marker', () => {
     expect(redactSecrets('a\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\nreszta')).toBe('a\n[ukryte]');
+  });
+});
+
+describe('redactSecrets runs in linear time (ReDoS)', () => {
+  const SIZE = 200_000;
+  /** Runs the masker and fails when it takes 200 ms or more. */
+  const fast = (input) => {
+    const start = performance.now();
+    const out = redactSecrets(input);
+    const ms = performance.now() - start;
+    expect(ms, `${ms.toFixed(0)} ms for ${input.slice(0, 30)}`).toBeLessThan(200);
+    return out;
+  };
+
+  it('long runs of dotted and dashed keywords', () => {
+    for (const unit of ['xtokenx.', 'key', 'token-', 'password.', 'a.key-b', 'secret_', 'klucz.hasło-']) fast(unit.repeat(Math.ceil(SIZE / unit.length)));
+    fast('key' + ' '.repeat(SIZE) + 'x');
+    fast('key=\"'.repeat(SIZE / 5));
+    fast("token='".repeat(SIZE / 7));
+    expect(fast('DB_PASSWORD=hunter2 ' + 'x'.repeat(SIZE))).not.toContain('hunter2');
+  });
+
+  it('repeated key block starts, with and without end markers', () => {
+    fast('-----BEGIN PRIVATE KEY-----'.repeat(SIZE / 26));
+    fast('-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n'.repeat(SIZE / 56));
+    fast('-----BEGIN '.repeat(SIZE / 11) + 'KEY-----');
+    fast('-----END '.repeat(SIZE / 9));
+    expect(fast('a -----BEGIN PGP PRIVATE KEY BLOCK-----\n' + 'x'.repeat(SIZE))).toBe('a [ukryte]');
+  });
+
+  it('repeated url credentials, JWT, Bearer, Basic and cookie starts', () => {
+    fast('://a:'.repeat(SIZE / 5));
+    fast('://' + 'a'.repeat(SIZE));
+    fast('://a:' + 'b:'.repeat(SIZE / 2));
+    fast('eyJ'.repeat(SIZE / 3));
+    fast('eyJaaaa-'.repeat(SIZE / 8));
+    fast('eyJaaaa.eyJaaaa.'.repeat(SIZE / 16));
+    fast('Bearer'.repeat(SIZE / 6));
+    fast('Bearer' + ' '.repeat(SIZE) + 'x');
+    fast('Bearer abcdefgh'.repeat(SIZE / 15));
+    fast('Authorization: Basic'.repeat(SIZE / 20));
+    fast('Cookie:'.repeat(SIZE / 7));
+  });
+
+  it('long base64 and token-like runs', () => {
+    for (const unit of ['A'.repeat(SIZE), 'AKIA'.repeat(SIZE / 4), 'ghp_'.repeat(SIZE / 4), 'github_pat_'.repeat(SIZE / 11), 'xoxb-'.repeat(SIZE / 5), 'sk-'.repeat(SIZE / 3),
+      'sk_'.repeat(SIZE / 3), 'npm_'.repeat(SIZE / 4), 'glpat-'.repeat(SIZE / 6), 'AIza'.repeat(SIZE / 4), 'QUJD'.repeat(SIZE / 4) + '=', '?code='.repeat(SIZE / 6)]) fast(unit);
+  });
+
+  it('a 200 kB message goes through buildSnapshot quickly', () => {
+    const start = performance.now();
+    const out = buildSnapshot(JSON.stringify(assistant('xtokenx.'.repeat(SIZE / 8))), { now: new Date(), machine: 'M', cwd: CWD });
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(out.length).toBeLessThanOrEqual(8000);
   });
 });
 
@@ -239,12 +305,15 @@ describe('buildSnapshot', () => {
   it('keeps the newest files within 1000 chars and uses relative paths', () => {
     const records = [];
     for (let i = 0; i < 80; i++) records.push(toolUse(i % 3 ? 'Edit' : 'NotebookEdit', i % 3 ? { file_path: `${CWD}/katalog/podkatalog/plik-${i}.ts` } : { notebook_path: `${CWD}/nb-${i}.ipynb` }));
-    records.push(toolUse('Edit', { file_path: '/inny/poza/projektem.ts' }), toolUse('Bash', { command: 'ls' }), toolUse('Read', { file_path: `${CWD}/czytany.ts` }));
+    records.push(toolUse('Edit', { file_path: '/Users/ktos/inny/poza/projektem.ts' }), toolUse('Edit', { file_path: '/home/jan/dom/notatki.md' }), toolUse('Bash', { command: 'ls' }), toolUse('Read', { file_path: `${CWD}/czytany.ts` }));
     records.push(user('x'));
-    const out = buildSnapshot(jsonl(records), { now: NOW, machine: 'M', cwd: CWD });
+    const out = buildSnapshot(jsonl(records), { now: NOW, machine: 'M', cwd: CWD, home: '/home/jan' });
     const files = out.split('\nPliki:\n')[1].split('\n\nOstatnie tury:')[0];
     expect(files.length).toBeLessThanOrEqual(1000);
-    expect(files).toContain('/inny/poza/projektem.ts');
+    // outside cwd: `~/…` under the home directory, otherwise only the file name
+    expect(files).toContain('~/dom/notatki.md');
+    expect(files).toContain('projektem.ts');
+    expect(files).not.toMatch(/\/Users\/|\/home\/|ktos/);
     expect(files).not.toContain(CWD);
     expect(files).not.toContain('czytany.ts');
     expect(files).toContain('plik-79.ts');
@@ -259,6 +328,22 @@ describe('buildSnapshot', () => {
     ];
     const out = buildSnapshot(jsonl(records), { now: NOW, machine: 'M', cwd: CWD });
     expect(out.split('Ostatnie tury:\n')[1]).toBe('Użytkownik: pytanie\nClaude: część 1\nczęść 2');
+  });
+
+  it('skips shell command output of the human, compact summaries and meta records', () => {
+    const records = [
+      user('<bash-stdout>WYJSCIE-POLECENIA</bash-stdout><bash-stderr></bash-stderr>'), user('<local-command-stdout>LOKALNE</local-command-stdout>'),
+      { ...user('PODSUMOWANIE-KOMPAKTOWE'), isCompactSummary: true }, { ...user('META'), isMeta: true },
+      user('prawdziwe pytanie'), assistant('odpowiedź'),
+    ];
+    const out = buildSnapshot(jsonl(records), { now: NOW, machine: 'M', cwd: CWD });
+    expect(out.split('Ostatnie tury:\n')[1]).toBe('Użytkownik: prawdziwe pytanie\nClaude: odpowiedź');
+  });
+
+  it('uses only the last 20 000 characters of one message', () => {
+    const out = buildSnapshot(JSON.stringify(user('POCZATEK ' + 'a'.repeat(30_000) + ' KONIEC')), { now: NOW, machine: 'M', cwd: CWD });
+    expect(out).toContain('KONIEC');
+    expect(out).not.toContain('POCZATEK');
   });
 
   it('ignores a broken first line (the tail starts mid-line) and bad JSON lines', () => {
@@ -511,6 +596,34 @@ describe('autosave hook', () => {
     // 4. an unrelated session binds nothing
     await hook(hookInput({ session_id: '11111111-1111-2222-3333-444455556666' }));
     expect(puts()).toHaveLength(3);
+  });
+
+  it('state files older than 90 days are pruned by stan and after a successful run (at most 50 at once)', async () => {
+    turnOn();
+    const old = new Date(Date.now() - 91 * 86_400_000).toISOString();
+    const idOf = (i) => `local_00000000-0000-0000-0000-${String(i).padStart(12, '0')}`;
+    for (let i = 0; i < 60; i++) writeState({ proba: old }, idOf(i));
+    writeState({ proba: new Date().toISOString(), ostatniSukces: new Date().toISOString() }, OTHER_ID);
+    writeState({ proba: 'nie czas' }, HOST_ID);
+    const stan = (await cli(['autozapis', 'stan'])).json;
+    expect(stan).toMatchObject({ stan: 'OK', wlaczony: true });
+    expect(readdirSync(join(kat, 'autozapis')).length).toBe(60 + 2 - 50);
+    await cli(['autozapis', 'stan']);
+    expect(readdirSync(join(kat, 'autozapis')).sort()).toEqual([`${HOST_ID}.json`, `${OTHER_ID}.json`].sort());
+    // the hook prunes after a success; a symlink is never followed
+    for (let i = 0; i < 3; i++) writeState({ proba: old }, idOf(i));
+    const cel = join(tmp, 'cel-stan.json'); writeFileSync(cel, JSON.stringify({ proba: old }));
+    symlinkSync(cel, stateFile(idOf(9)));
+    bind(); writeTranscript([user('a'), assistant('b')]);
+    rmSync(stateFile(HOST_ID));
+    await hook(hookInput());
+    expect(puts()).toHaveLength(1);
+    const left = readdirSync(join(kat, 'autozapis'));
+    expect(left).toContain(`${HOST_ID}.json`);
+    expect(left).toContain(`${OTHER_ID}.json`);
+    expect(left).toContain(`${idOf(9)}.json`);
+    expect(left.some((f) => [0, 1, 2].some((i) => f === `${idOf(i)}.json`))).toBe(false);
+    expect(existsSync(cel)).toBe(true);
   });
 
   it('zadanie stores the CLI session id next to the host id (for the hook)', async () => {

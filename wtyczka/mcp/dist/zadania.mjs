@@ -22126,6 +22126,9 @@ async function openCdc(deps, { timeoutMs } = {}) {
   return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.firma };
 }
 
+// cli/lib/autosave.mjs
+var STATE_TTL_MS = 90 * 864e5;
+
 // cli/lib/api.mjs
 var ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
 var DOMYSLNA_KONF = fileURLToPath(new URL("../../konfiguracja.json", import.meta.url));

@@ -7,7 +7,7 @@ import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readSync } from
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { THREAD_PATTERN } from '@cognifly/wspolne/api';
-import { Stan, czytaj, katalog, przygotujKatalog, zapisz } from './sesja.mjs';
+import { Stan, czytaj, katalog, przygotujKatalog, usun, zapisz } from './sesja.mjs';
 import { openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN, readThreads } from './threads.mjs';
 import { cdc } from './work.mjs';
@@ -27,6 +27,12 @@ export const TAIL_BYTES = 200_000;
 
 /** The hook's own time limit, in ms (the CDC client gets what is left). */
 export const DEADLINE_MS = 2_800;
+
+/** State files older than this (by `proba`) are deleted, in ms. */
+export const STATE_TTL_MS = 90 * 86_400_000;
+
+/** Most state files deleted in one run. */
+export const PRUNE_LIMIT = 50;
 
 /**
  * Tells whether a value is a plain object (not null, not an array).
@@ -66,8 +72,8 @@ export function setAutosave(kat, on) {
  * Lists the state files of all sessions.
  *
  * Call: `readStates(kat)`.
- * Output: the parsed state objects; symlinked or broken files are
- * skipped.
+ * Output: `[{name, state}]` for the parsed state files; symlinked or
+ * broken files are skipped.
  * Throws: `Stan('ODMOWA')` when the state directory is a symlink or
  * not a directory.
  */
@@ -81,10 +87,30 @@ function readStates(kat) {
     if (!name.endsWith('.json') || name.startsWith('.')) continue;
     try {
       const state = czytaj(dir, name);
-      if (isPlain(state)) states.push(state);
+      if (isPlain(state)) states.push({ name, state });
     } catch { /* a symlink: not followed */ }
   }
   return states;
+}
+
+/**
+ * Deletes state files whose last attempt is older than 90 days.
+ *
+ * Call: `pruneStates(kat, states, new Date())`.
+ * Expects: the result of `readStates`.
+ * Output: how many files were deleted (at most `PRUNE_LIMIT`); a file
+ * without a valid `proba` is kept, a symlink is never followed and
+ * any failure is ignored (pruning is housekeeping).
+ */
+function pruneStates(kat, states, now) {
+  let deleted = 0;
+  for (const { name, state } of states) {
+    if (deleted >= PRUNE_LIMIT) break;
+    const last = at(state.proba);
+    if (last === -Infinity || now.getTime() - last <= STATE_TTL_MS) continue;
+    try { usun(join(kat, STATE_DIR), name); deleted++; } catch { /* leave it */ }
+  }
+  return deleted;
 }
 
 /**
@@ -112,15 +138,18 @@ function newest(states, field) {
  * Status of autosave (`autozapis stan`).
  *
  * Call: `autosaveStatus(kat)`.
+ * Also deletes state files older than 90 days (`pruneStates`).
  * Output: `{stan: 'OK', wlaczony, ostatniSukces?, ostatniBlad?}`: the
  * newest success of any session, and the error of the newest attempt
  * of any session (an error is cleared by a later success of its
  * session).
  * Throws: `Stan('ODMOWA')` for a symlinked file or directory.
  */
-export function autosaveStatus(kat) {
+export function autosaveStatus(kat, now = new Date()) {
   const wlaczony = readSettings(kat).autozapis === true;
-  const states = readStates(kat);
+  const files = readStates(kat);
+  pruneStates(kat, files, now);
+  const states = files.map((f) => f.state).filter((st) => at(st.proba) === -Infinity || now.getTime() - at(st.proba) <= STATE_TTL_MS);
   const success = newest(states, 'ostatniSukces')?.ostatniSukces;
   const error = newest(states, 'proba')?.ostatniBlad;
   return {
@@ -278,7 +307,8 @@ async function saveSnapshot(binding, input, makeDeps, deadline, tailBytes, now) 
  * only then the transcript end is read, masked, cut and saved with
  * `contextPut(task, 'snapshot')`. The attempt time is written before
  * the work (so a parallel hook backs off) and the result after:
- * `ostatniSukces` on success (clearing `ostatniBlad`), else
+ * `ostatniSukces` on success (clearing `ostatniBlad`; state files
+ * older than 90 days are then pruned), else
  * `ostatniBlad`. Writes nothing to stdout or stderr and never throws.
  * Output: a short outcome (`WYLACZONY`, `NIEPOWIAZANA`, `DLAWIK`,
  * `ZAPISANO` or the error label); only tests read it.
@@ -302,6 +332,7 @@ export async function runAutosave({ input, env, makeDeps, now = () => new Date()
     try {
       await within(saveSnapshot(binding, input, makeDeps, deadline, tailBytes, now()), deadline - Date.now());
       zapisz(dir, `${binding.sesja}.json`, { proba, ostatniSukces: now().toISOString() });
+      try { pruneStates(kat, readStates(kat), now()); } catch { /* housekeeping only */ }
       return 'ZAPISANO';
     } catch (e) {
       const label = errorLabel(e);

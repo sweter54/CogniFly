@@ -605,41 +605,65 @@ async function readStdin(stream) {
 }
 
 // cli/lib/snapshot.mjs
-import { hostname } from "node:os";
+import { homedir as homedir2, hostname } from "node:os";
 var MAX_SNAPSHOT_CHARS = 8e3;
 var MAX_FILES_CHARS = 1e3;
 var MAX_TURNS = 12;
 var MAX_MACHINE_CHARS = 60;
 var MASK = "[ukryte]";
+var SHELL_OUTPUT = /^<(?:bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)>/;
 var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 var TOKEN_PATTERNS = [
-  /-----BEGIN [A-Z ]*KEY-----[\s\S]*?-----END [A-Z ]*KEY-----/g,
-  // PEM blocks
-  /-----BEGIN [A-Z ]*KEY-----[\s\S]*$/g,
-  // a block whose end was cut off
   /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}\b/g,
   // AWS access key ids
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\bAuthorization["']?\s{0,5}[:=]\s{0,10}["']?Basic\s{1,10}[A-Za-z0-9+/=]{8,}/gi,
+  // HTTP Basic
+  /\bBearer\s{1,10}[A-Za-z0-9._~+/=-]{8,}/gi,
   // bearer tokens
-  /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g,
   // JWT
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
   // GitHub
   /\bxox[abprso]-[A-Za-z0-9-]{8,}/g,
   // Slack
-  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|\bsk_[A-Za-z0-9_]{16,}|\bsk-[A-Za-z0-9_-]{16,}/g
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|\bsk_[A-Za-z0-9_]{16,}|\bsk-[A-Za-z0-9_-]{16,}/g,
   // Stripe, API keys
+  /\bnpm_[A-Za-z0-9]{30,}/g,
+  // npm
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
+  // GitLab
+  /\bAIza[A-Za-z0-9_-]{35}/g,
+  // Google API keys
+  /\b(?:Set-)?Cookie\s{0,5}:[^\n]*/gi
+  // cookie headers (the rest of the line)
 ];
 var URL_CREDENTIALS = /(:\/\/)[^\s/:@]+:[^\s/@]+@/g;
-var ASSIGNMENT = /\b([\w.-]*(?:password|passwd|has[lł]o|token|secret|key|klucz)[\w.-]*)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\[ukryte\]|[^\s,;&}\]"']+)/gi;
+var CODE_PARAMETER = /([?&]code=)[^\s&#"'<>]+/gi;
+var ASSIGNMENT = /((?:password|passwd|has[lł]o|token|secret|key|klucz)[\w.-]{0,40}["']?\s{0,20}[:=]\s{0,20})("[^"]*"|'[^']*'|\[ukryte\]|[^\s,;&}\]"']+)/gi;
+var KEY_BEGIN = /-----BEGIN [A-Z ]{0,40}KEY(?: BLOCK)?-----/g;
+var KEY_END = /-----END [A-Z ]{0,40}KEY(?: BLOCK)?-----/g;
+var MAX_TURN_CHARS = 2e4;
+function maskKeyBlocks(text) {
+  let out = "", from = 0;
+  for (; ; ) {
+    KEY_BEGIN.lastIndex = from;
+    const begin = KEY_BEGIN.exec(text);
+    if (!begin) return out + text.slice(from);
+    out += text.slice(from, begin.index) + MASK;
+    KEY_END.lastIndex = begin.index + begin[0].length;
+    const end = KEY_END.exec(text);
+    if (!end) return out;
+    from = end.index + end[0].length;
+  }
+}
 function redactSecrets(text) {
-  let out = String(text);
+  let out = maskKeyBlocks(String(text));
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, MASK);
-  out = out.replace(URL_CREDENTIALS, `$1${MASK}@`);
-  return out.replace(ASSIGNMENT, (whole, name, sep, value) => {
+  out = out.replace(URL_CREDENTIALS, `$1${MASK}@`).replace(CODE_PARAMETER, `$1${MASK}`);
+  return out.replace(ASSIGNMENT, (whole, head, value) => {
     if (value === MASK) return whole;
     const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
-    return `${name}${sep}${quote}${MASK}${quote}`;
+    return `${head}${quote}${MASK}${quote}`;
   });
 }
 function records(jsonl) {
@@ -655,11 +679,12 @@ function records(jsonl) {
   return out;
 }
 function textOf(record) {
-  if (record.type !== "user" && record.type !== "assistant" || record.isMeta || record.isSidechain) return "";
+  if (record.type !== "user" && record.type !== "assistant" || record.isMeta || record.isSidechain || record.isCompactSummary) return "";
   const content = record.message?.content;
-  if (typeof content === "string") return content.trim();
-  if (!Array.isArray(content)) return "";
-  return content.filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join("\n").trim();
+  let text = "";
+  if (typeof content === "string") text = content.trim();
+  else if (Array.isArray(content)) text = content.filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join("\n").trim();
+  return record.type === "user" && SHELL_OUTPUT.test(text) ? "" : text;
 }
 function turnsOf(list) {
   const turns = [];
@@ -677,11 +702,18 @@ ${text}`;
   }
   return turns;
 }
-function shownPath(path, cwd) {
-  const base = cwd.replace(/\/+$/, "");
-  return base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path;
+function shownPath(path, cwd, home) {
+  const inside = (base) => {
+    const b = base.replace(/\/+$/, "");
+    return b && path.startsWith(`${b}/`) ? path.slice(b.length + 1) : null;
+  };
+  const relative = inside(cwd);
+  if (relative !== null) return relative;
+  const underHome = inside(home);
+  if (underHome !== null) return `~/${underHome}`;
+  return path.split("/").filter(Boolean).at(-1) ?? path;
 }
-function filesOf(list, cwd) {
+function filesOf(list, cwd, home) {
   const used = [];
   for (const record of list) {
     const parts = record.type === "assistant" && !record.isSidechain && Array.isArray(record.message?.content) ? record.message.content : [];
@@ -689,7 +721,7 @@ function filesOf(list, cwd) {
       if (part?.type !== "tool_use" || !EDIT_TOOLS.has(part.name)) continue;
       const path = part.input?.file_path ?? part.input?.notebook_path;
       if (typeof path !== "string" || !path) continue;
-      const shown = redactSecrets(shownPath(path, cwd));
+      const shown = redactSecrets(shownPath(path, cwd, home));
       const at2 = used.indexOf(shown);
       if (at2 !== -1) used.splice(at2, 1);
       used.push(shown);
@@ -708,10 +740,10 @@ function tailOf(text, count) {
   const tail = text.slice(-count);
   return /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
 }
-function buildSnapshot(transcript, { now = /* @__PURE__ */ new Date(), machine = hostname(), cwd = "" } = {}) {
+function buildSnapshot(transcript, { now = /* @__PURE__ */ new Date(), machine = hostname(), cwd = "", home = homedir2() } = {}) {
   const list = records(transcript);
-  const files = filesOf(list, cwd);
-  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${redactSecrets(t.text)}`);
+  const files = filesOf(list, cwd, home);
+  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${redactSecrets(tailOf(t.text, MAX_TURN_CHARS))}`);
   const header = `Autozapis ${now.toISOString()} ${redactSecrets(Array.from(machine).slice(0, MAX_MACHINE_CHARS).join(""))}`;
   const head = `${header}
 
@@ -739,10 +771,47 @@ var STATE_DIR = "autozapis";
 var THROTTLE_MS = 6e4;
 var TAIL_BYTES = 2e5;
 var DEADLINE_MS = 2800;
+var STATE_TTL_MS = 90 * 864e5;
+var PRUNE_LIMIT = 50;
 var isPlain2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function readSettings(kat) {
   const settings = czytaj(kat, SETTINGS_FILE);
   return isPlain2(settings) ? settings : {};
+}
+function readStates(kat) {
+  const dir = join2(kat, STATE_DIR);
+  let st;
+  try {
+    st = lstatSync2(dir);
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stan("ODMOWA");
+  const states = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json") || name.startsWith(".")) continue;
+    try {
+      const state = czytaj(dir, name);
+      if (isPlain2(state)) states.push({ name, state });
+    } catch {
+    }
+  }
+  return states;
+}
+function pruneStates(kat, states, now) {
+  let deleted = 0;
+  for (const { name, state } of states) {
+    if (deleted >= PRUNE_LIMIT) break;
+    const last = at(state.proba);
+    if (last === -Infinity || now.getTime() - last <= STATE_TTL_MS) continue;
+    try {
+      usun(join2(kat, STATE_DIR), name);
+      deleted++;
+    } catch {
+    }
+  }
+  return deleted;
 }
 function at(value) {
   const ms = Date.parse(value);
@@ -827,6 +896,10 @@ async function runAutosave({ input, env, makeDeps, now = () => /* @__PURE__ */ n
     try {
       await within(saveSnapshot(binding, input, makeDeps, deadline, tailBytes, now()), deadline - Date.now());
       zapisz(dir, `${binding.sesja}.json`, { proba, ostatniSukces: now().toISOString() });
+      try {
+        pruneStates(kat, readStates(kat), now());
+      } catch {
+      }
       return "ZAPISANO";
     } catch (e) {
       const label = errorLabel(e);
