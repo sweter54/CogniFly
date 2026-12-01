@@ -25,7 +25,7 @@ export interface LocalContext {
 /** Button text of each action (the Claude buttons: see `actionLabel`). */
 const LABELS: Record<Action, string> = {
   biore: 'Biorę', przekaz: 'Przekaż…', zmien_kandydatow: 'Zmień kandydatów…', oddaj_do_akceptacji: 'Oddaj do akceptacji…',
-  zakoncz: 'Zakończ sam', nie_moge: 'Nie mogę…', zaakceptuj: 'Zaakceptuj', do_poprawy: 'Do poprawy…', anuluj: 'Anuluj zadanie',
+  zakoncz: 'Zakończ sam', nie_moge: 'Zwróć…', zaakceptuj: 'Zaakceptuj', do_poprawy: 'Do poprawy…', anuluj: 'Anuluj zadanie',
   pracuj_w_claude: 'Pracuj w Claude', kontynuuj_tutaj: 'Kontynuuj tutaj',
 };
 

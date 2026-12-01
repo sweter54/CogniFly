@@ -7,8 +7,9 @@
 import type { Person, Task } from '@cognifly/wspolne/api';
 import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
+import { type IconName } from '../../logic/action-icons.js';
 import { RpcError } from '../../logic/rpc.js';
-import { armed, button, byId, el, messageFor, setStatus, type Call } from '../ui.js';
+import { armed, button, byId, el, icon, messageFor, setStatus, type Call } from '../ui.js';
 
 /** Outcome message of a user action. */
 export type Outcome = { text: string; kind: 'ok' | 'error' };
@@ -134,8 +135,22 @@ export function wireActions(li: HTMLElement, task: Task, ctx: CardContext): void
 function actionRow(b: HTMLButtonElement, hint: string): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'action-item';
-  li.append(b, el('span', hint, 'action-hint'));
+  b.title = hint; // what the action does: in the tooltip, not under the button
+  li.append(b);
   return li;
+}
+
+/**
+ * An action button: icon and label (the label is its own element, so the
+ * "are you sure?" question can replace it without losing the icon).
+ *
+ * Call: `actionButton('przekaz', 'Przekaż…', true)`. Output: the button.
+ */
+function actionButton(name: IconName, label: string, primary: boolean): HTMLButtonElement {
+  const b = button('', primary ? 'action-btn' : 'action-btn secondary');
+  b.append(icon(name), el('span', label, 'label'));
+  if (name === 'anuluj') b.dataset.kind = 'danger';
+  return b;
 }
 
 /**
@@ -145,14 +160,14 @@ function actionRow(b: HTMLButtonElement, hint: string): HTMLLIElement {
  * Output: one row (two for "Pracuj w Claude" with a thread).
  */
 function rowsFor(task: Task, action: Action, ctx: CardContext): HTMLLIElement[] {
-  const primary = action === 'biore' || action === 'zaakceptuj';
-  const b = button(actionLabel(action, ctx.thread !== undefined), primary ? 'action-btn' : 'action-btn secondary');
+  const primary = action === 'biore' || action === 'zaakceptuj' || action === 'oddaj_do_akceptacji';
+  const b = actionButton(action, actionLabel(action, ctx.thread !== undefined), primary);
   const question = CONFIRM[action];
   if (question) armed(b, question, () => ctx.act(() => runFinal(task, action, ctx.call)));
   else b.addEventListener('click', () => start(task, action, ctx));
   const rows = [actionRow(b, ACTION_HINTS[action])];
   if (action === 'pracuj_w_claude' && ctx.thread !== undefined) {
-    const fresh = button('Nowy wątek', 'action-btn secondary');
+    const fresh = actionButton('nowy_watek', 'Nowy wątek', false);
     fresh.addEventListener('click', () => void openClaude(task, true, ctx));
     rows.push(actionRow(fresh, NEW_THREAD_HINT));
   }

@@ -3,6 +3,7 @@
 // Text from the network is always set via `textContent`.
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { licenceMessage } from '../logic/access.js';
+import { ACTION_ICONS, type IconName } from '../logic/action-icons.js';
 import { fileErrorText } from '../logic/files-view.js';
 import { onRender, requestHighlight, type Highlight } from '../logic/highlight.js';
 import { rpcClient, RpcError } from '../logic/rpc.js';
@@ -172,9 +173,10 @@ const primed = new WeakMap<HTMLButtonElement, { label: string; timer: ReturnType
  * Output: none; the label comes back after 5 s.
  */
 export function prime(button: HTMLButtonElement, question: string): void {
-  const label = primed.get(button)?.label ?? button.textContent ?? '';
+  const node = labelNode(button);
+  const label = primed.get(button)?.label ?? node.textContent ?? '';
   clearTimeout(primed.get(button)?.timer);
-  button.textContent = question;
+  node.textContent = question;
   primed.set(button, { label, timer: setTimeout(() => takePrimed(button), 5_000) });
 }
 
@@ -191,8 +193,18 @@ export function takePrimed(button: HTMLButtonElement): boolean {
   if (!p) return false;
   clearTimeout(p.timer);
   primed.delete(button);
-  button.textContent = p.label;
+  labelNode(button).textContent = p.label;
   return true;
+}
+
+/**
+ * The element that holds a button's text: its `.label` child when it has
+ * an icon, else the button itself.
+ *
+ * Call: `labelNode(button)`. Output: the element.
+ */
+function labelNode(button: HTMLButtonElement): HTMLElement {
+  return button.querySelector<HTMLElement>('.label') ?? button;
 }
 
 /**
@@ -225,6 +237,28 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, 
   node.textContent = text;
   if (cls) node.className = cls;
   return node;
+}
+
+/**
+ * Builds a line icon.
+ *
+ * Call: `icon('przekaz')`.
+ * Expects: a name of `ACTION_ICONS`.
+ * Output: an `<svg>` of 24x24 paths drawn with `currentColor`
+ * (hidden from screen readers; the button carries the name).
+ */
+export function icon(name: IconName): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'icon-svg');
+  for (const d of ACTION_ICONS[name]) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
 }
 
 /** Longest path put into the page; CSS cuts it further to fit. */

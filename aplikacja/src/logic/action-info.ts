@@ -10,7 +10,7 @@ export const ACTION_HINTS: Record<Action, string> = {
   zmien_kandydatow: 'Zmień, kto może wziąć zadanie',
   oddaj_do_akceptacji: 'Skończone, niech ktoś sprawdzi',
   zakoncz: 'Zrobione, bez akceptacji',
-  nie_moge: 'Zwróć jako wolne, z powodem',
+  nie_moge: 'Oddaj zadanie z powodem; wróci jako wolne',
   zaakceptuj: 'Przyjmij wynik',
   do_poprawy: 'Odeślij z uwagą',
   anuluj: 'Zamknij bez wykonania',

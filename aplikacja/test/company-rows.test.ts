@@ -73,9 +73,9 @@ describe('statusText', () => {
       .toBe('aktywna · odmowa — zadania tej firmy jeszcze nie przeszły do CDC');
   });
 
-  it('an_inactive_row_is_ready_or_says_why_not', () => {
+  it('an_inactive_row_is_ready_or_unavailable_with_the_reason', () => {
     expect(statusText(row({}))).toBe('gotowa');
-    expect(statusText(row({ ready: false, reason: 'firma nie ma licencji na CogniFly.' }))).toBe('firma nie ma licencji na CogniFly.');
+    expect(statusText(row({ ready: false, reason: 'firma nie ma licencji na CogniFly.' }))).toBe('niedostępna — firma nie ma licencji na CogniFly.');
   });
 });
 

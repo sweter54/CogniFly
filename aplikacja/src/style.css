@@ -180,10 +180,12 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 }
 
 /* ---- actions: a row per action (label + what it does) and one dialog ---- */
-.action-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.action-item { display: grid; gap: 2px; min-width: 0; }
-.action-btn { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 8px 12px; font-weight: 600; }
-.action-hint { color: var(--muted); font-size: .85rem; padding: 0 4px 4px; overflow-wrap: anywhere; }
+.action-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 8px; }
+.action-item { min-width: 0; }
+.action-btn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 8px 14px; font-weight: 600; }
+.action-btn .icon-svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.action-btn .label { min-width: 0; }
+.action-btn[data-kind="danger"] { color: var(--error); }
 dialog { width: min(92vw, 28rem); border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: Canvas; color: CanvasText; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin-top: 0; }
@@ -235,3 +237,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .task[data-tab="pliki"] .panel:not([data-panel="pliki"]) { display: none; }
 .task .description.muted { white-space: normal; }
 .task .action-list { margin-top: 0; }
+
+/* company list: an unavailable company is grayed out and says why */
+.companies li[data-ready="false"]:not([data-active="true"]) { opacity: .45; filter: grayscale(1); background: color-mix(in srgb, var(--line) 25%, transparent); }
+.companies li[data-ready="false"]:not([data-active="true"]) .company-name { color: var(--muted); }

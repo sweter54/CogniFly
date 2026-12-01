@@ -88,10 +88,10 @@ const LINK_TEXTS: Record<Exclude<LinkStatus, ''>, string> = {
  * Call: `statusText(row)`.
  * Expects: a row of `companyRows`.
  * Output: the active company: `aktywna · <link>`, with ` — <reason>` when it
- * is not ready; another company: `gotowa` or its reason.
+ * is not ready; another company: `gotowa`, or `niedostępna — <reason>`.
  */
 export function statusText(row: CompanyRow): string {
-  if (!row.active) return row.ready ? 'gotowa' : row.reason;
+  if (!row.active) return row.ready ? 'gotowa' : `niedostępna — ${row.reason}`;
   const link = row.link === '' ? '' : ` · ${LINK_TEXTS[row.link]}`;
   return `aktywna${link}${row.ready ? '' : ` — ${row.reason}`}`;
 }

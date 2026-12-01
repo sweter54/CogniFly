@@ -19,6 +19,7 @@ export function renderCompanyList(root: HTMLElement, rows: CompanyRow[], pick: (
     const item = document.createElement('li');
     item.dataset.active = String(row.active);
     item.dataset.ready = String(row.ready);
+    if (!row.ready && !row.active) item.title = row.reason; // the reason is also the tooltip of a grayed-out row
     item.append(el('strong', row.active ? `✓ ${row.firma}` : row.firma, 'company-name'), el('span', row.osoba, 'company-person'), el('span', statusText(row), 'company-status'));
     if (row.ready && !row.active) {
       const choose = button('Wybierz', 'secondary');
