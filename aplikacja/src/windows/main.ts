@@ -95,7 +95,7 @@ async function main(): Promise<void> {
   const inbox = mountInbox(call);
   const files = mountFiles(call);
   mountLayout();
-  const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'), () => {
+  const settings = mountSettings(call, () => {
     login.reset();
     go('login'); // still logged in: "Anuluj" comes back, the old session ends only when the new code is confirmed
   });
@@ -109,7 +109,7 @@ async function main(): Promise<void> {
    */
   function renderChrome(): void {
     const link = linkState(view);
-    const lone = link.down && (current === 'inbox' || current === 'settings');
+    const lone = link.down && current === 'inbox'; // settings keeps the sidebar: it is the way out
     const bare = needsSetup(view) || lone;
     byId('sidebar').hidden = bare;
     byId('app').dataset.chrome = bare ? 'none' : 'full';

@@ -241,3 +241,8 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 /* company list: an unavailable company is grayed out and says why */
 .companies li[data-ready="false"]:not([data-active="true"]) { opacity: .45; filter: grayscale(1); background: color-mix(in srgb, var(--line) 25%, transparent); }
 .companies li[data-ready="false"]:not([data-active="true"]) .company-name { color: var(--muted); }
+
+/* settings: section title with its action on the right */
+.section-bar { margin: 18px 0 8px; }
+.section-bar h2 { margin: 0; }
+#screen-settings h1 + .section-bar { margin-top: 0; }

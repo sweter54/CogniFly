@@ -49,17 +49,17 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<void> {
 /**
  * Wires the settings screen.
  *
- * Call: `mountSettings(call, back, changeAccount)` once; `back` leaves the
- * screen, `changeAccount` opens the login for another account (the
- * current one stays until the new login is confirmed).
+ * Call: `mountSettings(call, changeAccount)` once; `changeAccount` opens
+ * the login for another account (the current one stays until the new
+ * login is confirmed). The screen has no "done" button: every change is
+ * saved at once and the sidebar leads away.
  * Expects: main.html settings markup.
  * Output: a handle to load the data and show the folder.
  */
-export function mountSettings(call: Call, back: () => void, changeAccount: () => void): SettingsScreen {
+export function mountSettings(call: Call, changeAccount: () => void): SettingsScreen {
   const folder = byId('work-folder');
   byId('pick-folder').addEventListener('click', () => void changeFolder(call, folder));
   byId('change-account').addEventListener('click', changeAccount);
-  byId('settings-back').addEventListener('click', back);
   return {
     async load() {
       const account = await call('account.get', {});

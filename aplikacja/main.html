@@ -216,23 +216,20 @@
 
       <section id="screen-settings" hidden>
         <h1>Ustawienia</h1>
-        <h2>Konto</h2>
+        <div class="bar section-bar"><h2>Konto</h2><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
         <dl class="facts">
           <dt>E-mail</dt><dd id="account-email"></dd>
           <dt>Identyfikator</dt><dd id="account-id"></dd>
         </dl>
-        <div class="actions start"><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
-        <h2>Firmy</h2>
+        <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <p class="hint">Wybrać można firmę gotową: z aktywną licencją i zadaniami już w CDC. Pozostałe są przygaszone, z powodem.</p>
         <div id="company-list" class="company-list"></div>
-        <div class="actions start"><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <h2>Folder pracy</h2>
         <p class="hint">Tu CogniFly i Claude trzymają pliki zadań; tu otwiera się sesja „Pracuj w Claude”.</p>
         <div class="folder-row">
           <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
           <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
         </div>
-        <div class="actions"><button type="button" id="settings-back">Gotowe</button></div>
       </section>
     </main>
     </div>
