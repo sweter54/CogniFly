@@ -17,6 +17,19 @@ describe('komunikat', () => {
     expect(komunikat({ kod: 'ZLY_STAN', stan: 'zrobione' })).toContain('«zrobione»');
   });
 
+  test('zly_stan_without_state_reads_grammatical_polish', () => {
+    expect(komunikat({ kod: 'ZLY_STAN' }, 'zrobione')).toBe(
+      'Zadanie jest w innym stanie, nie przejdzie do «zrobione».',
+    );
+    expect(komunikat({ kod: 'ZLY_STAN' })).toBe('Zadanie jest w innym stanie. Ta zmiana nie jest teraz możliwa.');
+  });
+
+  test('zly_stan_with_state_and_no_target_says_change_not_possible', () => {
+    expect(komunikat({ kod: 'ZLY_STAN', stan: 'zrobione' })).toBe(
+      'Zadanie jest teraz «zrobione». Ta zmiana nie jest teraz możliwa.',
+    );
+  });
+
   test('nie_kandydat_and_tylko_osoba_have_fixed_texts', () => {
     expect(komunikat({ kod: 'NIE_KANDYDAT' })).toBe('To zadanie jest przypisane do innych osób.');
     expect(komunikat({ kod: 'TYLKO_OSOBA' })).toBe(

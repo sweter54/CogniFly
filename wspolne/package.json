@@ -8,7 +8,9 @@
     ".": "./src/index.ts",
     "./api": "./src/api.ts",
     "./v1": "./src/v1.ts",
-    "./odpowiedzi": "./src/odpowiedzi.ts"
+    "./odpowiedzi": "./src/odpowiedzi.ts",
+    "./cdc": "./src/cdc.ts",
+    "./podsumowanie": "./src/podsumowanie.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests"

@@ -2,8 +2,11 @@
 // Type-only plus constants: no Node imports, so the app can bundle it.
 // Field names are the wire format of the CogniFly HTTP API (Polish).
 
-/** Lifecycle state of a CDC v2 task (the only five states of the contract). */
-export type TaskState = 'wolne' | 'w_trakcie' | 'do_akceptacji' | 'zrobione' | 'anulowane';
+/** The only five lifecycle states of a CDC v2 task (the contract). */
+export const TASK_STATES = ['wolne', 'w_trakcie', 'do_akceptacji', 'zrobione', 'anulowane'] as const;
+
+/** Lifecycle state of a CDC v2 task. */
+export type TaskState = (typeof TASK_STATES)[number];
 
 /** Claude Desktop session id (`CLAUDE_CODE_HOST_SESSION_ID`). */
 export const THREAD_PATTERN = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

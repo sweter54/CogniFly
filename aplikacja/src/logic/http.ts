@@ -1,10 +1,11 @@
 // The single JSON-over-HTTP helper used by both the Cognito and the
 // CogniFly API clients. The fetch function is injected so tests can
 // fake it and the app can pass the Tauri HTTP plugin's fetch.
+import type { FetchFn } from '@cognifly/wspolne/cdc';
 import { NetworkError } from './errors.js';
 
-/** Fetch-compatible function (global fetch or `@tauri-apps/plugin-http`). */
-export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+/** Fetch-compatible function; lives in `wspolne`, re-exported for the app. */
+export type { FetchFn };
 
 /** Status and parsed body of a response. */
 export interface JsonResponse { status: number; json: unknown }

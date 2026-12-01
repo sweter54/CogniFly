@@ -1,0 +1,382 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { Task } from '../src/api.js';
+import { assertKnownState, cdcClient, CdcError, refusalOf, type FetchFn } from '../src/cdc.js';
+
+interface Call { url: string; init: RequestInit }
+
+/** JSON response helper. */
+function reply(status: number, body?: unknown): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+  });
+}
+
+/** Fake fetch answering from a queue (the last answer repeats); records calls. */
+function fake(...answers: (Response | (() => Response))[]): { fetchFn: FetchFn; calls: Call[] } {
+  const calls: Call[] = [];
+  let i = 0;
+  const fetchFn: FetchFn = async (url, init) => {
+    calls.push({ url, init });
+    const a = answers[Math.min(i++, answers.length - 1)]!;
+    return typeof a === 'function' ? a() : a.clone();
+  };
+  return { fetchFn, calls };
+}
+
+/** A minimal valid v2 task. */
+function task(over: Partial<Task> = {}): Task {
+  return {
+    id: 'zad_aaaaaaaaaaaa', org: 'pilot', title: 'T', description: '', state: 'wolne', version: 1,
+    candidates: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', ...over,
+  };
+}
+
+/** A client over the fake fetch. */
+function client(fetchFn: FetchFn, over: Partial<Parameters<typeof cdcClient>[0]> = {}) {
+  return cdcClient({
+    cdcUrl: 'https://cdc.example.test', allowedHost: 'cdc.example.test', org: 'pilot',
+    token: async () => 'tok-1', fetchFn, ...over,
+  });
+}
+
+const header = (c: Call, name: string): string | undefined =>
+  (c.init.headers as Record<string, string>)[name];
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe('cdcClient requests', () => {
+  test('sends_person_token_and_org_path', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    await client(fetchFn).task('zad_aaaaaaaaaaaa');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/tasks/zad_aaaaaaaaaaaa');
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer tok-1');
+    expect(calls[0]!.init.method).toBe('GET');
+  });
+
+  test('mine_follows_cursor', async () => {
+    const { fetchFn, calls } = fake(
+      reply(200, { items: [task({ id: 'zad_1' })], next: 'c 1' }),
+      reply(200, { items: [task({ id: 'zad_2' })] }),
+    );
+    const all = await client(fetchFn).mine();
+    expect(all.map((t) => t.id)).toEqual(['zad_1', 'zad_2']);
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/tasks?mine=1');
+    expect(calls[1]!.url).toBe('https://cdc.example.test/orgs/pilot/tasks?mine=1&cursor=c%201');
+  });
+
+  test('mine_dedupes_by_id', async () => {
+    const { fetchFn } = fake(
+      reply(200, { items: [task({ id: 'zad_1', version: 1 })], next: 'c' }),
+      reply(200, { items: [task({ id: 'zad_1', version: 2 }), task({ id: 'zad_2' })] }),
+    );
+    const all = await client(fetchFn).mine();
+    expect(all.map((t) => [t.id, t.version])).toEqual([['zad_1', 2], ['zad_2', 1]]);
+  });
+
+  test('mine_stops_on_a_repeating_cursor', async () => {
+    const { fetchFn, calls } = fake(reply(200, { items: [task({ id: 'zad_1' })], next: 'same' }));
+    await client(fetchFn).mine();
+    expect(calls.length).toBe(2);
+  });
+
+  test('mine_rejects_v1_state_as_cdc_niezgodne', async () => {
+    const { fetchFn } = fake(reply(200, { items: [{ ...task(), state: 'nowe' }] }));
+    const e = await client(fetchFn).mine().catch((x: unknown) => x);
+    expect(refusalOf(e as CdcError).kod).toBe('CDC_NIEZGODNE');
+  });
+
+  test('token_refreshed_once_on_401', async () => {
+    const tokens = ['old', 'new'];
+    const token = vi.fn(async () => tokens.shift() ?? 'x');
+    const { fetchFn, calls } = fake(reply(401, { code: 'UNAUTHORIZED' }), reply(200, task()));
+    await client(fetchFn, { token }).task('zad_aaaaaaaaaaaa');
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer old');
+    expect(header(calls[1]!, 'Authorization')).toBe('Bearer new');
+  });
+
+  test('second_401_is_not_retried_again', async () => {
+    const { fetchFn, calls } = fake(reply(401, { code: 'UNAUTHORIZED' }));
+    const e = await client(fetchFn).task('zad_aaaaaaaaaaaa').catch((x: unknown) => x);
+    expect(calls.length).toBe(2);
+    expect((e as CdcError).status).toBe(401);
+  });
+
+  test('results_and_events_are_read', async () => {
+    const { fetchFn, calls } = fake(reply(200, [{ id: 'r1', text: 'a' }]), reply(200, [{ id: 'e1', kind: 'state' }]));
+    const c = client(fetchFn);
+    expect(await c.results('zad_1')).toEqual([{ id: 'r1', text: 'a' }]);
+    expect(await c.events('zad_1')).toEqual([{ id: 'e1', kind: 'state' }]);
+    expect(calls.map((x) => x.url)).toEqual([
+      'https://cdc.example.test/orgs/pilot/tasks/zad_1/results',
+      'https://cdc.example.test/orgs/pilot/tasks/zad_1/events',
+    ]);
+  });
+
+  test('take_posts_and_sends_if_match_only_with_version', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    const c = client(fetchFn);
+    await c.take('zad_1');
+    await c.take('zad_1', 4);
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.url).toMatch(/\/tasks\/zad_1\/take$/);
+    expect(header(calls[0]!, 'If-Match')).toBeUndefined();
+    expect(header(calls[1]!, 'If-Match')).toBe('"4"');
+  });
+
+  test('state_sends_if_match_when_version_given', async () => {
+    const { fetchFn, calls } = fake(reply(200, task({ state: 'do_akceptacji' })));
+    await client(fetchFn).state('zad_1', { state: 'do_akceptacji', note: 'gotowe' }, 7);
+    expect(calls[0]!.url).toMatch(/\/tasks\/zad_1\/state$/);
+    expect(header(calls[0]!, 'If-Match')).toBe('"7"');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ state: 'do_akceptacji', note: 'gotowe' });
+  });
+
+  test('release_with_to_uses_release_route', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    await client(fetchFn).release('zad_1', { to: 'sub-2', note: 'dla Ciebie' }, 3);
+    expect(calls[0]!.url).toMatch(/\/tasks\/zad_1\/release$/);
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ to: 'sub-2', note: 'dla Ciebie' });
+    expect(header(calls[0]!, 'If-Match')).toBe('"3"');
+  });
+
+  test('patch_requires_version', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    const c = client(fetchFn);
+    await expect(c.patch('zad_1', { candidates: ['a'] }, undefined as never)).rejects.toThrow(/version/);
+    expect(calls.length).toBe(0);
+    await c.patch('zad_1', { candidates: ['a'] }, 2);
+    expect(calls[0]!.init.method).toBe('PATCH');
+    expect(header(calls[0]!, 'If-Match')).toBe('"2"');
+  });
+
+  test('add_result_posts_text_only', async () => {
+    const { fetchFn, calls } = fake(reply(201, { id: 'r1' }));
+    await client(fetchFn).addResult('zad_1', { text: 'wynik' });
+    expect(calls[0]!.url).toMatch(/\/tasks\/zad_1\/results$/);
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ text: 'wynik' });
+  });
+
+  test('notifications_returns_items_and_unread', async () => {
+    const item = { id: 'n1', type: 'alarm', taskId: 'zad_1', title: 'Alarm', createdAt: 't' };
+    const { fetchFn, calls } = fake(reply(200, { items: [item], unread: 12, next: 'x' }));
+    expect(await client(fetchFn).notifications()).toEqual({ items: [item], unread: 12 });
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/notifications?unread=1');
+  });
+
+  test('mark_read_returns_count', async () => {
+    const { fetchFn, calls } = fake(reply(200, { marked: 2 }));
+    expect(await client(fetchFn).markRead(['n1', 'n2'])).toBe(2);
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/notifications/read');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ ids: ['n1', 'n2'] });
+  });
+});
+
+describe('cdcClient safety', () => {
+  test('times_out_after_25s_as_cdc_niedostepne', async () => {
+    vi.useFakeTimers();
+    const hang: FetchFn = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    const pending = client(hang).task('zad_1').catch((x: unknown) => x);
+    await vi.advanceTimersByTimeAsync(24_999);
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const e = (await pending) as CdcError;
+    expect(e).toBeInstanceOf(CdcError);
+    expect(refusalOf(e).kod).toBe('CDC_NIEDOSTEPNE');
+  });
+
+  test('network_failure_is_cdc_niedostepne', async () => {
+    const down: FetchFn = async () => { throw new TypeError('fetch failed'); };
+    const e = await client(down).task('zad_1').catch((x: unknown) => x);
+    expect(refusalOf(e as CdcError).kod).toBe('CDC_NIEDOSTEPNE');
+  });
+
+  test('rejects_non_https_url_without_sending_token', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    const token = vi.fn(async () => 'secret');
+    const c = client(fetchFn, { cdcUrl: 'http://cdc.example.test', token });
+    await expect(c.task('zad_1')).rejects.toBeInstanceOf(CdcError);
+    expect(calls.length).toBe(0);
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  test('rejects_foreign_host_without_sending_token', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    const token = vi.fn(async () => 'secret');
+    for (const cdcUrl of [
+      'https://evil.example.test', 'https://cdc.example.test.evil.test',
+      'https://cdc.example.test@evil.test', 'not a url',
+    ]) {
+      const c = client(fetchFn, { cdcUrl, token });
+      await expect(c.mine()).rejects.toBeInstanceOf(CdcError);
+    }
+    expect(calls.length).toBe(0);
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  test('accepts_allowed_host_case_insensitively_and_with_trailing_slash', async () => {
+    const { fetchFn, calls } = fake(reply(200, task()));
+    await client(fetchFn, { cdcUrl: 'https://CDC.example.test/' }).task('zad_1');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/tasks/zad_1');
+  });
+
+  test('assert_known_state_rejects_v1_names', () => {
+    for (const state of ['nowe', 'wziete', 'eskalowane', 'odrzucone', 'usuniete', '', 'zrobione ']) {
+      expect(() => assertKnownState({ ...task(), state } as unknown as Task)).toThrow(CdcError);
+    }
+    for (const state of ['wolne', 'w_trakcie', 'do_akceptacji', 'zrobione', 'anulowane'] as const) {
+      expect(assertKnownState(task({ state })).state).toBe(state);
+    }
+  });
+});
+
+describe('cdcClient context', () => {
+  const body = { tekst: 'pakiet', maszyna: 'Mac' };
+
+  test('context_put_get_delete_roundtrip', async () => {
+    const stored = { tekst: 'pakiet', zapisano: '2026-12-01T10:00:00Z', maszyna: 'Mac' };
+    const { fetchFn, calls } = fake(reply(204), reply(200, stored), reply(204));
+    const c = client(fetchFn);
+    await c.contextPut('zad_1', 'package', body);
+    expect(await c.contextGet('zad_1', 'package')).toEqual(stored);
+    await c.contextDelete('zad_1', 'package');
+    expect(calls.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      'PUT https://cdc.example.test/orgs/pilot/me/context/zad_1/package',
+      'GET https://cdc.example.test/orgs/pilot/me/context/zad_1/package',
+      'DELETE https://cdc.example.test/orgs/pilot/me/context/zad_1/package',
+    ]);
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual(body);
+  });
+
+  test('context_slot_snapshot_in_path', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    await client(fetchFn).contextPut('zad_1', 'snapshot', body);
+    expect(calls[0]!.url).toMatch(/\/me\/context\/zad_1\/snapshot$/);
+  });
+
+  test('context_get_and_list_404_501_mean_no_context', async () => {
+    for (const status of [404, 501]) {
+      const { fetchFn } = fake(reply(status, { code: 'NOT_FOUND' }));
+      const c = client(fetchFn);
+      expect(await c.contextGet('zad_1', 'package')).toBeNull();
+      expect(await c.contextList()).toEqual({ items: [] });
+    }
+  });
+
+  test('context_get_other_errors_still_throw', async () => {
+    const { fetchFn } = fake(reply(500, { code: 'INTERNAL' }));
+    await expect(client(fetchFn).contextGet('zad_1', 'package')).rejects.toBeInstanceOf(CdcError);
+  });
+
+  test('context_delete_404_is_not_an_error', async () => {
+    const { fetchFn } = fake(reply(404, { code: 'NOT_FOUND' }));
+    await expect(client(fetchFn).contextDelete('zad_1', 'package')).resolves.toBeUndefined();
+  });
+
+  test('context_put_404_501_is_brak_magazynu', async () => {
+    for (const status of [404, 501]) {
+      const { fetchFn } = fake(reply(status, { code: 'NOT_FOUND' }));
+      const e = await client(fetchFn).contextPut('zad_1', 'package', body).catch((x: unknown) => x);
+      expect(refusalOf(e as CdcError).kod).toBe('BRAK_MAGAZYNU');
+    }
+  });
+
+  test('context_put_over_20000_is_za_dlugi_locally', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    const c = client(fetchFn);
+    const e = await c.contextPut('zad_1', 'package', { tekst: 'a'.repeat(20_001), maszyna: 'M' }).catch((x: unknown) => x);
+    expect(refusalOf(e as CdcError).kod).toBe('ZA_DLUGI');
+    expect(calls.length).toBe(0);
+    await c.contextPut('zad_1', 'package', { tekst: 'a'.repeat(20_000), maszyna: 'M' });
+    expect(calls.length).toBe(1);
+  });
+
+  test('context_put_counts_code_points_not_utf16_units', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    await client(fetchFn).contextPut('zad_1', 'package', { tekst: '😀'.repeat(20_000), maszyna: 'M' });
+    expect(calls.length).toBe(1);
+  });
+
+  test('context_put_409_is_za_duzo', async () => {
+    const { fetchFn } = fake(reply(409, { code: 'CONFLICT' }));
+    const e = await client(fetchFn).contextPut('zad_1', 'package', body).catch((x: unknown) => x);
+    expect(refusalOf(e as CdcError).kod).toBe('ZA_DUZO');
+  });
+
+  test('machine_name_truncated_to_60', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    await client(fetchFn).contextPut('zad_1', 'package', { tekst: 'x', maszyna: 'm'.repeat(80) });
+    expect(JSON.parse(calls[0]!.init.body as string).maszyna).toBe('m'.repeat(60));
+  });
+
+  test('context_list_returns_meta_only', async () => {
+    const meta = { zadanie: 'zad_1', slot: 'snapshot', zapisano: 't', maszyna: 'Mac' };
+    const { fetchFn, calls } = fake(reply(200, { items: [{ ...meta, tekst: 'SEKRET' }] }));
+    const out = await client(fetchFn).contextList();
+    expect(out).toEqual({ items: [meta] });
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/me/context');
+  });
+});
+
+describe('refusalOf', () => {
+  /** Runs one failing call and returns the thrown error. */
+  async function fail(status: number, body: unknown): Promise<CdcError> {
+    const { fetchFn } = fake(reply(status, body));
+    return (await client(fetchFn).take('zad_1').catch((x: unknown) => x)) as CdcError;
+  }
+
+  test('refusal_passes_powod_and_data', async () => {
+    const e = await fail(409, { code: 'CONFLICT', powod: 'ZAJETE', wlasciciel: 'Anna' });
+    expect(refusalOf(e)).toEqual({ kod: 'ZAJETE', wlasciciel: 'Anna' });
+    const z = await fail(409, {
+      code: 'CONFLICT', powod: 'ZLY_STAN', stan: 'wolne', dozwolone: ['w_trakcie'], wersja: 4,
+    });
+    expect(refusalOf(z)).toEqual({ kod: 'ZLY_STAN', stan: 'wolne', dozwolone: ['w_trakcie'], wersja: 4 });
+    const r = await fail(403, { code: 'FORBIDDEN', powod: 'BRAK_UPRAWNIEN', wymagana_rola: 'admin' });
+    expect(refusalOf(r)).toEqual({ kod: 'BRAK_UPRAWNIEN', wymagana_rola: 'admin' });
+    const p = await fail(400, { code: 'BAD_REQUEST', powod: 'WYMAGA_POWODU', pole: 'note' });
+    expect(refusalOf(p)).toEqual({ kod: 'WYMAGA_POWODU', pole: 'note' });
+  });
+
+  test('refusal_ignores_data_of_wrong_type', async () => {
+    const e = await fail(409, { powod: 'ZAJETE', wlasciciel: { x: 1 }, dozwolone: 'nope', wersja: '4' });
+    expect(refusalOf(e)).toEqual({ kod: 'ZAJETE' });
+  });
+
+  test('refusal_without_powod_is_blad_with_status', async () => {
+    for (const [status, code] of [[409, 'CONFLICT'], [403, 'FORBIDDEN'], [400, 'BAD_REQUEST'], [500, 'INTERNAL']] as const) {
+      const e = await fail(status, { code, stan: 'wolne' });
+      expect(refusalOf(e)).toEqual({ kod: 'BLAD', status });
+    }
+  });
+
+  test('refusal_with_unknown_powod_is_blad_with_status', async () => {
+    const e = await fail(409, { code: 'CONFLICT', powod: 'COS_NOWEGO' });
+    expect(refusalOf(e)).toEqual({ kod: 'BLAD', status: 409 });
+    const proto = await fail(409, { code: 'CONFLICT', powod: 'toString' });
+    expect(refusalOf(proto)).toEqual({ kod: 'BLAD', status: 409 });
+  });
+
+  test('refusal_no_access_is_brak_dostepu_firmy', async () => {
+    const e = await fail(403, { code: 'NO_ACCESS' });
+    expect(refusalOf(e)).toEqual({ kod: 'BRAK_DOSTEPU_FIRMY' });
+  });
+
+  test('refusal_404_is_nie_znaleziono', async () => {
+    const e = await fail(404, { code: 'NOT_FOUND' });
+    expect(refusalOf(e)).toEqual({ kod: 'NIE_ZNALEZIONO' });
+  });
+
+  test('refusal_non_json_error_body_is_blad', async () => {
+    const { fetchFn } = fake(new Response('<html>bad gateway</html>', { status: 502 }));
+    const e = (await client(fetchFn).take('zad_1').catch((x: unknown) => x)) as CdcError;
+    expect(refusalOf(e)).toEqual({ kod: 'BLAD', status: 502 });
+  });
+});

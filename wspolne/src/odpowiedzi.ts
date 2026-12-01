@@ -27,9 +27,9 @@ type Text = (r: Refusal, cel?: string) => string;
 const TEXTS: Record<ErrorCode | 'BLAD', Text> = {
   ZAJETE: (r) => (r.wlasciciel ? `${r.wlasciciel} już to wzięła/wziął.` : 'Zadanie jest już zajęte.'),
   ZLY_STAN: (r, cel) => {
-    const stan = r.stan ? `«${r.stan}»` : 'innym stanie';
-    const dokad = cel ? `nie przejdzie do «${cel}»` : 'ta zmiana nie jest możliwa';
-    return `Zadanie jest teraz ${stan}, z tego stanu ${dokad}.`;
+    const head = r.stan ? `Zadanie jest teraz «${r.stan}»` : 'Zadanie jest w innym stanie';
+    if (cel) return r.stan ? `${head}, z tego stanu nie przejdzie do «${cel}».` : `${head}, nie przejdzie do «${cel}».`;
+    return `${head}. Ta zmiana nie jest teraz możliwa.`;
   },
   NIE_KANDYDAT: () => 'To zadanie jest przypisane do innych osób.',
   TYLKO_OSOBA: () => 'Maszyna może tylko wziąć zadanie, pracować i oddać do akceptacji.',
