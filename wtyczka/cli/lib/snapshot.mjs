@@ -63,7 +63,7 @@ const ASSIGNMENT = /((?:password|passwd|has[lł]o|token|secret|key|klucz)[\w.-]{
 const KEY_BEGIN = /-----BEGIN [A-Z ]{0,40}KEY(?: BLOCK)?-----/g;
 const KEY_END = /-----END [A-Z ]{0,40}KEY(?: BLOCK)?-----/g;
 
-/** Longest part of one message that is masked and used (its end). */
+/** Longest part of one message that is used (its end), cut after masking. */
 export const MAX_TURN_CHARS = 20_000;
 
 /**
@@ -243,15 +243,15 @@ function tailOf(text, count) {
  * Output: `Autozapis <ISO time> <machine>`, then `Pliki:` (newest file
  * names, at most 1 000 characters) and `Ostatnie tury:` (up to 12
  * newest messages as `Użytkownik: …` / `Claude: …`, no tool results).
- * Only the last 20 000 characters of one message are used (a bound
- * for the masker). Everything is masked first (`redactSecrets`), then cut to 8 000
+ * Each message is masked whole first (`redactSecrets`, linear time),
+ * then only its last 20 000 characters are used. Everything is cut to 8 000
  * characters: the oldest turns drop first, the header and `Pliki`
  * stay, and an overlong newest turn keeps its end.
  */
 export function buildSnapshot(transcript, { now = new Date(), machine = hostname(), cwd = '', home = homedir() } = {}) {
   const list = records(transcript);
   const files = filesOf(list, cwd, home);
-  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${redactSecrets(tailOf(t.text, MAX_TURN_CHARS))}`);
+  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${tailOf(redactSecrets(t.text), MAX_TURN_CHARS)}`);
   const header = `Autozapis ${now.toISOString()} ${redactSecrets(Array.from(machine).slice(0, MAX_MACHINE_CHARS).join(''))}`;
   const head = `${header}\n\nPliki:\n${files.length ? files.join('\n') : '(brak)'}\n\nOstatnie tury:`;
   const kept = [];

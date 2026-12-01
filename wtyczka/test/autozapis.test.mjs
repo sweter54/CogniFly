@@ -340,6 +340,21 @@ describe('buildSnapshot', () => {
     expect(out.split('Ostatnie tury:\n')[1]).toBe('Użytkownik: prawdziwe pytanie\nClaude: odpowiedź');
   });
 
+  it('a key block straddling the 20 000 cap leaves no key body (masked before the cap)', () => {
+    const body = (n) => Array.from({ length: n }, (_, i) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC${String(i).padStart(4, '0')}abcdefghij`).join('\n');
+    const pem = `-----BEGIN PRIVATE KEY-----\n${body(60)}\n-----END PRIVATE KEY-----`; // about 3 kB
+    const junk = `-----BEGIN RSA PRIVATE KEY-----\n${body(300)}`; // unterminated, about 18 kB
+    const text = `${'x'.repeat(19_000)} ${pem} ${junk} KONIEC-WIADOMOSCI`;
+    expect(text.length).toBeGreaterThan(20_000);
+    const out = buildSnapshot(JSON.stringify(assistant(text)), { now: NOW, machine: 'M', cwd: CWD });
+    expect(out).not.toMatch(/MIIEvQIB|abcdefghij|BEGIN/);
+    // key block first, then a long masked part that shrinks the message by more than the cap
+    const shrinking = `${pem}\n${'-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n'.repeat(600)}${'y'.repeat(15_000)} KONIEC`;
+    const out2 = buildSnapshot(JSON.stringify(assistant(shrinking)), { now: NOW, machine: 'M', cwd: CWD });
+    expect(out2).not.toMatch(/MIIEvQIB|abcdefghij|BEGIN/);
+    expect(out2).toContain('KONIEC');
+  });
+
   it('uses only the last 20 000 characters of one message', () => {
     const out = buildSnapshot(JSON.stringify(user('POCZATEK ' + 'a'.repeat(30_000) + ' KONIEC')), { now: NOW, machine: 'M', cwd: CWD });
     expect(out).toContain('KONIEC');

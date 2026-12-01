@@ -743,7 +743,7 @@ function tailOf(text, count) {
 function buildSnapshot(transcript, { now = /* @__PURE__ */ new Date(), machine = hostname(), cwd = "", home = homedir2() } = {}) {
   const list = records(transcript);
   const files = filesOf(list, cwd, home);
-  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${redactSecrets(tailOf(t.text, MAX_TURN_CHARS))}`);
+  const turns = turnsOf(list).slice(-MAX_TURNS).map((t) => `${t.who}: ${tailOf(redactSecrets(t.text), MAX_TURN_CHARS)}`);
   const header = `Autozapis ${now.toISOString()} ${redactSecrets(Array.from(machine).slice(0, MAX_MACHINE_CHARS).join(""))}`;
   const head = `${header}
 
