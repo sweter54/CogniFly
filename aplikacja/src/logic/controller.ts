@@ -1281,9 +1281,9 @@ export class Controller {
     if (!this.view.loggedIn || this.view.blocked || !this.isCurrent(epoch)) return;
     if (e instanceof RefusalError) {
       const drop = e.code === 'CDC_NIEZGODNE' || e.code === 'BRAK_DOSTEPU_FIRMY' || e.code === CDC_LOGIN_REFUSED;
-      if (drop) await this.showBadge(0);
       const cleared = drop ? { tasks: [], notifications: [], unread: 0 } : {};
       this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...cleared });
+      if (drop) await this.showBadge(0);
       return;
     }
     this.update({ offline: true });
@@ -1376,10 +1376,14 @@ export class Controller {
    * Expects: a session.
    * Output: the fit of the stored company (`fitCompany`); `me`,
    * `view.osoba`, `view.sub` and `view.taskMode` are set.
-   * Throws: errors of `ApiClient.me` (handled like a failed poll).
+   * Throws: errors of `ApiClient.me` (handled like a failed poll);
+   * `LoginRequiredError` when the session ended or changed while
+   * `GET /ja` was in flight (nothing of the late answer is kept).
    */
   private async loadIdentity(): Promise<CompanyFit> {
+    const epoch = this.session.epoch();
     const me = await this.api().me();
+    if (!this.isCurrent(epoch)) throw new LoginRequiredError(); // answer of an ended session: keep nothing
     this.me = me;
     const fit = await this.fitCompany(me.companies);
     const member = me.companies.find((m) => m.firma === this.config.company);

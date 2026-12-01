@@ -2,9 +2,8 @@ import { CdcError } from '@cognifly/wspolne/cdc';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { describe, expect, it, vi } from 'vitest';
 import type { Me } from '../src/logic/api.js';
-import { cdcFailure, readWithRetry, switchingNote, taskAccess } from '../src/logic/cdc-session.js';
+import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, switchingNote, taskAccess } from '../src/logic/cdc-session.js';
 import { LoginRequiredError, RefusalError } from '../src/logic/errors.js';
-import { CDC_LOGIN_REFUSED } from '../src/logic/cdc-session.js';
 import { header, scriptedFetch, type Scripted } from './helpers.js';
 
 const HOST = 'cdc.example.test';

@@ -337,6 +337,68 @@ describe('Controller', () => {
     expect(c.current().osoba).toBe('ania');
   });
 
+  it('a /ja answer arriving after logout keeps nothing of the old person', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja')) await gate;
+      return base(url, init);
+    });
+    const poll = c.poll();
+    await vi.waitFor(() => expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).endsWith('/ja')).length).toBe(2));
+    await c.logout();
+    open();
+    await poll;
+    expect(c.current()).toMatchObject({ loggedIn: false, sub: null, osoba: null, taskMode: null, tasks: [], tasksNote: null, offline: false });
+    expect((await c.handlers()['account.get']!({})) as { companies: unknown[] }).toMatchObject({ companies: [] });
+  });
+
+  it('a /ja answer of the old session arriving after a new login is dropped', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let held = true;
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja') && held) {
+        held = false;
+        const old = await base(url, init); // answered for the old person
+        await gate;
+        return old;
+      }
+      return base(url, init);
+    });
+    const poll = c.poll();
+    await vi.waitFor(() => expect(held).toBe(false));
+    await c.logout();
+    const h = c.handlers();
+    await h['login.sendCode']!({ email: 'm@x.pl' });
+    state.firmy = [{ firma: 'pilot', osoba: 'ania', tryb: 'cdc' }];
+    await h['login.confirm']!({ code: '123456' });
+    open();
+    await poll;
+    expect(c.current()).toMatchObject({ loggedIn: true, osoba: null, sub: null }); // the old answer (michal) was dropped
+    await c.poll();
+    expect(c.current()).toMatchObject({ loggedIn: true, osoba: 'ania', sub: ME });
+  });
+
+  it('a transient /ja failure keeps the tasks, marks offline and is not "switching"', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja')) throw new TypeError('offline');
+      return base(url, init);
+    });
+    const v = await c.poll();
+    expect(v).toMatchObject({ offline: true, taskMode: 'cdc', tasksNote: null });
+    expect(v.tasks).toHaveLength(1);
+  });
+
   it('a revoked session forgets the person (sub)', async () => {
     const { c, ports } = setup({ tasks: [task(1)] });
     await c.start();
