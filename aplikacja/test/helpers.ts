@@ -1,4 +1,6 @@
 // Test doubles shared by the logic tests.
+import { initialView } from '../src/logic/controller.js';
+import type { InboxView } from '../src/windows/protocol.js';
 import type { FetchFn } from '../src/logic/http.js';
 import type { Bus } from '../src/logic/rpc.js';
 import type { Vault } from '../src/logic/session.js';
@@ -119,3 +121,6 @@ export function jwt(payload: unknown): string {
   const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
   return `${part({ alg: 'RS256', kid: 'k' })}.${part(payload)}.c2ln`;
 }
+
+/** A logged-out view with nothing loaded (the controller's start view). */
+export const EMPTY_VIEW: InboxView = initialView('');

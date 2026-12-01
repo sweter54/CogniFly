@@ -1,25 +1,15 @@
-// Inbox screen: the user's tasks with "biorę" and state changes.
-// Task text is inserted with textContent only (it is data).
-import type { Person } from '@cognifly/wspolne/api';
-import type { TaskV1 as Task, UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
-import { displayOrder, isFinished, selectValue, taskNote } from '../../logic/inbox-view.js';
+// Inbox screen: the person's CDC tasks with role-based buttons, flag
+// labels, unread notifications, the switching state and the autosave
+// indicator. Task text is inserted with textContent only (it is data).
+import type { Person, Task } from '@cognifly/wspolne/api';
+import type { CdcNotification } from '@cognifly/wspolne/cdc';
+import { flagLabels } from '../../logic/actions.js';
+import { displayOrder, isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
-import { byId, flasher, messageFor, setStatus, type Call } from '../ui.js';
-import { acceptorFormOpen, askAcceptor, closeAcceptorForm, wireAcceptor, wireReject, wireReturned, wireThread, type Outcome } from './task-actions.js';
+import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
+import { wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
-
-/** Polish names of task states. */
-const STATE_NAMES: Record<string, string> = {
-  nowe: 'nowe', eskalowane: 'eskalowane', wziete: 'wzięte', w_trakcie: 'w trakcie',
-  do_akceptacji: 'do akceptacji', zrobione: 'zrobione', odrzucone: 'odrzucone', usuniete: 'usunięte',
-};
-
-/** Badge text per state (what the user sees first). */
-const BADGES: Record<string, string> = {
-  nowe: 'Nowe', eskalowane: 'Eskalacja', wziete: 'Wzięte', w_trakcie: 'W trakcie',
-  do_akceptacji: 'Do akceptacji', zrobione: 'Zrobione ✓', odrzucone: 'Odrzucone', usuniete: 'Usunięte',
-};
 
 /** Handle returned by `mountInbox`. */
 export interface InboxScreen {
@@ -35,57 +25,15 @@ export interface InboxScreen {
  *
  * Call: `statusText(view)`.
  * Expects: a view.
- * Output: Polish text: offline, empty or last update time.
+ * Output: Polish text: offline, empty or last update time (the
+ * reason tasks are missing is in the banner).
  */
 function statusText(view: InboxView): string {
   if (view.offline) return 'Brak połączenia — pokazuję ostatnio pobrane zadania.';
+  if (view.tasksNote) return '';
   if (view.tasks.length === 0) return 'Brak zadań. Powiadomimy Cię, gdy coś się pojawi.';
   return view.updatedAt ? `Zaktualizowano ${new Date(view.updatedAt).toLocaleTimeString('pl-PL')}.` : '';
 }
-
-/**
- * Secondary line of a task.
- *
- * Call: `metaText(task)`.
- * Expects: a task.
- * Output: owner and creation time in Polish (the state is shown in
- * the badge).
- */
-function metaText(task: Task): string {
-  const parts: string[] = [];
-  if (task.wlasciciel) parts.push(`osoba: ${task.wlasciciel}`);
-  const created = new Date(task.utworzono);
-  if (!Number.isNaN(created.getTime())) parts.push(created.toLocaleString('pl-PL'));
-  return parts.join(' · ');
-}
-
-/**
- * Takes a task.
- *
- * Call: `await takeTask(call, id)`.
- * Expects: a waiting task id.
- * Output: the message to show; BUSY names who already took it.
- */
-async function takeTask(call: Call, id: string): Promise<Outcome> {
-  const r = await call('inbox.take', { id });
-  if (r.status === 'BUSY') return { text: `To zadanie jest już zajęte przez: ${r.owner}.`, kind: 'error' };
-  return { text: 'Zadanie jest Twoje.', kind: 'ok' };
-}
-
-/**
- * Changes the state of an owned task.
- *
- * Call: `await changeState(call, id, state)`.
- * Expects: a state from the select.
- * Output: the confirmation message.
- */
-async function changeState(call: Call, id: string, state: UserSettableState): Promise<Outcome> {
-  await call('inbox.setState', { id, state });
-  return { text: `Zmieniono stan na: ${STATE_NAMES[state]}.`, kind: 'ok' };
-}
-
-/** States in which the user works on a task (offer "Pracuj w Claude"). */
-const WORKING_STATES = ['wziete', 'w_trakcie', 'do_akceptacji'];
 
 /**
  * Wires the inbox screen.
@@ -95,112 +43,156 @@ const WORKING_STATES = ['wziete', 'w_trakcie', 'do_akceptacji'];
  * Output: a handle whose `render(view)` redraws the list.
  */
 export function mountInbox(call: Call): InboxScreen {
-  let me: string | null = null;
+  let view: InboxView | null = null;
   let filesState: HwState = 'disabled';
   let peopleList: Promise<Person[]> | null = null;
+  const names = new Map<string, string>();
 
   /**
-   * Company members for the hand-over select, fetched once.
+   * Company members (with `sub`), fetched once; names fill `names`.
    * Call: `people()`. Expects: nothing.
    * Output: the list (a failed fetch is retried next time).
    */
   function people(): Promise<Person[]> {
-    peopleList ??= call('people.list', {}).then((r) => r.people).catch((e) => {
+    peopleList ??= call('people.list', {}).then((r) => {
+      for (const p of r.people) if (p.sub) names.set(p.sub, p.osoba);
+      if (view) render(view);
+      return r.people;
+    }).catch((e) => {
       peopleList = null;
       throw e;
     });
     return peopleList;
   }
+
+  /**
+   * Name of a person known by `sub` (the `sub` until names load).
+   * Call: `nameOf(sub)`. Output: the name.
+   */
+  const nameOf = (sub: string): string => names.get(sub) ?? sub;
+
   /**
    * Runs an action and shows its outcome.
-   * Call: `await report(action)`. Expects: an rpc action.
-   * Output: none; errors become Polish messages.
+   * Call: `await report(action, onError?)`. Expects: an rpc action;
+   * `onError` returns true when it handled a failure itself.
+   * Output: none; other errors become Polish messages.
    */
-  async function report(action: () => Promise<Outcome>): Promise<void> {
+  async function report(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
     try {
       const outcome = await action();
       setStatus(outcome.text, outcome.kind);
     } catch (e) {
-      setStatus(messageFor(e), 'error');
+      if (!onError?.(e)) setStatus(messageFor(e), 'error');
     }
   }
 
   /**
    * Runs an action that changes tasks, reloads the list, shows outcome.
-   * Call: `await act(action)`. Expects: an rpc action.
-   * Output: none; errors become Polish messages.
+   * Call: `await act(action, onError?)`. Expects: an rpc action.
+   * Output: none; errors become Polish messages (see `report`).
    */
-  function act(action: () => Promise<Outcome>): Promise<void> {
+  function act(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
     return report(async () => {
       const outcome = await action();
       render(await call('inbox.refresh', {}));
       return outcome;
-    });
+    }, onError);
+  }
+
+  /**
+   * Marks the task's notifications read when it has unread ones.
+   * Call: `opened(id)` when the person opens or is shown a task.
+   * Output: none; failures go to the status line.
+   */
+  function opened(taskId: string): void {
+    if (!view?.notifications.some((n) => n.taskId === taskId)) return;
+    call('task.opened', { id: taskId }).then(() => call('inbox.get', {})).then(render, (e) => setStatus(messageFor(e), 'error'));
   }
 
   /**
    * Builds one list item from the template.
-   * Call: `item(task)`. Expects: `#task-template`.
-   * Output: the `<li>`; "biorę" only for waiting tasks, state change
-   * only for tasks with an owner, the select shows the current state,
-   * finished tasks are marked (`data-finished`).
+   * Call: `item(task)`. Expects: `#task-template` and a rendered view.
+   * Output: the `<li>`: badge, title, flag labels, saved-state label,
+   * meta line, buttons of `actionsFor`, files section.
    */
   function item(task: Task): HTMLLIElement {
+    const v = view!;
     const tpl = byId<HTMLTemplateElement>('task-template');
     const li = (tpl.content.firstElementChild as HTMLLIElement).cloneNode(true) as HTMLLIElement;
-    li.dataset.state = task.stan;
+    li.dataset.state = task.state;
     li.dataset.id = task.id;
     li.dataset.finished = String(isFinished(task));
     const badge = li.querySelector('.badge') as HTMLElement;
-    badge.dataset.state = task.stan;
-    badge.textContent = BADGES[task.stan] ?? task.stan;
-    (li.querySelector('.desc') as HTMLElement).textContent = task.opis;
-    (li.querySelector('.progress') as HTMLElement).textContent = taskNote(task) || (task.postep ? `Postęp: ${task.postep}` : '');
-    (li.querySelector('.meta') as HTMLElement).textContent = metaText(task);
-    const take = li.querySelector('.take') as HTMLButtonElement;
-    const state = li.querySelector('.state') as HTMLSelectElement;
-    const mine = me !== null && task.wlasciciel === me;
-    take.hidden = task.stan !== 'nowe' && task.stan !== 'eskalowane';
-    state.hidden = !mine || task.stan === 'odrzucone';
-    state.value = selectValue(task);
-    wireThread(li, task, mine && WORKING_STATES.includes(task.stan), call, report);
-    wireReject(li, task, me, call, act);
-    wireAcceptor(li, task, me, call, act);
-    wireReturned(li, task, mine, people, call, act);
-    wireFiles(li, task.id, filesState, call);
-    take.addEventListener('click', () => void act(() => takeTask(call, task.id)));
-    state.addEventListener('change', () => {
-      if (state.value === 'do_akceptacji') return askAcceptor(li, task, people, call, act, () => (state.value = selectValue(task)));
-      closeAcceptorForm(li, task.id);
-      if (state.value) void act(() => changeState(call, task.id, state.value as UserSettableState));
+    badge.dataset.state = task.state;
+    badge.textContent = STATE_BADGES[task.state];
+    (li.querySelector('.desc') as HTMLElement).textContent = task.title;
+    (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
+    (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
+    (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf);
+    wireActions(li, task, {
+      sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
-    if (mine && WORKING_STATES.includes(task.stan) && acceptorFormOpen(task.id)) {
-      state.value = 'do_akceptacji';
-      askAcceptor(li, task, people, call, act, () => (state.value = selectValue(task)));
+    wireFiles(li, task.id, filesState, call);
+    li.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('button, input, select, textarea, details')) opened(task.id);
+    });
+    return li;
+  }
+
+  /**
+   * One line of the notification list.
+   * Call: `notificationItem(entry)`. Expects: an unread entry.
+   * Output: the `<li>` (title as text); a task entry shows its task,
+   * any entry can be marked read.
+   */
+  function notificationItem(n: CdcNotification): HTMLLIElement {
+    const li = document.createElement('li');
+    const read = button('Przeczytane', 'secondary');
+    read.addEventListener('click', () => void report(async () => {
+      await call('notifications.read', { ids: [n.id] });
+      render(await call('inbox.get', {}));
+      return { text: '', kind: 'ok' };
+    }));
+    li.append(el('span', n.title), read);
+    if (n.taskId) {
+      const show = button('Pokaż zadanie', 'secondary');
+      show.addEventListener('click', () => highlight(n.taskId!));
+      li.insertBefore(show, read);
     }
     return li;
   }
 
   /**
-   * Redraws both lists and the status line.
+   * Redraws the banner, notifications, both lists and the status.
    * Call: `render(view)`. Expects: a logged-in view.
    * Output: none; open tasks on top, finished ones under
-   * "Zakończone (n)".
+   * "Zakończone (n)"; without tasks the reason (switching to CDC, CDC
+   * problem) is shown in the banner.
    */
-  function render(view: InboxView): void {
-    me = view.osoba;
-    filesState = view.files.info.state;
-    const ordered = displayOrder(view.tasks);
+  function render(next: InboxView): void {
+    view = next;
+    filesState = next.files.info.state;
+    if (names.size === 0 && next.tasks.length) void people().catch(() => undefined);
+    const note = byId('tasks-note');
+    note.textContent = next.tasksNote ?? '';
+    note.hidden = !next.tasksNote;
+    const autosave = byId('autosave');
+    autosave.textContent = next.autosave ?? '';
+    autosave.hidden = !next.autosave;
+    byId('notifications-title').hidden = next.notifications.length === 0;
+    byId('notifications').replaceChildren(...next.notifications.map(notificationItem));
+    const ordered = displayOrder(next.tasks);
     const done = ordered.filter(isFinished);
-    const active = document.activeElement?.matches('.reason') ? document.activeElement : null;
-    const typing = active ? { id: (active.closest('.task') as HTMLElement | null)?.dataset.id, form: active.closest('form')?.classList[0] } : null;
+    const active = document.activeElement?.matches('.reason, .result') ? document.activeElement : null;
+    const typingId = active ? (active.closest('.task') as HTMLElement | null)?.dataset.id : undefined;
+    const typingSel = active?.matches('.result') ? '.result' : '.reason';
     byId('list').replaceChildren(...ordered.filter((t) => !isFinished(t)).map(item));
-    if (typing?.id && typing.form) taskElement(typing.id)?.querySelector<HTMLInputElement>(`.${typing.form} .reason`)?.focus(); // keep typing
+    if (typingId) taskElement(typingId)?.querySelector<HTMLElement>(typingSel)?.focus(); // keep typing
     byId('done-list').replaceChildren(...done.map(item));
     const title = byId('done-title');
     title.hidden = done.length === 0;
     title.textContent = `Zakończone (${done.length})`;
-    setStatus(statusText(view), view.offline ? 'error' : 'info');
+    setStatus(statusText(next), next.offline ? 'error' : 'info');
     flash.apply();
   }
 
@@ -225,7 +217,8 @@ export function mountInbox(call: Call): InboxScreen {
   const flash = flasher(taskElement, '.task.flash');
 
   /**
-   * Draws attention to one task for 5 s.
+   * Draws attention to one task for 5 s and marks its notifications
+   * read (opening a task reads them; its flags stay).
    * Call: `highlight(id)` when the app was opened on a task.
    * Expects: a task id; a task not on the list yet is highlighted
    * when it appears (up to 15 s; the inbox is fetched at once).
@@ -233,6 +226,7 @@ export function mountInbox(call: Call): InboxScreen {
    */
   function highlight(taskId: string): void {
     if (!flash.request(taskId)) refresh();
+    opened(taskId);
   }
 
   byId('refresh').addEventListener('click', refresh);

@@ -70,10 +70,13 @@ const MESSAGES: Record<string, string> = {
  *
  * Call: `messageFor(e)` in catch blocks.
  * Expects: anything thrown by `call`.
- * Output: a user-facing sentence; unknown codes get a generic text
- * with the code (codes never contain user data).
+ * Output: the Polish text sent with a refusal (CDC refusals carry the
+ * shared dictionary text, `komunikat`); else a user-facing sentence
+ * for the code; unknown codes get a generic text with the code
+ * (codes never contain user data).
  */
 export function messageFor(e: unknown): string {
+  if (e instanceof RpcError && e.detail) return e.detail;
   const code = e instanceof RpcError ? e.code : 'UNEXPECTED';
   return MESSAGES[code] ?? `Coś poszło nie tak (${code}).`;
 }

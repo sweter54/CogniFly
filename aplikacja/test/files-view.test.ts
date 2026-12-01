@@ -1,4 +1,4 @@
-import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
+import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
   adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
@@ -108,20 +108,22 @@ describe('adoptErrorText', () => {
 });
 
 describe('canLockFiles', () => {
-  const task = (stan: Task['stan'], extra: Partial<Task> = {}): Task => ({
-    id: 'zad_000000000001', firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis: 'x', wlasciciel: 'anna', ...extra,
+  const task = (state: TaskState, extra: Partial<Task> = {}): Task => ({
+    id: 'zad_000000000001', org: 'pilot', title: 'x', description: '', state, version: 1, candidates: [], ownerSub: 'anna',
+    createdAt: '', updatedAt: '', ...extra,
   });
 
-  it.each(['wziete', 'w_trakcie'] as const)('allows the owner in %s', (stan) => expect(canLockFiles(task(stan), 'anna', 'running')).toBe(true));
+  it('allows the owner of a task in progress', () => expect(canLockFiles(task('w_trakcie'), 'anna', 'running')).toBe(true));
 
   it('allows the acceptor of a task waiting for acceptance', () => {
-    expect(canLockFiles(task('do_akceptacji', { akceptujacy: 'jan' }), 'jan', 'running')).toBe(true);
-    expect(canLockFiles(task('do_akceptacji', { akceptujacy: 'jan' }), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('do_akceptacji', { acceptorSub: 'jan' }), 'jan', 'running')).toBe(true);
+    expect(canLockFiles(task('do_akceptacji', { acceptorSub: 'jan' }), 'anna', 'running')).toBe(false);
   });
 
   it('refuses others, other states and unusable files', () => {
     expect(canLockFiles(task('w_trakcie'), 'jan', 'running')).toBe(false);
-    expect(canLockFiles(task('nowe'), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('wolne'), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('zrobione'), 'anna', 'running')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), null, 'running')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), 'anna', 'disabled')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), 'anna', 'not_installed')).toBe(false);
@@ -130,7 +132,7 @@ describe('canLockFiles', () => {
 
 const AT = '2026-11-19T10:00:00Z';
 const lock = (path: string, folder = false): HwWorkLock => ({
-  space: 'ws:w1', path, folder, by: 'u1', at: AT, workId: 'cognifly:zad_0123456789ab', writer: 'u1', localPath: null,
+  space: 'ws:w1', path, folder, by: 'u1', at: AT, workId: 'cdc:zad_0123456789ab', writer: 'u1', localPath: null,
 });
 const ver = (path: string, seq: number, kind: HwWorkVersion['kind'] = 'put', extra: Partial<HwWorkVersion> = {}): HwWorkVersion => ({
   space: 'ws:w1', path, seq, author: 'u1', at: AT, kind, localPath: null, ...extra,
@@ -215,7 +217,7 @@ const entry = (path: string, state: HwBrowseEntry['state'], extra: Partial<HwBro
 const browse = (entries: HwBrowseEntry[], extra: Partial<HwBrowse> = {}): HwBrowse => ({
   space: 'ws:w1', folder: 'T', selected: true, entries, ...extra,
 });
-const TASKS = [{ id: 'zad_0123456789ab', workId: 'cognifly:zad_0123456789ab', title: 'Oferta' }];
+const TASKS = [{ id: 'zad_0123456789ab', workId: 'cdc:zad_0123456789ab', title: 'Oferta' }];
 
 describe('treeViewModel', () => {
   it('names rows and their states', () => {
@@ -267,8 +269,8 @@ describe('treeViewModel', () => {
 
   it('links locks to CogniFly tasks', () => {
     const m = treeViewModel(browse([
-      entry('T/a.txt', 'writable', { workId: 'cognifly:zad_0123456789ab' }),
-      entry('T/b.txt', 'locked', { workId: 'cognifly:zad_aaaaaaaaaaaa' }),
+      entry('T/a.txt', 'writable', { workId: 'cdc:zad_0123456789ab' }),
+      entry('T/b.txt', 'locked', { workId: 'cdc:zad_aaaaaaaaaaaa' }),
       entry('T/c.txt', 'locked', { workId: 'cognifly:zle' }),
       entry('T/d.txt', 'locked', { workId: 'inny:zad_aaaaaaaaaaaa' }),
       entry('T/e.txt', 'free'),
@@ -288,7 +290,7 @@ describe('versionLine of a work version', () => {
 describe('tree filter "Tylko zablokowane"', () => {
   const m = treeViewModel(browse([
     entry('T/a.txt', 'free'), entry('T/b.txt', 'writable'), entry('T/c.txt', 'locked'),
-    entry('T/d.txt', 'local_changed', { workId: 'cognifly:zad_0123456789ab' }), entry('T/X', 'free', { folder: true }),
+    entry('T/d.txt', 'local_changed', { workId: 'cdc:zad_0123456789ab' }), entry('T/X', 'free', { folder: true }),
   ]), TASKS);
 
   it('marks locked rows', () => expect(m.rows.map((r) => r.locked)).toEqual([false, true, true, true, false]));
@@ -313,14 +315,14 @@ describe('folderCrumbs', () => {
 });
 
 describe('task refs of the browser', () => {
-  const task = (n: number, stan: Task['stan'], wlasciciel?: string): Task => ({
-    id: `zad_00000000000${n}`, firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis: `Zadanie ${n}`,
-    ...(wlasciciel ? { wlasciciel } : {}),
+  const task = (n: number, state: TaskState, ownerSub?: string): Task => ({
+    id: `zad_00000000000${n}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
+    createdAt: '', updatedAt: '', ...(ownerSub ? { ownerSub } : {}),
   });
-  const tasks = [task(1, 'w_trakcie', 'anna'), task(2, 'nowe'), task(3, 'wziete', 'jan')];
+  const tasks = [task(1, 'w_trakcie', 'anna'), task(2, 'wolne'), task(3, 'w_trakcie', 'jan')];
 
   it('maps every task to its work id and title', () => {
-    expect(taskRefs(tasks)[0]).toEqual({ id: 'zad_000000000001', workId: 'cognifly:zad_000000000001', title: 'Zadanie 1' });
+    expect(taskRefs(tasks)[0]).toEqual({ id: 'zad_000000000001', workId: 'cdc:zad_000000000001', title: 'Zadanie 1' });
     expect(taskRefs(tasks)).toHaveLength(3);
   });
 

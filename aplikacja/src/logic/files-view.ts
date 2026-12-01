@@ -2,7 +2,7 @@
 // model built from the files part of the view. Paths, names and
 // reasons from the daemon are data; the UI sets them via textContent.
 import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
-import { type TaskV1 as Task } from '@cognifly/wspolne/v1';
+import type { Task } from '@cognifly/wspolne/api';
 import {
   hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
   type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,
@@ -165,10 +165,7 @@ const STATE_TEXTS: Record<HwEntryState, string> = {
 const NO_WRITER = 'nikt nie pisze';
 
 /** Prefix of work ids that are CogniFly tasks. */
-const TASK_WORK_PREFIX = 'cognifly:';
-
-/** Task states in which the owner writes the files. */
-const OWNER_STATES: readonly string[] = ['wziete', 'w_trakcie'];
+const TASK_WORK_PREFIX = 'cdc:';
 
 /**
  * Builds the model of the "Pliki" screen.
@@ -344,16 +341,16 @@ export function adoptErrorText(e: unknown): string {
 /**
  * Tells whether a task offers "Zablokuj pliki…".
  *
- * Call: `canLockFiles(task, me, view.files.info.state)`.
- * Expects: the user's person id (null when unknown).
- * Output: true for the owner of a taken / in-progress task and for
- * the acceptor of a task waiting for acceptance, while files can
- * work on this computer (not disabled or missing).
+ * Call: `canLockFiles(task, view.sub, view.files.info.state)`.
+ * Expects: the user's `sub` (null when unknown).
+ * Output: true for the owner of a task in progress and for the
+ * acceptor of a task waiting for acceptance, while files can work
+ * on this computer (not disabled or missing).
  */
-export function canLockFiles(task: Task, me: string | null, state: HwState): boolean {
-  if (me === null || state === 'disabled' || state === 'not_installed') return false;
-  if (task.stan === 'do_akceptacji') return task.akceptujacy === me;
-  return OWNER_STATES.includes(task.stan) && task.wlasciciel === me;
+export function canLockFiles(task: Task, sub: string | null, state: HwState): boolean {
+  if (!sub || state === 'disabled' || state === 'not_installed') return false;
+  if (task.state === 'do_akceptacji') return task.acceptorSub === sub;
+  return task.state === 'w_trakcie' && task.ownerSub === sub;
 }
 
 /**
@@ -530,7 +527,7 @@ function entryStateText(e: HwBrowseEntry): string {
  * Call: `taskLink(entry.workId, myTasks)`.
  * Expects: a work id (may be missing) and the user's tasks.
  * Output: the task id with its title (the id when not among the
- * user's tasks) for `cognifly:<valid id>`, else `null`.
+ * user's tasks) for `cdc:<valid id>`, else `null`.
  */
 function taskLink(workId: string | undefined, myTasks: readonly TaskRef[]): TreeRow['taskLink'] {
   if (!workId?.startsWith(TASK_WORK_PREFIX)) return null;
@@ -594,19 +591,19 @@ export function folderCrumbs(space: string, folder: string): Crumb[] {
  * Output: id, Heartwood work id and title (the description).
  */
 export function taskRefs(tasks: readonly Task[]): TaskRef[] {
-  return tasks.map((t) => ({ id: t.id, workId: workIdFor(t.id), title: t.opis }));
+  return tasks.map((t) => ({ id: t.id, workId: workIdFor(t.id), title: t.title }));
 }
 
 /**
  * Tasks offered by "Zablokuj do zadania…".
  *
- * Call: `lockableTasks(view.tasks, view.osoba, info.state)`.
- * Expects: tasks of the inbox, the user's person id, the
+ * Call: `lockableTasks(view.tasks, view.sub, info.state)`.
+ * Expects: tasks of the inbox, the user's `sub`, the
  * supervisor state.
  * Output: references of the tasks that pass `canLockFiles`.
  */
-export function lockableTasks(tasks: readonly Task[], me: string | null, state: HwState): TaskRef[] {
-  return taskRefs(tasks.filter((t) => canLockFiles(t, me, state)));
+export function lockableTasks(tasks: readonly Task[], sub: string | null, state: HwState): TaskRef[] {
+  return taskRefs(tasks.filter((t) => canLockFiles(t, sub, state)));
 }
 
 /**

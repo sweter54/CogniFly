@@ -31,7 +31,7 @@ describe('fileCounts', () => {
 });
 
 describe('paths and ids', () => {
-  it('builds the work id', () => expect(workIdFor('zad_0123456789ab')).toBe('cognifly:zad_0123456789ab'));
+  it('builds the work id', () => expect(workIdFor('zad_0123456789ab')).toBe('cdc:zad_0123456789ab'));
 
   it.each([
     ['/Users/a/Heartwood/pilot/wspolne/x.docx', true],
@@ -94,12 +94,12 @@ describe('parseVersions', () => {
 });
 
 const LOCK = {
-  ws: 'w1', space: 'ws:w1', path: 'Oferty/a.docx', workId: 'cognifly:zad_0123456789ab', folder: false,
+  ws: 'w1', space: 'ws:w1', path: 'Oferty/a.docx', workId: 'cdc:zad_0123456789ab', folder: false,
   by: 'u1', at: '2026-11-19T10:00:00Z', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
 };
 const VERSION = {
   space: 'ws:w1', path: 'Oferty/a.docx', seq: 7, versionId: 'v7', sha256: 'ab', size: 3, author: 'u1',
-  workId: 'cognifly:zad_0123456789ab', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
+  workId: 'cdc:zad_0123456789ab', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
 };
 const WORK = { ok: true, writer: 'u1', closed: false, locks: [LOCK], hiddenLocks: 2, versions: [VERSION], cursor: 'c1' };
 
@@ -109,7 +109,7 @@ describe('parseWorkFiles', () => {
     expect(w).toMatchObject({ writer: 'u1', closed: false, hiddenLocks: 2, cursor: 'c1' });
     expect(w.locks).toEqual([{
       space: 'ws:w1', path: 'Oferty/a.docx', folder: false, by: 'u1', at: '2026-11-19T10:00:00Z',
-      workId: 'cognifly:zad_0123456789ab', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
+      workId: 'cdc:zad_0123456789ab', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
     }]);
     expect(w.versions).toEqual([{
       space: 'ws:w1', path: 'Oferty/a.docx', seq: 7, author: 'u1', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
@@ -236,7 +236,7 @@ describe('parseBrowse: untracked entries', () => {
 
 describe('taskFolderName', () => {
   const ID = 'zad_0123456789ab';
-  const named = (opis: string) => taskFolderName({ id: ID, opis });
+  const named = (title: string) => taskFolderName({ id: ID, title });
 
   it('keeps a plain description', () => expect(named('Oferta dla Acme')).toBe(`Oferta dla Acme (${ID})`));
 

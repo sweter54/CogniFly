@@ -495,10 +495,10 @@ export function filesView(info: HwInfo, status: HwStatus | null): FilesView {
  *
  * Call: `workIdFor('zad_0123456789ab')`.
  * Expects: a checked task id.
- * Output: `cognifly:<id>`.
+ * Output: `cdc:<id>` (the Heartwood work of a CDC task).
  */
 export function workIdFor(taskId: string): string {
-  return `cognifly:${taskId}`;
+  return `cdc:${taskId}`;
 }
 
 /**
@@ -676,8 +676,8 @@ const COPY_FOLDERS: readonly string[] = ['kopie konfliktów', '.heartwood-kopie'
  * or ignored names), cut to 60 code points without a trailing space,
  * then ` (<id>)`; only `(<id>)` when nothing is left.
  */
-export function taskFolderName(task: { id: string; opis: string }): string {
-  const clean = task.opis.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
+export function taskFolderName(task: { id: string; title: string }): string {
+  const clean = task.title.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
   const flat = clean.replace(/\s+/g, ' ').replace(/^[\s.~$-]+/, '').replace(/[\s-]+$/, '');
   const head = cutName(escapeReserved(cutName(flat)));
   return head ? `${head} (${task.id})` : `(${task.id})`;

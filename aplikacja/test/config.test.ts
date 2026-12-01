@@ -13,7 +13,23 @@ describe('config', () => {
       heartwoodUrl: 'https://eohqtq0t3j.execute-api.eu-central-1.amazonaws.com',
       heartwoodWsUrl: 'wss://s0ulscfugh.execute-api.eu-central-1.amazonaws.com/prod',
       identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
+      cdcHost: '',
     });
+  });
+
+  it('cdc host: empty or a plain host (lowercased); a URL or credentials are refused', () => {
+    expect(validateConfig({ ...DEFAULT_CONFIG, cdcHost: ' CDC.Example.TEST ' })).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, cdcHost: 'cdc.example.test' } });
+    expect(validateConfig({ ...DEFAULT_CONFIG, cdcHost: 'cdc.example.test:8443' }).ok).toBe(true);
+    for (const bad of ['https://cdc.example.test', 'u:p@cdc.example.test', 'cdc.example.test/x', 'localhost']) {
+      expect(validateConfig({ ...DEFAULT_CONFIG, cdcHost: bad })).toEqual({ ok: false, field: 'cdcHost' });
+    }
+  });
+
+  it('a built-in connection can be passed in (other builds, tests)', () => {
+    const builtIn = { ...DEFAULT_CONFIG, cdcHost: 'cdc.example.test' };
+    expect(loadConfig(memoryStore(), builtIn).cdcHost).toBe('cdc.example.test');
+    const store = memoryStore();
+    expect(saveChoices(store, { company: 'acme', workFolder: '' }, builtIn)).toMatchObject({ ok: true, config: { cdcHost: 'cdc.example.test', company: 'acme' } });
   });
 
   it('default_client_is_platforma_cognifly', () => {

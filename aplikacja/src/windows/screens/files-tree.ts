@@ -113,7 +113,7 @@ export function mountTree(call: Call, showHistory: ShowHistory): SpaceTree {
     const b = level;
     if (!b || !view) return;
     const onlyLocked = byId<HTMLInputElement>('tree-locked').checked;
-    const key = JSON.stringify([b, onlyLocked, view.tasks, view.osoba, view.files.info.state]);
+    const key = JSON.stringify([b, onlyLocked, view.tasks, view.sub, view.files.info.state]);
     if (key === drawn && !force) return;
     drawn = key;
     const model = treeViewModel(b, taskRefs(view.tasks));
@@ -189,7 +189,7 @@ export function mountTree(call: Call, showHistory: ShowHistory): SpaceTree {
   function lockButton(r: TreeRow, b: HwBrowse): HTMLButtonElement {
     const lock = button('Zablokuj do zadania…', 'secondary');
     lock.addEventListener('click', () => {
-      const tasks = view ? lockableTasks(view.tasks, view.osoba, view.files.info.state) : [];
+      const tasks = view ? lockableTasks(view.tasks, view.sub, view.files.info.state) : [];
       if (!tasks.length) return setStatus(NO_TASKS, 'info');
       const pick = el('select', '', 'task-pick');
       pick.setAttribute('aria-label', 'Zadanie');

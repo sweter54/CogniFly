@@ -1,18 +1,21 @@
 // Brain of the background window: owns config, session, polling,
 // notifications and the rpc handlers. Platform effects are injected
 // as ports, so the whole flow is unit-tested without Tauri.
-import { TASK_ID_PATTERN, THREAD_PATTERN } from '@cognifly/wspolne/api';
-import { type TaskV1 as Task, type UserSettableStateV1 as UserSettableState } from '@cognifly/wspolne/v1';
+import { TASK_ID_PATTERN, THREAD_PATTERN, type Task, type TaskState } from '@cognifly/wspolne/api';
+import type { CdcClient, CdcNotification } from '@cognifly/wspolne/cdc';
+import { komunikat, type ErrorCode } from '@cognifly/wspolne/odpowiedzi';
 import type { InboxView, Methods, Screen } from '../windows/protocol.js';
 import {
   accessMessage, ACCESS_EVERY_MS, checkAccess, companyChoiceMessage, companySwitchedMessage, isLicenceError, licenceMessage,
   LOGOUT_REASONS, type Access, type CompanyFit,
 } from './access.js';
-import { ApiClient, type Membership } from './api.js';
+import { badgeCount } from './actions.js';
+import { ApiClient, type Me, type Membership } from './api.js';
+import { cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
-import { isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
+import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
-import { AppError, CognitoError, errorCode, LoginRequiredError } from './errors.js';
+import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
   checkReply, DISABLED_INFO, existingTaskFolder, heartwoodRoot, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isConflictCopy, isSpacePath, isUnderRoot,
@@ -20,10 +23,11 @@ import {
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
 import type { FetchFn } from './http.js';
-import { clearSeen, loadSeen, notificationBody, notificationTitle, pickNew, saveSeen, waitingTasks } from './notify.js';
+import { clearSeen, loadSeen, notificationBody, pickNewNotifications, saveSeen } from './notify.js';
 import type { Handler } from './rpc.js';
 import { SessionManager, subOf, type Vault } from './session.js';
 import type { KeyValueStore } from './storage.js';
+import { autosaveText, parseAutosave, parseThreads, savedStateLabels } from './work-context.js';
 
 /** Poll interval (ms). */
 export const POLL_INTERVAL_MS = 60_000;
@@ -36,6 +40,12 @@ const MAX_NAME = 200;
 const MAX_WORK_PAGES = 20;
 /** Most files moved into a task by one `files.adopt`. */
 const MAX_ADOPT_PATHS = 1000;
+/** A CDC person id (`sub`) as the app accepts it from a window. */
+const SUB_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
+/** Most candidates set by one "Zmień kandydatów". */
+const MAX_CANDIDATES = 50;
+/** Title of a system notification of a CDC inbox entry. */
+const NOTIFICATION_TITLE = 'CogniFly';
 
 /** Platform effects used by the controller. */
 export interface Ports {
@@ -61,7 +71,33 @@ export interface Ports {
   /** Writes a diagnostic line (counts and codes only, no task text). */
   log?(line: string): void;
   now?: () => number;
+  /** Raw `~/.cognifly/watki.json` (Rust `read_threads`); may fail. */
+  readThreads?(): Promise<string>;
+  /** Raw autosave status JSON (Rust `read_autosave_status`); may fail. */
+  readAutosaveStatus?(): Promise<string>;
+  /** Shows the unread count on the app icon (Rust `set_badge`). */
+  setBadge?(count: number): Promise<void>;
 }
+
+/**
+ * The view of a logged-out app with nothing loaded.
+ *
+ * Call: `initialView(config.workFolder)`.
+ * Expects: the stored work folder (`''` when none).
+ * Output: a fresh view.
+ */
+export function initialView(workFolder: string): InboxView {
+  return {
+    loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, workFolder,
+    files: filesView(DISABLED_INFO, null), blocked: null, ...NO_TASKS,
+  };
+}
+
+/** Task part of a view without tasks (logout, company change). */
+const NO_TASKS = {
+  tasks: [] as Task[], taskMode: null, tasksNote: null, unread: 0, notifications: [] as CdcNotification[],
+  threads: {}, takenHere: [] as string[], savedState: {}, autosave: null,
+} satisfies Partial<InboxView>;
 
 /** Background controller. */
 export class Controller {
@@ -70,8 +106,12 @@ export class Controller {
   private pending: PendingLogin | null = null;
   private polling: Promise<InboxView> | null = null;
   private view: InboxView;
-  /** Companies of the logged-in person (from `GET /ja`); null = not loaded. */
-  private companies: Membership[] | null = null;
+  /** Who the person is (`GET /ja`); null = not loaded. */
+  private me: Me | null = null;
+  /** Task id → result text sent by a submit that did not finish yet. */
+  private readonly sentResults = new Map<string, string>();
+  /** Tasks taken with "Biorę" in this app run. */
+  private readonly takenHere = new Set<string>();
   /** Company + root the daemon was started for; null = not started. */
   private filesOrg: string | null = null;
   /** The access check in flight (shared by concurrent callers). */
@@ -80,16 +120,14 @@ export class Controller {
   private accessCheckedAt: number | null = null;
 
   /**
-   * Call: `new Controller(ports)`.
+   * Call: `new Controller(ports)`; tests pass another built-in
+   * connection (e.g. a CDC host).
    * Expects: ports of the running platform.
    * Output: a controller with config loaded; call `start()` next.
    */
-  constructor(private readonly ports: Ports) {
-    this.config = loadConfig(ports.store);
-    this.view = {
-      loggedIn: false, offline: false, email: null, osoba: null, tasks: [], updatedAt: null,
-      workFolder: this.config.workFolder, files: filesView(DISABLED_INFO, null), blocked: null,
-    };
+  constructor(private readonly ports: Ports, private readonly builtIn: Readonly<AppConfig> = DEFAULT_CONFIG) {
+    this.config = loadConfig(ports.store, builtIn);
+    this.view = initialView(this.config.workFolder);
     this.session = new SessionManager(ports.vault, (rt) => refreshTokens(this.cognito(), rt), this.config.clientId, ports.now);
   }
 
@@ -170,9 +208,10 @@ export class Controller {
     await this.session.logout();
     clearSeen(this.ports.store);
     this.pending = null;
-    this.companies = null;
+    this.me = null;
     this.forgetAccess();
-    this.update({ loggedIn: false, offline: false, email: null, osoba: null, tasks: [], updatedAt: null, blocked: null });
+    this.forgetTasks();
+    this.update({ loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, blocked: null, ...NO_TASKS });
     await this.stopFiles();
   }
 
@@ -181,9 +220,10 @@ export class Controller {
    *
    * Call: `await controller.focusTask(id)` for a `cognifly://` link.
    * Expects: an id already checked by `taskFromAppLink`.
-   * Output: none; the inbox is fetched first, then the main window
-   * opens on it with the task highlighted. Before setup is finished
-   * the setup screen is shown instead.
+   * Output: none; the inbox is fetched first, the task's unread
+   * notifications are marked read (failures only logged), then the
+   * main window opens on it with the task highlighted. Before setup
+   * is finished the setup screen is shown instead.
    */
   async focusTask(id: string): Promise<void> {
     if (!this.view.loggedIn || !this.config.workFolder) {
@@ -191,6 +231,7 @@ export class Controller {
       return;
     }
     await this.poll();
+    await this.markTaskRead(id).catch((e: unknown) => this.ports.log?.(`mark read failed: ${errorCode(e)}`));
     await this.ports.showScreen('inbox', id);
   }
 
@@ -216,21 +257,15 @@ export class Controller {
   handlers(): Record<keyof Methods, Handler> {
     return {
       'account.get': async () => ({
-        email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.companies ?? [],
+        email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
       }),
       'config.setCompany': (p) => this.setCompany(text(p, 'company')),
       'login.sendCode': (p) => this.sendCode(text(p, 'email')),
       'login.confirm': (p) => this.confirm(text(p, 'code')),
       'inbox.get': async () => this.view,
       'inbox.refresh': () => this.poll(),
-      'inbox.take': (p) => this.guarded(() => this.take(text(p, 'id'))),
-      'inbox.setState': (p) => this.change(() => this.api().setState(text(p, 'id'), text(p, 'state') as UserSettableState, optionalText(p, 'acceptor'))),
-      'task.accept': (p) => this.change(() => this.api().accept(text(p, 'id'))),
-      'task.sendBack': (p) => this.change(() => this.api().sendBack(text(p, 'id'), text(p, 'reason'))),
-      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(text(p, 'id'), field(p, 'newThread') === true)),
-      'task.reject': (p) => this.change(() => this.api().reject(text(p, 'id'), text(p, 'reason'))),
-      'task.remove': (p) => this.change(() => this.api().remove(text(p, 'id'))),
-      'task.handOver': (p) => this.change(() => this.api().handOver(text(p, 'id'), text(p, 'person'))),
+      ...this.taskHandlers(),
+      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true)),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
       'people.list': async () => ({ people: await this.api().people() }),
@@ -240,6 +275,48 @@ export class Controller {
         return { ok: true };
       },
       ...this.fileHandlers(),
+    };
+  }
+
+  /**
+   * Rpc handlers that change tasks in CDC or read their notifications.
+   *
+   * Call: spread into `handlers()`.
+   * Expects: params from the main window; ids, people and reasons are
+   * checked before anything is sent (local refusals carry dictionary
+   * codes and texts).
+   * Output: one handler per task method; each sends the version of
+   * the task from the last fetched view (`If-Match`).
+   */
+  private taskHandlers(): Pick<Record<keyof Methods, Handler>, TaskMethod> {
+    return {
+      'inbox.take': async (p) => this.taskChange(taskIdParam(p), 'w_trakcie', async (c, t) => {
+        await c.take(t.id, t.version);
+        this.takenHere.add(t.id);
+      }),
+      'task.release': async (p) => {
+        const body = releaseBody(p);
+        return this.taskChange(taskIdParam(p), undefined, (c, t) => c.release(t.id, body, t.version));
+      },
+      'task.setCandidates': async (p) => {
+        const candidates = candidatesParam(p);
+        return this.taskChange(taskIdParam(p), undefined, (c, t) => c.patch(t.id, { candidates }, t.version));
+      },
+      'task.submit': async (p) => this.submit(taskIdParam(p), optionalText(p, 'result')?.trim() ?? '', optionalText(p, 'acceptor')),
+      'task.finish': async (p) => this.setState(taskIdParam(p), 'zrobione'),
+      'task.accept': async (p) => this.setState(taskIdParam(p), 'zrobione'),
+      'task.sendBack': async (p) => this.setState(taskIdParam(p), 'w_trakcie', reasonParam(p, 'reason')),
+      'task.cancel': async (p) => this.setState(taskIdParam(p), 'anulowane', optionalText(p, 'note')?.trim() || undefined),
+      'task.opened': async (p) => {
+        await this.markTaskRead(taskIdParam(p));
+        return { ok: true };
+      },
+      'notifications.read': async (p) => {
+        const ids = field(p, 'ids');
+        const known = Array.isArray(ids) ? this.view.notifications.filter((n) => ids.includes(n.id)).map((n) => n.id) : [];
+        await this.markRead(known);
+        return { ok: true };
+      },
     };
   }
 
@@ -309,13 +386,13 @@ export class Controller {
   }
 
   /**
-   * One poll: check access, fetch inbox, sync files, render.
+   * One poll: check access, fetch tasks, sync files, render.
    *
    * Call: only via `poll()`.
    * Expects: nothing.
    * Output: the new view (never throws). Access is checked when due,
    * and at every poll while work is stopped (so it resumes at once);
-   * stopped work skips the inbox fetch. A result that arrives after
+   * stopped work skips the task fetch. A result that arrives after
    * a logout is dropped, so old tasks never come back.
    */
   private async runPoll(): Promise<InboxView> {
@@ -323,43 +400,145 @@ export class Controller {
     const epoch = this.session.epoch();
     await this.checkAccessIfDue(this.isBlocked());
     if (!this.isCurrent(epoch)) return this.view;
-    if (!this.isBlocked()) await this.fetchInbox(epoch);
+    if (!this.isBlocked()) await this.fetchTasks(epoch);
     await this.syncFiles(epoch);
     return this.view;
   }
 
   /**
-   * Fetches the inbox and notifies new tasks.
+   * Fetches tasks and notifications from CDC and notifies new ones.
    *
-   * Call: `await this.fetchInbox(epoch)` from `runPoll`.
+   * Call: `await this.fetchTasks(epoch)` from `runPoll`.
    * Expects: the epoch the poll started with.
-   * Output: none (never throws); a licence refusal is retried once
-   * (`withLicenceRetry`); failures go to `pollFailed`.
+   * Output: none (never throws). Outside mode `cdc` (or with a
+   * refused CDC address) the view says why and no CDC call is made;
+   * in `cdc` tasks, notifications and saved-state labels are read
+   * (reads retried once when CDC does not answer), plus the local
+   * threads and autosave status. Failures go to `pollFailed`.
    */
-  private async fetchInbox(epoch: number): Promise<void> {
+  private async fetchTasks(epoch: number): Promise<void> {
     try {
-      const tasks = await this.withLicenceRetry(() => this.readInbox());
+      const access = await this.withLicenceRetry(() => this.currentAccess(true));
+      if (!this.isCurrent(epoch)) return;
+      if (access.kind !== 'cdc') return this.showNoTasks(access);
+      const [tasks, inbox, contexts, local] = await Promise.all([
+        readWithRetry(() => access.client.mine()), readWithRetry(() => access.client.notifications()),
+        this.contextLabels(access.client), this.localWork(access.org),
+      ]);
       if (!this.isCurrent(epoch)) return; // logged out meanwhile
-      const fresh = await this.announce(tasks);
-      this.ports.log?.(`poll ok: tasks=${tasks.length} waiting=${waitingTasks(tasks, this.view.osoba).length} new=${fresh}`);
-      this.update({ offline: false, tasks, updatedAt: new Date(this.time()).toISOString() });
+      const fresh = await this.announce(inbox.items);
+      this.ports.log?.(`poll ok: tasks=${tasks.length} unread=${inbox.unread} new=${fresh}`);
+      await this.showBadge(inbox.unread);
+      this.update({
+        offline: false, tasks, taskMode: 'cdc', tasksNote: null, unread: badgeCount(inbox.unread), notifications: inbox.items,
+        savedState: contexts, ...local, takenHere: [...this.takenHere], updatedAt: new Date(this.time()).toISOString(),
+      });
     } catch (e) {
-      await this.pollFailed(e, epoch);
+      await this.pollFailed(cdcFailure(e), epoch);
     }
   }
 
   /**
-   * Reads the inbox, loading who the user is first when needed.
+   * Shows why tasks are not listed (switching to CDC, bad address).
    *
-   * Call: `await this.readInbox()` from `fetchInbox`.
-   * Expects: a session.
-   * Output: the tasks.
-   * Throws: errors of `loadIdentity` and `ApiClient.inbox`;
-   * `AppError('BLOCKED')` when the person must choose a company.
+   * Call: `this.showNoTasks(access)` from `fetchTasks`.
+   * Expects: access that is not `cdc`.
+   * Output: none; tasks and notifications cleared, the reason in
+   * `tasksNote`, the icon number cleared.
    */
-  private async readInbox(): Promise<Task[]> {
-    if (!this.companies && (await this.loadIdentity()) === 'choose') throw new AppError('BLOCKED');
-    return this.api().inbox();
+  private async showNoTasks(access: Exclude<TaskAccess, { kind: 'cdc' }>): Promise<void> {
+    await this.showBadge(0);
+    this.update({
+      ...NO_TASKS, offline: false, taskMode: access.kind === 'switching' ? access.mode : 'cdc', tasksNote: access.note,
+      updatedAt: new Date(this.time()).toISOString(),
+    });
+  }
+
+  /**
+   * How tasks of the current company are reached now.
+   *
+   * Call: `await this.currentAccess(refresh)`.
+   * Expects: a session; `refresh` = the poll (re-reads `GET /ja`
+   * while the company is not in mode `cdc`, so the switch shows up).
+   * Output: the access of `taskAccess`.
+   * Throws: errors of `loadIdentity`; `AppError('BLOCKED')` when the
+   * person must choose a company.
+   */
+  private async currentAccess(refresh = false): Promise<TaskAccess> {
+    const mode = this.me?.companies.find((m) => m.firma === this.config.company)?.tryb;
+    if (!this.me || (refresh && mode !== 'cdc')) {
+      if ((await this.loadIdentity()) === 'choose') throw new AppError('BLOCKED');
+    }
+    return taskAccess(this.me!, this.config.company, { cdcHost: this.config.cdcHost, session: this.session, fetchFn: this.ports.fetch });
+  }
+
+  /**
+   * The CDC client for a task action.
+   *
+   * Call: `await this.cdcClient()` in `taskChange`.
+   * Expects: a session.
+   * Output: the client of the current company.
+   * Throws: a `RefusalError` with the reason (switching, refused
+   * address) when tasks are not in CDC: nothing is sent.
+   */
+  private async cdcClient(): Promise<CdcClient> {
+    const access = await this.currentAccess();
+    if (access.kind === 'cdc') return access.client;
+    throw new RefusalError(access.kind === 'switching' && access.mode === 'przerwa' ? 'PRZERWA' : 'ZADANIA_POZA_CDC', access.note);
+  }
+
+  /**
+   * "Zapisany stan pracy" labels from CDC.
+   *
+   * Call: `await this.contextLabels(client)`.
+   * Expects: the client of the current company.
+   * Output: task id → label; `{}` when CDC has no context routes
+   * (404/501) or the list fails (logged, never an error for the poll).
+   */
+  private async contextLabels(client: CdcClient): Promise<Record<string, string>> {
+    try {
+      return savedStateLabels((await client.contextList()).items);
+    } catch (e) {
+      this.ports.log?.(`context list failed: ${errorCode(cdcFailure(e))}`);
+      return {};
+    }
+  }
+
+  /**
+   * Local threads and the autosave indicator.
+   *
+   * Call: `await this.localWork(org)`.
+   * Expects: the current company.
+   * Output: `{ threads, autosave }`; a missing port, a read error or
+   * an odd file gives no threads / no indicator.
+   */
+  private async localWork(org: string): Promise<Pick<InboxView, 'threads' | 'autosave'>> {
+    const read = (port?: () => Promise<string>) => (port ? port().catch(() => '') : Promise.resolve(''));
+    const [threads, autosave] = await Promise.all([read(this.ports.readThreads), read(this.ports.readAutosaveStatus)]);
+    return { threads: parseThreads(threads, org), autosave: autosaveText(parseAutosave(autosave)) };
+  }
+
+  /**
+   * Shows the unread count on the app icon.
+   *
+   * Call: `await this.showBadge(unread)`.
+   * Expects: the full unread count from CDC.
+   * Output: none; failures (e.g. no Rust command yet) are logged.
+   */
+  private async showBadge(unread: number): Promise<void> {
+    await this.ports.setBadge?.(badgeCount(unread)).catch((e: unknown) => this.ports.log?.(`badge failed: ${String(e)}`));
+  }
+
+  /**
+   * Forgets what this app run remembered about tasks.
+   *
+   * Call: `this.forgetTasks()` on logout, revocation, company change.
+   * Expects: nothing.
+   * Output: none; sent results and "taken here" are dropped.
+   */
+  private forgetTasks(): void {
+    this.sentResults.clear();
+    this.takenHere.clear();
   }
 
   /**
@@ -588,7 +767,7 @@ export class Controller {
    * daemon is (re)started when the company or the folder changed.
    */
   private async syncFiles(epoch: number): Promise<void> {
-    if (!this.companies?.some((m) => m.firma === this.config.company)) return;
+    if (!this.me?.companies.some((m) => m.firma === this.config.company)) return;
     if (!this.config.workFolder || !this.isCurrent(epoch)) return;
     if (this.filesOrg !== this.filesKey()) await this.startFiles(epoch);
     await this.refreshFiles(epoch);
@@ -837,7 +1016,7 @@ export class Controller {
    */
   private async adopt(taskId: string, rawPaths: unknown): Promise<HwAdopted> {
     const task = this.view.tasks.find((t) => t.id === taskId);
-    if (!task || !canLockFiles(task, this.view.osoba, this.view.files.info.state)) throw new AppError('TASK_NOT_LOCKABLE');
+    if (!task || !canLockFiles(task, this.view.sub, this.view.files.info.state)) throw new AppError('TASK_NOT_LOCKABLE');
     const paths = await this.adoptPaths(rawPaths);
     const space = await this.workspaceOf(paths[0]!);
     const taskFolder = (await this.existingFolder(space, taskId)) ?? taskFolderName(task);
@@ -1081,10 +1260,13 @@ export class Controller {
    *
    * Call: from `fetchInbox`'s catch.
    * Expects: the thrown value and the epoch of the poll.
-   * Output: none. Login required → `sessionRevoked` when the
-   * session really ended; stopped work (a licence refusal already
-   * handled by `withLicenceRetry`) keeps its reason; anything else
-   * (network, server error) → `offline`, tasks kept.
+   * Output: none. Login required (also a second 401 from CDC) →
+   * `sessionRevoked` when the session really ended; stopped work (a
+   * licence refusal already handled by `withLicenceRetry`) keeps its
+   * reason; a CDC refusal shows its text in `tasksNote` (tasks are
+   * cleared when CDC is not on v2 or refuses the company, else kept;
+   * CDC not answering also marks `offline`); anything else (network,
+   * server error) → `offline`, tasks kept.
    */
   private async pollFailed(e: unknown, epoch: number): Promise<void> {
     this.ports.log?.(`poll failed: ${errorCode(e)}`);
@@ -1092,7 +1274,13 @@ export class Controller {
       if (await this.sessionEnded(epoch)) await this.sessionRevoked();
       return;
     }
-    if (this.view.loggedIn && !this.view.blocked) this.update({ offline: true });
+    if (!this.view.loggedIn || this.view.blocked || !this.isCurrent(epoch)) return;
+    if (e instanceof RefusalError) {
+      const drop = e.code === 'CDC_NIEZGODNE' || e.code === 'BRAK_DOSTEPU_FIRMY';
+      this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...(drop ? { tasks: [] } : {}) });
+      return;
+    }
+    this.update({ offline: true });
   }
 
   /**
@@ -1106,27 +1294,66 @@ export class Controller {
   private async sessionRevoked(): Promise<void> {
     clearSeen(this.ports.store);
     this.forgetAccess();
-    this.update({ loggedIn: false, offline: false, tasks: [], blocked: null });
+    this.forgetTasks();
+    await this.showBadge(0);
+    this.update({ loggedIn: false, offline: false, blocked: null, ...NO_TASKS });
     await this.stopFiles();
     await this.ports.showScreen('login');
   }
 
   /**
-   * Sends notifications for tasks not seen before.
+   * Shows system notifications for inbox entries not seen before.
    *
-   * Call: `await this.announce(tasks)` after each successful fetch.
-   * Expects: the full inbox.
-   * Output: number of new tasks; a failed notification is logged and
-   * skipped (the tray count still shows the task); seen set saved.
+   * Call: `await this.announce(items)` after each successful fetch.
+   * Expects: the unread entries from CDC.
+   * Output: number of new entries; only each entry's `title` (one
+   * short line) is shown; a failed notification is logged and
+   * skipped (the icon number still counts it); seen ids saved.
    */
-  private async announce(tasks: Task[]): Promise<number> {
-    const { fresh, seen } = pickNew(tasks, loadSeen(this.ports.store), this.view.osoba);
+  private async announce(items: CdcNotification[]): Promise<number> {
+    const { fresh, seen } = pickNewNotifications(items, loadSeen(this.ports.store));
     saveSeen(this.ports.store, seen);
-    for (const t of fresh) {
-      await this.ports.notify(notificationTitle(t), notificationBody(t.opis))
+    for (const n of fresh) {
+      await this.ports.notify(NOTIFICATION_TITLE, notificationBody(n.title))
         .catch((e: unknown) => this.ports.log?.(`notify failed: ${String(e)}`));
     }
     return fresh.length;
+  }
+
+  /**
+   * Marks read every unread notification of a task.
+   *
+   * Call: `await this.markTaskRead(id)` when the person opens a task.
+   * Expects: a checked task id.
+   * Output: none; nothing is sent when the task has no unread entry.
+   * Flags of the task stay (they follow the task, not the inbox).
+   * Throws: like `markRead`.
+   */
+  private async markTaskRead(id: string): Promise<void> {
+    await this.markRead(this.view.notifications.filter((n) => n.taskId === id).map((n) => n.id));
+  }
+
+  /**
+   * Marks notifications read in CDC and drops them from the view.
+   *
+   * Call: `await this.markRead(ids)`.
+   * Expects: ids taken from the view.
+   * Output: none; the unread count and the icon number go down.
+   * Throws: the refusal of CDC (`cdcFailure`), `BLOCKED` while work
+   * is stopped.
+   */
+  private async markRead(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const client = await this.guarded(() => this.cdcClient());
+    try {
+      await client.markRead(ids);
+    } catch (e) {
+      throw cdcFailure(e);
+    }
+    const notifications = this.view.notifications.filter((n) => !ids.includes(n.id));
+    const unread = Math.max(0, this.view.unread - ids.length);
+    await this.showBadge(unread);
+    this.update({ notifications, unread });
   }
 
   /**
@@ -1135,15 +1362,16 @@ export class Controller {
    * Call: `await this.loadIdentity()` before the first inbox fetch of
    * a session (the inbox needs the company header).
    * Expects: a session.
-   * Output: the fit of the stored company (`fitCompany`);
-   * `companies` and `view.osoba` are set.
+   * Output: the fit of the stored company (`fitCompany`); `me`,
+   * `view.osoba`, `view.sub` and `view.taskMode` are set.
    * Throws: errors of `ApiClient.me` (handled like a failed poll).
    */
   private async loadIdentity(): Promise<CompanyFit> {
-    const list = await this.api().me();
-    this.companies = list;
-    const fit = await this.fitCompany(list);
-    this.update({ osoba: list.find((m) => m.firma === this.config.company)?.osoba ?? null });
+    const me = await this.api().me();
+    this.me = me;
+    const fit = await this.fitCompany(me.companies);
+    const member = me.companies.find((m) => m.firma === this.config.company);
+    this.update({ osoba: member?.osoba ?? null, sub: me.sub || null, taskMode: member?.tryb ?? null });
     return fit;
   }
 
@@ -1165,7 +1393,7 @@ export class Controller {
     const only = list.length === 1 ? list[0] : undefined;
     if (!only) {
       this.ports.log?.(`company ${stale} left; choice needed among ${list.length}`);
-      this.update({ tasks: [] });
+      this.update({ ...NO_TASKS });
       this.block(companyChoiceMessage(stale));
       await this.stopFiles();
       return 'choose';
@@ -1184,14 +1412,16 @@ export class Controller {
    * `fitCompany`.
    * Expects: one of the person's companies.
    * Output: none; the company stored, access check and notification
-   * memory forgotten, tasks cleared, the old company's daemon stopped
-   * (the next poll checks access and starts it for the new one).
+   * memory forgotten, tasks and notifications cleared, the old
+   * company's daemon stopped (the next poll checks access and starts
+   * it for the new one).
    */
   private async switchCompany(member: Membership): Promise<void> {
     this.applyChoices({ company: member.firma });
     this.forgetAccess();
+    this.forgetTasks();
     clearSeen(this.ports.store);
-    this.update({ osoba: member.osoba, tasks: [] });
+    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb });
     await this.stopFiles();
   }
 
@@ -1207,7 +1437,7 @@ export class Controller {
    * Throws: `AppError('BAD_COMPANY')` for any other value.
    */
   private async setCompany(company: string): Promise<{ ok: true }> {
-    const member = this.companies?.find((m) => m.firma === company);
+    const member = this.me?.companies.find((m) => m.firma === company);
     if (!member) throw new AppError('BAD_COMPANY');
     await this.switchCompany(member);
     void this.poll();
@@ -1254,30 +1484,68 @@ export class Controller {
   }
 
   /**
-   * Takes a task and refreshes the inbox.
+   * Runs one change of a task in CDC and refreshes the inbox.
    *
-   * Call: rpc `inbox.take`.
-   * Expects: a task id.
-   * Output: `TAKEN` or `BUSY` with the owner's name.
+   * Call: `this.taskChange(id, 'zrobione', (client, task) => ...)`.
+   * Expects: a checked id of a task in the view (its `version` goes
+   * to `If-Match`); `cel` = the target state for the `ZLY_STAN` text.
+   * Output: `{ ok: true }`; the inbox is fetched again.
+   * Throws: `BLOCKED` while work is stopped; a `RefusalError` when
+   * tasks are not in CDC, the task is not in the view
+   * (`NIE_ZNALEZIONO`) or CDC refuses (dictionary code and text;
+   * `NIEAKTUALNE` also refreshes the list); `LOGIN_REQUIRED`.
    */
-  private async take(id: string): Promise<Methods['inbox.take']['result']> {
-    const r = await this.api().take(id);
+  private async taskChange(id: string, cel: string | undefined, op: (client: CdcClient, task: Task) => Promise<unknown>): Promise<{ ok: true }> {
+    await this.guarded(async () => {
+      const client = await this.cdcClient();
+      const task = this.view.tasks.find((t) => t.id === id);
+      if (!task) throw refusal('NIE_ZNALEZIONO');
+      try {
+        await op(client, task);
+      } catch (e) {
+        const failure = cdcFailure(e, cel);
+        if (failure instanceof RefusalError && failure.code === 'NIEAKTUALNE') void this.poll();
+        throw failure;
+      }
+    });
     void this.poll();
-    return r.status === 'TAKEN' ? { status: 'TAKEN' } : r;
+    return { ok: true };
   }
 
   /**
-   * Runs one change of a task and refreshes the inbox.
+   * Changes the state of a task.
    *
-   * Call: `this.change(() => api.reject(...))` from rpc handlers.
-   * Expects: an API call that validates its own input.
-   * Output: `{ ok: true }`; errors of the call propagate to the UI.
-   * Throws: also `BLOCKED` while work is stopped (see `guarded`).
+   * Call: `this.setState(id, 'zrobione', note?)`.
+   * Expects: a checked id; a note where the state needs one.
+   * Output: like `taskChange`.
    */
-  private async change(op: () => Promise<unknown>): Promise<{ ok: true }> {
-    await this.guarded(op);
-    void this.poll();
-    return { ok: true };
+  private setState(id: string, state: TaskState, note?: string): Promise<{ ok: true }> {
+    return this.taskChange(id, state, (c, t) => c.state(t.id, { state, ...(note ? { note } : {}) }, t.version));
+  }
+
+  /**
+   * "Oddaj do akceptacji": the result once, then the state.
+   *
+   * Call: rpc `task.submit` with `{ id, result?, acceptor? }`.
+   * Expects: the result text (may be empty) and optionally the `sub`
+   * of the acceptor (without one CDC picks the default).
+   * Output: like `taskChange`. A result is sent only when this text
+   * was not sent yet for an unfinished submit of the task, so a retry
+   * after a refusal (e.g. `ZLY_AKCEPTUJACY`, then a chosen person)
+   * does not add it twice; it is forgotten once the state is set.
+   * Throws: a local `ZLY_AKCEPTUJACY` for a malformed acceptor
+   * (nothing sent); otherwise like `taskChange`.
+   */
+  private submit(id: string, result: string, acceptor: string | undefined): Promise<{ ok: true }> {
+    if (acceptor !== undefined && !SUB_PATTERN.test(acceptor)) throw refusal('ZLY_AKCEPTUJACY', 'acceptor');
+    return this.taskChange(id, 'do_akceptacji', async (c, t) => {
+      if (result && this.sentResults.get(t.id) !== result) {
+        await c.addResult(t.id, { text: result });
+        this.sentResults.set(t.id, result);
+      }
+      await c.state(t.id, { state: 'do_akceptacji', ...(acceptor ? { acceptor } : {}) }, t.version);
+      this.sentResults.delete(t.id);
+    });
   }
 
   /**
@@ -1291,9 +1559,9 @@ export class Controller {
     const reviewers = field(p, 'reviewers');
     const list = Array.isArray(reviewers) ? reviewers.filter((r): r is string => typeof r === 'string') : [];
     const pr = field(p, 'pr');
-    const task = await this.api().requestReview(text(p, 'repo'), typeof pr === 'number' ? pr : NaN, list);
+    const taskId = await this.api().requestReview(text(p, 'repo'), typeof pr === 'number' ? pr : NaN, list);
     void this.poll();
-    return { taskId: task.id };
+    return { taskId };
   }
 
   /**
@@ -1319,7 +1587,7 @@ export class Controller {
    * Throws: `AppError('BAD_CHOICE')` if validation still fails.
    */
   private applyChoices(change: Partial<UserChoices>): void {
-    const check = saveChoices(this.ports.store, { company: this.config.company, workFolder: this.config.workFolder, ...change });
+    const check = saveChoices(this.ports.store, { company: this.config.company, workFolder: this.config.workFolder, ...change }, this.builtIn);
     if (!check.ok) throw new AppError('BAD_CHOICE');
     this.config = check.config;
     this.update({ workFolder: check.config.workFolder });
@@ -1348,8 +1616,8 @@ export class Controller {
    *
    * Call: rpc `task.openInClaude` (`newThread: true` forces a new one).
    * Expects: a task id; a new-session link holds only the id and the
-   * work folder; a thread comes from the last fetched inbox and must
-   * be a Claude Desktop session id.
+   * work folder; a thread comes from `watki.json` of this computer
+   * (read at each poll) and must be a Claude Desktop session id.
    * Output: `{ ok: true }` once the OS accepted the link.
    * Throws: `AppError('NO_WORK_FOLDER')` before setup is finished,
    * `AppError('BAD_TASK_ID')`, `AppError('CLAUDE_NOT_FOUND')` when no
@@ -1360,7 +1628,7 @@ export class Controller {
       await this.ports.showScreen('login');
       throw new AppError('NO_WORK_FOLDER');
     }
-    const thread = newThread ? undefined : this.view.tasks.find((t) => t.id === id)?.watek;
+    const thread = newThread ? undefined : this.view.threads[id];
     const link = thread && THREAD_PATTERN.test(thread) ? threadLink(thread) : claudeLink(id, this.config.workFolder);
     try {
       await this.ports.openUrl(link);
@@ -1418,14 +1686,61 @@ export class Controller {
 }
 
 /**
- * Count of tasks waiting for the user.
+ * Builds a local refusal of the shared dictionary.
  *
- * Call: `waitingCount(view)`.
- * Expects: a view.
- * Output: number of `nowe`/`eskalowane` tasks.
+ * Call: `throw refusal('WYMAGA_POWODU', 'note')`.
+ * Expects: a dictionary code and optionally the field it is about.
+ * Output: a `RefusalError` with the Polish text (nothing was sent).
  */
-export function waitingCount(view: InboxView): number {
-  return waitingTasks(view.tasks, view.osoba).length;
+function refusal(kod: ErrorCode, pole?: string): RefusalError {
+  return new RefusalError(kod, komunikat({ kod, ...(pole ? { pole } : {}) }));
+}
+
+/**
+ * Reads a required reason (note) param.
+ *
+ * Call: `reasonParam(params, 'reason')`.
+ * Expects: anything as params.
+ * Output: the trimmed text.
+ * Throws: a local `WYMAGA_POWODU` for a missing or blank text.
+ */
+function reasonParam(params: unknown, name: string): string {
+  const reason = text(params, name).trim();
+  if (!reason) throw refusal('WYMAGA_POWODU', name);
+  return reason;
+}
+
+/**
+ * Reads the body of "Przekaż…" / "Nie mogę".
+ *
+ * Call: `releaseBody(params)`.
+ * Expects: `to` (a `sub`) to hand over, or a `note` to give up.
+ * Output: `{ to, note? }` or `{ note }`.
+ * Throws: a local `ZLY_ADRESAT` for a malformed `to`, a local
+ * `WYMAGA_POWODU` when giving up without a reason.
+ */
+function releaseBody(params: unknown): { to?: string; note?: string } {
+  const to = optionalText(params, 'to');
+  const note = optionalText(params, 'note')?.trim();
+  if (to === undefined) return { note: reasonParam(params, 'note') };
+  if (!SUB_PATTERN.test(to)) throw refusal('ZLY_ADRESAT', 'to');
+  return note ? { to, note } : { to };
+}
+
+/**
+ * Reads the candidates of "Zmień kandydatów".
+ *
+ * Call: `candidatesParam(params)`.
+ * Expects: `candidates` = a list of `sub`s.
+ * Output: the list without repeats.
+ * Throws: a local `ZLY_ADRESAT` for an empty, too long or malformed
+ * list.
+ */
+function candidatesParam(params: unknown): string[] {
+  const v = field(params, 'candidates');
+  const ok = Array.isArray(v) && v.length > 0 && v.length <= MAX_CANDIDATES && v.every((s) => typeof s === 'string' && SUB_PATTERN.test(s));
+  if (!ok) throw refusal('ZLY_ADRESAT', 'candidates');
+  return [...new Set(v as string[])];
 }
 
 /**
@@ -1463,6 +1778,10 @@ function text(params: unknown, name: string): string {
   const v = field(params, name);
   return typeof v === 'string' ? v : '';
 }
+
+/** Methods served by `taskHandlers`. */
+type TaskMethod = 'inbox.take' | 'task.release' | 'task.setCandidates' | 'task.submit' | 'task.finish' | 'task.accept'
+  | 'task.sendBack' | 'task.cancel' | 'task.opened' | 'notifications.read';
 
 /** Methods served by `fileHandlers`. */
 type FileMethod = Extract<keyof Methods, `files.${string}` | 'task.lockFiles' | 'task.releaseFiles' | 'task.files' | 'task.focus'>;

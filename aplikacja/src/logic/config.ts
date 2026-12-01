@@ -18,6 +18,14 @@ export interface AppConfig {
   heartwoodWsUrl: string;
   /** Platforma Identity API for the access check (https; `''` = off). */
   identityUrl: string;
+  /**
+   * The one host the person's token may be sent to as CDC (`cdcUrl`
+   * from `GET /ja` must be `https` on exactly this host). Built in
+   * like the other connection values and listed in the Tauri HTTP
+   * scope; a new CDC address needs a new app release (spec §3.2).
+   * `''` = not known yet: the app makes no CDC call and says so.
+   */
+  cdcHost: string;
 }
 
 /** Built-in connection (pilot: test account, eu-central-1). */
@@ -32,12 +40,18 @@ export const DEFAULT_CONFIG: Readonly<AppConfig> = Object.freeze({
   heartwoodWsUrl: 'wss://s0ulscfugh.execute-api.eu-central-1.amazonaws.com/prod',
   // Platforma Identity API (test stage): the daemon checks access there.
   identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
+  // CDC test API (SSM `/cdc/test/api-url`, the value the server returns
+  // as `cdcUrl`): host only. Empty until CDC publishes it; set it here
+  // and in the Tauri capability scope in the same release (task 7b).
+  cdcHost: '',
 });
 
 const STORE_KEY = 'cognifly.config';
 const CLIENT_ID = /^[A-Za-z0-9]{1,128}$/;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const COMPANY = /^[a-z0-9-]{0,40}$/;
+/** A host name with an optional port (no scheme, path or credentials). */
+const CDC_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?$/;
 
 /** Result of validation: the cleaned config or the first bad field. */
 export type ConfigCheck =
@@ -53,6 +67,7 @@ export type ConfigCheck =
  * slashes, or `{ ok: false, field }` naming the first invalid field.
  * Rules: API URL must be https without credentials/query/fragment;
  * Heartwood and Identity URLs empty or likewise (https, and wss for the socket);
+ * CDC host empty or a plain host name (lowercased, optional port);
  * client id alphanumeric; region like `eu-central-1`; company
  * lowercase letters, digits and dashes (may be empty); work folder
  * empty or a safe absolute path (see `isSafeFolder`).
@@ -67,6 +82,7 @@ export function validateConfig(input: unknown): ConfigCheck {
     heartwoodUrl: trimmedField(input, 'heartwoodUrl').replace(/\/+$/, ''),
     heartwoodWsUrl: trimmedField(input, 'heartwoodWsUrl').replace(/\/+$/, ''),
     identityUrl: trimmedField(input, 'identityUrl').replace(/\/+$/, ''),
+    cdcHost: trimmedField(input, 'cdcHost').toLowerCase(),
   };
   if (!isSafeHttpsUrl(config.apiUrl)) return { ok: false, field: 'apiUrl' };
   if (!CLIENT_ID.test(config.clientId)) return { ok: false, field: 'clientId' };
@@ -76,6 +92,7 @@ export function validateConfig(input: unknown): ConfigCheck {
   if (config.heartwoodUrl && !isSafeHttpsUrl(config.heartwoodUrl)) return { ok: false, field: 'heartwoodUrl' };
   if (config.heartwoodWsUrl && !isSafeUrl(config.heartwoodWsUrl, 'wss:')) return { ok: false, field: 'heartwoodWsUrl' };
   if (config.identityUrl && !isSafeHttpsUrl(config.identityUrl)) return { ok: false, field: 'identityUrl' };
+  if (config.cdcHost && !CDC_HOST.test(config.cdcHost)) return { ok: false, field: 'cdcHost' };
   return { ok: true, config };
 }
 
@@ -142,32 +159,32 @@ export type UserChoices = Pick<AppConfig, 'company' | 'workFolder'>;
 /**
  * Loads the config: built-in connection + stored user choices.
  *
- * Call: `loadConfig(store)`.
+ * Call: `loadConfig(store)`; tests pass another built-in connection.
  * Expects: any store; invalid stored choices are ignored. Stored
  * connection values from older versions are ignored too.
  * Output: a valid config.
  */
-export function loadConfig(store: KeyValueStore): AppConfig {
+export function loadConfig(store: KeyValueStore, builtIn: Readonly<AppConfig> = DEFAULT_CONFIG): AppConfig {
   const saved = readJson(store, STORE_KEY);
   const merged = {
-    ...DEFAULT_CONFIG,
-    company: trimmedField(saved, 'company') || DEFAULT_CONFIG.company,
+    ...builtIn,
+    company: trimmedField(saved, 'company') || builtIn.company,
     workFolder: trimmedField(saved, 'workFolder'),
   };
   const check = validateConfig(merged);
-  return check.ok ? check.config : { ...DEFAULT_CONFIG };
+  return check.ok ? check.config : { ...builtIn };
 }
 
 /**
  * Validates and stores the user's choices.
  *
- * Call: `saveChoices(store, { company, workFolder })`.
- * Expects: values chosen in the app.
+ * Call: `saveChoices(store, { company, workFolder }, builtIn?)`.
+ * Expects: values chosen in the app; the built-in connection.
  * Output: the full config (built-in connection + choices), or the
  * first invalid field; only valid choices are stored.
  */
-export function saveChoices(store: KeyValueStore, choices: UserChoices): ConfigCheck {
-  const check = validateConfig({ ...DEFAULT_CONFIG, ...choices });
+export function saveChoices(store: KeyValueStore, choices: UserChoices, builtIn: Readonly<AppConfig> = DEFAULT_CONFIG): ConfigCheck {
+  const check = validateConfig({ ...builtIn, ...choices });
   if (check.ok) writeJson(store, STORE_KEY, { company: check.config.company, workFolder: check.config.workFolder });
   return check;
 }

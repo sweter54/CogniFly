@@ -346,7 +346,7 @@ export function mountFiles(call: Call): FilesScreen {
   let view: InboxView | null = null;
   const ctx: ListContext = {
     call,
-    tasks: () => (view ? lockableTasks(view.tasks, view.osoba, view.files.info.state) : []),
+    tasks: () => (view ? lockableTasks(view.tasks, view.sub, view.files.info.state) : []),
     changed: () => refresh(false),
     redraw: () => {
       drawn = '';
