@@ -5,7 +5,6 @@ import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protoc
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLogin } from './screens/login.js';
-import { mountReviewRequest } from './screens/review-request.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
@@ -91,7 +90,6 @@ async function main(): Promise<void> {
   const login = mountLogin(call, () => view.workFolder !== '');
   const inbox = mountInbox(call);
   const files = mountFiles(call);
-  mountReviewRequest(call, () => view.osoba, () => inbox.refresh());
   const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'));
 
   /**

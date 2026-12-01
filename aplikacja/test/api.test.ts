@@ -58,26 +58,11 @@ describe('ApiClient', () => {
     expect(await api.me()).toEqual({ sub: '', cdcUrl: '', companies: [] });
   });
 
-  it('people: GET /osoby with sub; requestReview: POST /recenzje returns the CDC task id', async () => {
-    const { api, calls } = setup([
+  it('people: GET /osoby with sub', async () => {
+    const { api } = setup([
       { status: 200, body: { osoby: [{ osoba: 'ania', github: 'ania-gh', sub: 'sub-ania' }, { osoba: 'michal' }, { zle: 1 }, { osoba: 'x', sub: 5 }] } },
-      { status: 200, body: { stan: 'ZGLOSZONO', zadanie: ID } },
-      { status: 409, body: { kod: 'PR_ZAMKNIETY' } },
-      { status: 200, body: { stan: 'ZGLOSZONO', zadanie: '../x' } },
     ]);
     expect(await api.people()).toEqual([{ osoba: 'ania', github: 'ania-gh', sub: 'sub-ania' }, { osoba: 'michal' }]);
-    expect(await api.requestReview('o/r', 4, ['ania'])).toBe(ID);
-    expect(calls[1]!.body).toEqual({ repo: 'o/r', pr: 4, recenzenci: ['ania'] });
-    await expect(api.requestReview('o/r', 4, ['ania'])).rejects.toEqual(new ApiError(409, 'PR_ZAMKNIETY'));
-    await expect(api.requestReview('o/r', 4, ['ania'])).rejects.toEqual(new ApiError(200, 'BAD_RESPONSE'));
-  });
-
-  it('requestReview validates locally before any request', async () => {
-    const { api, calls } = setup([]);
-    await expect(api.requestReview('zle', 4, ['ania'])).rejects.toMatchObject({ code: 'ZLE_REPO' });
-    await expect(api.requestReview('o/r', 0, ['ania'])).rejects.toMatchObject({ code: 'ZLY_PR' });
-    await expect(api.requestReview('o/r', 4, [])).rejects.toMatchObject({ code: 'ZLI_RECENZENCI' });
-    expect(calls).toHaveLength(0);
   });
 
   it('has no task routes any more (tasks come from CDC)', () => {

@@ -93,7 +93,6 @@ export interface Methods {
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
   'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
   'people.list': { params: Record<string, never>; result: { people: Person[] } };
-  'review.request': { params: { repo: string; pr: number; reviewers: string[] }; result: { taskId: string } };
   'files.get': { params: Record<string, never>; result: FilesView };
   'files.refresh': { params: Record<string, never>; result: FilesView };
   /** `path` is local, or in `space` when given (`''`/trailing `/` = folder). */

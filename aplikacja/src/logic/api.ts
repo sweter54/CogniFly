@@ -1,7 +1,7 @@
 // Client of the CogniFly HTTP API (Cognito JWT + X-Cognifly-Firma).
 // Tasks are not here: they live in CDC (`cdc-session.ts`). This client
 // serves `/ja`, `/osoby` and `/recenzje`.
-import { isRepo, TASK_ID_PATTERN, type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
+import { type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
 import type { AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
@@ -73,25 +73,6 @@ export class ApiClient {
   }
 
   /**
-   * Asks colleagues to review a PR.
-   *
-   * Call: `await api.requestReview(repo, pr, reviewers)` (`POST /recenzje`).
-   * Expects: `owner/name`, a positive PR number, 1+ person ids.
-   * Output: the id of the created "Prośba o recenzję" task (the
-   * server creates it in CDC and answers `{ zadanie: <id> }`).
-   * Throws: `ApiError(400, 'ZLE_REPO' | 'ZLY_PR' | 'ZLI_RECENZENCI')`
-   * locally; server codes (`BRAK_PR`, `PR_ZAMKNIETY`, …) otherwise.
-   */
-  async requestReview(repo: string, pr: number, reviewers: string[]): Promise<string> {
-    if (!isRepo(repo)) throw new ApiError(400, 'ZLE_REPO');
-    if (!Number.isInteger(pr) || pr < 1) throw new ApiError(400, 'ZLY_PR');
-    if (!reviewers.length) throw new ApiError(400, 'ZLI_RECENZENCI');
-    const r = await this.call('POST', '/recenzje', { repo, pr, recenzenci: reviewers });
-    if (r.status !== 200) throw apiError(r);
-    return createdTaskId(r);
-  }
-
-  /**
    * Sends an authorised request, retrying once after a 401.
    *
    * Call: `await this.call(method, path, body?)`.
@@ -120,20 +101,6 @@ export class ApiClient {
     if (this.config.company) headers['X-Cognifly-Firma'] = this.config.company;
     return requestJson(this.fetchFn, this.config.apiUrl + path, { method, headers, body });
   }
-}
-
-/**
- * Reads the id of the task a review request created.
- *
- * Call: `createdTaskId(response)`.
- * Expects: a 200 answer of `POST /recenzje`.
- * Output: `zadanie` when it is a task id.
- * Throws: `ApiError(status, 'BAD_RESPONSE')` otherwise.
- */
-function createdTaskId(r: JsonResponse): string {
-  const id = stringField(r.json, 'zadanie');
-  if (id === undefined || !TASK_ID_PATTERN.test(id)) throw new ApiError(r.status, 'BAD_RESPONSE');
-  return id;
 }
 
 /**

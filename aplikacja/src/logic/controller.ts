@@ -271,7 +271,6 @@ export class Controller {
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
       'people.list': async () => ({ people: await this.api().people() }),
-      'review.request': (p) => this.guarded(() => this.requestReview(p)),
       'session.logout': async () => {
         await this.logout();
         return { ok: true };
@@ -1565,22 +1564,6 @@ export class Controller {
       await c.state(t.id, { state: 'do_akceptacji', ...(acceptor ? { acceptor } : {}) }, t.version);
       this.sentResults.delete(t.id);
     });
-  }
-
-  /**
-   * Asks colleagues to review a PR and refreshes the inbox.
-   *
-   * Call: rpc `review.request` with `{ repo, pr, reviewers }`.
-   * Expects: values from the form (validated by `ApiClient`).
-   * Output: `{ taskId }` of the created review-request task.
-   */
-  private async requestReview(p: unknown): Promise<{ taskId: string }> {
-    const reviewers = field(p, 'reviewers');
-    const list = Array.isArray(reviewers) ? reviewers.filter((r): r is string => typeof r === 'string') : [];
-    const pr = field(p, 'pr');
-    const taskId = await this.api().requestReview(text(p, 'repo'), typeof pr === 'number' ? pr : NaN, list);
-    void this.poll();
-    return { taskId };
   }
 
   /**

@@ -142,7 +142,6 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     if (url.startsWith(CDC)) return cdc(url, init);
     if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy });
     if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
-    if (url.endsWith('/recenzje')) return refused(init) ? json(403, state.apiError) : json(200, { stan: 'ZGLOSZONO', zadanie: id(9) });
     return json(404, { kod: 'NIE_ZNALEZIONO' });
   });
   const views: InboxView[] = [];
@@ -740,13 +739,10 @@ describe('Controller', () => {
     expect(ports.showScreen).toHaveBeenLastCalledWith('login');
   });
 
-  it('review request: lists people and creates the task; bad params fail before the network', async () => {
+  it('people.list returns the company people with their sub', async () => {
     const { c } = setup({ tasks: [] });
     await c.start();
-    const h = c.handlers();
-    expect(await h['people.list']!({})).toEqual({ people: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
-    expect(await h['review.request']!({ repo: 'o/r', pr: 4, reviewers: ['ania'] })).toEqual({ taskId: id(9) });
-    await expect(h['review.request']!({ repo: 'o/r', pr: 'x', reviewers: ['ania'] })).rejects.toMatchObject({ code: 'ZLY_PR' });
+    expect(await c.handlers()['people.list']!({})).toEqual({ people: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
   });
 
   it('openInClaude returns to the local thread unless a new one is asked for', async () => {
@@ -1404,7 +1400,7 @@ describe('Controller', () => {
         ['inbox.take', { id: id(1) }], ['task.finish', { id: id(1) }], ['task.accept', { id: id(1) }],
         ['task.sendBack', { id: id(1), reason: 'x' }], ['task.release', { id: id(1), note: 'x' }], ['task.cancel', { id: id(1) }],
         ['task.release', { id: id(1), to: 'sub-ania' }], ['task.setCandidates', { id: id(1), candidates: ['sub-ania'] }],
-        ['task.submit', { id: id(1), result: 'x' }], ['review.request', { repo: 'o/r', pr: 1, reviewers: ['ania'] }],
+        ['task.submit', { id: id(1), result: 'x' }],
         ['task.openInClaude', { id: id(1) }],
       ];
       const before = vi.mocked(ports.fetch).mock.calls.length;
@@ -1488,20 +1484,6 @@ describe('Controller', () => {
       expect(state.refreshes).toBe(1);
       expect(v).toMatchObject({ offline: false, blocked: accessMessage('LICENCE_EXPIRED') });
       expect(v.tasks).toHaveLength(0);
-    });
-
-    it('an API action refused for licence refreshes the token and retries once', async () => {
-      const { c, state } = setup({ tasks: [task(1)] });
-      await c.start();
-      state.apiError = { kod: 'BRAK_LICENCJI' };
-      state.licensedToken = 'A2';
-      const review = { repo: 'o/r', pr: 1, reviewers: ['ania'] };
-      expect(await c.handlers()['review.request']!(review)).toEqual({ taskId: id(9) });
-      expect(state.refreshes).toBe(1);
-      state.licensedToken = 'nikt';
-      await expect(c.handlers()['review.request']!(review)).rejects.toMatchObject({ code: 'BRAK_LICENCJI' });
-      expect(state.refreshes).toBe(2);
-      expect(c.current().blocked).toBe(accessMessage('NO_LICENCE'));
     });
 
     it('unblocking refreshes the token before fetching the inbox', async () => {
