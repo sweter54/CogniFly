@@ -1,6 +1,6 @@
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { describe, expect, it } from 'vitest';
-import { clearSeen, loadSeen, notificationBody, pickNewNotifications, saveSeen, trayTitle, trayTooltip } from '../src/logic/notify.js';
+import { clearSeen, loadSeen, notificationBody, oneLine, pickNewNotifications, saveSeen, trayTitle, trayTooltip } from '../src/logic/notify.js';
 import { memoryStore } from '../src/logic/storage.js';
 
 const entry = (n: number, taskId?: string): CdcNotification => ({
@@ -40,6 +40,14 @@ describe('notificationBody', () => {
 
   it('falls back to a generic text', () => {
     expect(notificationBody(' \n ')).toBe('Masz nowe powiadomienie.');
+  });
+});
+
+describe('oneLine', () => {
+  it('strips_unicode_format_characters_such_as_bidi_controls', () => {
+    expect(oneLine('Plik\u202Excod.exe\u202C gotowy')).toBe('Plikxcod.exe gotowy');
+    expect(oneLine('a\u200Bb\u2066c\u2069\uFEFF d')).toBe('abc d');
+    expect(notificationBody('\u202E\u2067')).toBe('Masz nowe powiadomienie.');
   });
 });
 

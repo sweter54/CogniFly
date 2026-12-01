@@ -49,11 +49,12 @@ export function notificationBody(title: string): string {
  *
  * Call: `oneLine(text)`.
  * Expects: any string.
- * Output: control characters, line breaks and runs of whitespace
- * replaced by single spaces, trimmed.
+ * Output: Unicode format characters (`\p{Cf}`: bidi controls such as
+ * U+202E, zero-width marks) removed; control characters, line breaks and
+ * runs of whitespace replaced by single spaces; trimmed.
  */
 export function oneLine(text: string): string {
-  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  return text.replace(/\p{Cf}+/gu, '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
 }
 
 /** What the tray title reflects. */
