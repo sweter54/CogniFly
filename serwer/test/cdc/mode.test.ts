@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import { modeParameterName, retiredRoutes, taskMode } from '../../src/cdc/mode.js';
@@ -70,6 +70,27 @@ describe('taskMode', () => {
     expect(await taskMode('awaria', 60_000)).toBe('cdc');
     ssm.on(GetParameterCommand, { Name: name('nowa') }).rejects(Object.assign(new Error('x'), { name: 'AccessDeniedException' }));
     await expect(taskMode('nowa')).rejects.toThrow();
+  });
+});
+
+describe('taskMode back-off after an SSM failure', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  test('a stale value is kept but SSM is asked again only after 5 s, then the new value wins', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    setParam('wolno', 'przerwa');
+    expect(await taskMode('wolno')).toBe('przerwa');
+    ssm.on(GetParameterCommand, { Name: name('wolno') }).rejects(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
+    vi.advanceTimersByTime(31_000);
+    expect(await taskMode('wolno')).toBe('przerwa'); // stale, SSM failed (call 2)
+    vi.advanceTimersByTime(4_000);
+    expect(await taskMode('wolno')).toBe('przerwa'); // within the back-off: no SSM call
+    expect(ssm.commandCalls(GetParameterCommand)).toHaveLength(2);
+    setParam('wolno', 'cdc');
+    vi.advanceTimersByTime(1_001);
+    expect(await taskMode('wolno')).toBe('cdc'); // back-off over: read again
+    expect(ssm.commandCalls(GetParameterCommand)).toHaveLength(3);
   });
 });
 

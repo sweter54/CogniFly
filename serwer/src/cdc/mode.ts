@@ -24,6 +24,9 @@ export const retiredRoutes: readonly string[] = [
 /** How long a read value is trusted (ms); an older entry is read again. */
 const CACHE_MS = 30_000;
 
+/** After a failed SSM read, how long a stale value is used before trying again (ms). */
+const RETRY_MS = 5_000;
+
 /** A company id that is one safe SSM path segment. */
 const SAFE_SEGMENT = /^[A-Za-z0-9_.-]{1,64}$/;
 
@@ -82,7 +85,8 @@ export function modeParameterName(etap: string, firma: string): string | null {
  * next call. A missing parameter, a bad value, an unsafe company id or
  * no `COGNIFLY_ETAP` give `stare` (no flag, old behaviour).
  * Throws: on another SSM error when nothing is known for the company;
- * with an older value known, that value is kept instead.
+ * with an older value known, that value is kept instead and SSM is asked
+ * again only after 5 s (not on every request).
  */
 export async function taskMode(firma: string, now: number = Date.now()): Promise<TaskMode> {
   const name = modeParameterName(process.env.COGNIFLY_ETAP ?? '', firma);
@@ -94,7 +98,8 @@ export async function taskMode(firma: string, now: number = Date.now()): Promise
     cache.set(firma, { mode, at: now });
     return mode;
   } catch (e) {
-    if (known) return known.mode;
-    throw e;
+    if (!known) throw e;
+    cache.set(firma, { mode: known.mode, at: now - CACHE_MS + RETRY_MS });
+    return known.mode;
   }
 }
