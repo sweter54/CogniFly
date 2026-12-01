@@ -277,8 +277,9 @@ async function send(repo, pr) {
  * Call: `await handBack(draft)`.
  * Expects: a draft with `task` and the PR author's GitHub login.
  * Output: `{stan: 'OK', nastepnyKrok: {zwolnij: {zadanie, osoba, sub}}}`
- * for the person of the company whose `github` login matches (case
- * ignored) and who has a `sub`; `{stan: 'BRAK_OSOBY'}` otherwise; the
+ * for the one person of the company whose `github` login matches (case
+ * ignored) and who has a `sub`; `{stan: 'BRAK_OSOBY'}` otherwise (also
+ * when several people match: never guess); the
  * CLI's error state when `osoby` fails. Nothing is changed here: the
  * model releases the task with the gateway (`zadania_zwolnij`, `to` =
  * `sub`) after the human agrees.
@@ -287,7 +288,8 @@ async function handBack(d) {
   const people = await cognifly(['osoby']);
   if (people.stan !== 'OK') return people;
   const login = String(d.author).toLowerCase();
-  const person = (people.osoby ?? []).find((o) => typeof o.github === 'string' && o.github.toLowerCase() === login);
+  const matches = (people.osoby ?? []).filter((o) => typeof o.github === 'string' && o.github.toLowerCase() === login);
+  const person = matches.length === 1 ? matches[0] : undefined; // none or ambiguous: ask the human
   if (!person || typeof person.sub !== 'string' || !person.sub) return { stan: 'BRAK_OSOBY' };
   return { stan: 'OK', nastepnyKrok: { zwolnij: { zadanie: d.task, osoba: person.osoba, sub: person.sub } } };
 }

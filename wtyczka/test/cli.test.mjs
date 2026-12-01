@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync,
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wczytajKonfiguracje } from '../cli/lib/api.mjs';
+import { rememberThread } from '../cli/lib/threads.mjs';
 import { fakeServer, freshCli, makeCert, task } from './helpers/fakes.mjs';
 
 const TOK = { access: 'ACCESS-TOKEN-AAA', id: 'ID-TOKEN-BBB', refresh: 'REFRESH-TOKEN-CCC', access2: 'ACCESS-TOKEN-NEW' };
@@ -762,6 +763,53 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(e.json.autozapis.tekst).toMatch(/\[ucięto\]$/);
     expect(e.json.wyniki).toHaveLength(5);
     expect(e.json.obcieto).toEqual(['historia', 'autozapis']);
+  });
+
+  it('package_is_cut_last_results_go_before_it', async () => {
+    const wyniki = Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, text: 'w'.repeat(8_000) }));
+    const pakiet = 'P'.repeat(3_000);
+    zadanie({ wyniki, pakiet: kontekstOk(pakiet) });
+    const r = await cli(['zadanie', ID]);
+    expect(r.out.trim().length).toBeLessThanOrEqual(30_000);
+    expect(r.json.pakiet.tekst).toBe(pakiet);
+    expect(r.json.wyniki.map((w) => w.id)).toEqual(['r2', 'r3', 'r4']);
+    expect(r.json.obcieto).toEqual(['wyniki']);
+  });
+
+  it('task description and event text are cut last so the output always fits', async () => {
+    const evt = `evt_${'b2'.repeat(12)}`;
+    trasy[`API GET /zdarzenia/${evt}`] = () => ({ status: 200, body: { id: evt, czas: 't', typ: 'x', zrodlo: 'github', opis: 'E'.repeat(5_000), podmiot: {}, wymagaPracy: false } });
+    const wyniki = Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, text: 'w'.repeat(2_000) }));
+    zadanie({ t: task({ description: 'D'.repeat(31_000), sourceKey: `github:x:${evt}` }), wyniki, pakiet: kontekstOk('P'.repeat(500)) });
+    const r = await cli(['zadanie', ID]);
+    expect(r.out.trim().length).toBeLessThanOrEqual(30_000);
+    expect(r.json.zadanie.description).toMatch(/^D+\n\[ucięto\]$/);
+    expect(r.json.obcieto).toEqual(expect.arrayContaining(['wyniki', 'pakiet', 'opis_zadania']));
+    expect(r.json.zadanie.id).toBe(ID);
+  });
+
+  it('thread file: a write by another process between read and rename survives', () => {
+    const W2 = 'local_2fb5034c-8723-4c40-85c5-981eca105464';
+    const inny = { firma1: { zad_eeeeeeeeeeee: { sesja: W2, czas: 't' } }, firma2: { zad_ffffffffffff: { sesja: W2, czas: 't' } } };
+    const stan = rememberThread(kat, 'firma1', ID, { CLAUDE_CODE_HOST_SESSION_ID: W }, new Date(), {
+      afterFirstRead: () => writeFileSync(watkiPlik(), JSON.stringify(inny), { mode: 0o600 }),
+    });
+    expect(stan).toBe('ZAPISANO');
+    const w = JSON.parse(readFileSync(watkiPlik(), 'utf8'));
+    expect(w.firma2).toEqual(inny.firma2);
+    expect(w.firma1.zad_eeeeeeeeeeee).toEqual(inny.firma1.zad_eeeeeeeeeeee);
+    expect(w.firma1[ID].sesja).toBe(W);
+    expect(statSync(watkiPlik()).mode & 0o777).toBe(0o600);
+    expect(readdirSync(kat).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    // a symlink swapped in meanwhile is refused and the temp file removed
+    const cel = join(tmp, 'cel2.json');
+    writeFileSync(cel, '{}');
+    const zSymlinkiem = rememberThread(kat, 'firma1', ID, { CLAUDE_CODE_HOST_SESSION_ID: W }, new Date(), {
+      afterFirstRead: () => { rmSync(watkiPlik()); symlinkSync(cel, watkiPlik()); },
+    });
+    expect(zSymlinkiem).toBe('ODMOWA');
+    expect(readFileSync(cel, 'utf8')).toBe('{}');
+    expect(readdirSync(kat).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
   it('zadanie_continues_when_package_fetch_fails_or_missing', async () => {

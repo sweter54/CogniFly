@@ -654,19 +654,47 @@ function summaryLine(c) {
 }
 
 // cli/lib/threads.mjs
+import { closeSync as closeSync2, constants as constants2, openSync as openSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join2 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var THREADS_FILE = "watki.json";
 var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function readThreads(kat) {
   const all = czytaj(kat, THREADS_FILE);
   return isPlain(all) ? all : {};
 }
-function rememberThread(kat, firma, taskId, env, now = /* @__PURE__ */ new Date()) {
+function withEntry(all, firma, taskId, entry) {
+  const company = isPlain(all[firma]) ? all[firma] : {};
+  return { ...all, [firma]: { ...company, [taskId]: entry } };
+}
+function writeMerged(kat, merge, hooks = {}) {
+  przygotujKatalog(kat);
+  const first = readThreads(kat);
+  hooks.afterFirstRead?.();
+  const tmp = join2(kat, `.${THREADS_FILE}.${randomBytes2(6).toString("hex")}.tmp`);
+  const fd = openSync2(tmp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL, 384);
+  try {
+    try {
+      writeFileSync2(fd, JSON.stringify(merge(first)));
+    } finally {
+      closeSync2(fd);
+    }
+    const fresh = readThreads(kat);
+    if (JSON.stringify(fresh) !== JSON.stringify(first)) writeFileSync2(tmp, JSON.stringify(merge(fresh)));
+    renameSync2(tmp, join2(kat, THREADS_FILE));
+  } catch (e) {
+    try {
+      unlinkSync2(tmp);
+    } catch {
+    }
+    throw e;
+  }
+}
+function rememberThread(kat, firma, taskId, env, now = /* @__PURE__ */ new Date(), hooks = {}) {
   const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;
   if (typeof sesja !== "string" || !THREAD_PATTERN.test(sesja)) return "NIEZNANY";
   try {
-    const all = readThreads(kat);
-    const company = isPlain(all[firma]) ? all[firma] : {};
-    zapisz(kat, THREADS_FILE, { ...all, [firma]: { ...company, [taskId]: { sesja, czas: now.toISOString() } } });
+    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString() }), hooks);
     return "ZAPISANO";
   } catch (e) {
     return e instanceof Stan ? e.stan : "BLAD";
@@ -770,15 +798,18 @@ async function contextOf(client, id, slot, events, missing, name) {
   return entry ? { ...entry, starszy: changedSince(events, entry.zapisano) } : null;
 }
 var size = (v) => JSON.stringify(v).length;
-function shrinkText(out, key, max) {
-  const entry = out[key];
-  if (!entry) return;
-  const MARK = "\n[uci\u0119to]";
-  while (size(out) > max && entry.tekst.length > 0) {
-    const keep = Math.max(0, entry.tekst.length - (size(out) - max) - MARK.length - 16);
-    entry.tekst = keep > 0 ? entry.tekst.slice(0, keep) + MARK : "";
+var CUT_MARK = "\n[uci\u0119to]";
+function shrinkField(out, holder, field, max) {
+  if (!holder || typeof holder[field] !== "string") return false;
+  while (size(out) > max && holder[field].length > 0) {
+    const keep = Math.max(0, holder[field].length - (size(out) - max) - CUT_MARK.length - 16);
+    holder[field] = keep > 0 ? holder[field].slice(0, keep) + CUT_MARK : "";
   }
-  if (entry.tekst === "" && size(out) > max) out[key] = null;
+  return true;
+}
+function shrinkSlot(out, key, max) {
+  if (!shrinkField(out, out[key], "tekst", max)) return;
+  if (out[key].tekst === "" && size(out) > max) out[key] = null;
 }
 function capOutput(out, max = MAX_OUTPUT_CHARS) {
   const cut = /* @__PURE__ */ new Set();
@@ -786,21 +817,28 @@ function capOutput(out, max = MAX_OUTPUT_CHARS) {
     cut.add(name);
     out.obcieto = [...cut];
   };
-  while (size(out) > max && out.historia.length) {
+  const over = () => size(out) > max;
+  while (over() && out.historia.length) {
     out.historia.shift();
     note("historia");
   }
-  if (size(out) > max && out.autozapis) {
+  if (over() && out.autozapis) {
     note("autozapis");
-    shrinkText(out, "autozapis", max);
+    shrinkSlot(out, "autozapis", max);
   }
-  if (size(out) > max && out.pakiet) {
-    note("pakiet");
-    shrinkText(out, "pakiet", max);
-  }
-  while (size(out) > max && out.wyniki.length) {
+  while (over() && out.wyniki.length) {
     out.wyniki.shift();
     note("wyniki");
+  }
+  if (over() && out.pakiet) {
+    note("pakiet");
+    shrinkSlot(out, "pakiet", max);
+  }
+  if (over() && shrinkField(out, out.zadanie, "description", max)) note("opis_zadania");
+  if (over() && shrinkField(out, out.zdarzenie, "opis", max)) note("zdarzenie");
+  if (over() && out.zdarzenie) {
+    out.zdarzenie = null;
+    note("zdarzenie");
   }
   return out;
 }

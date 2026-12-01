@@ -189,5 +189,10 @@ describe('cr.mjs', () => {
       osoby = [{ osoba: 'ola', github: 'ola-gh', sub: 'sub-oli' }, { osoba: 'ania', github: 'ania' }];
       expect((await review('--zmiany')).cognifly).toEqual({ stan: 'BRAK_OSOBY' });
     });
+
+    it('cr_ambiguous_github_login_returns_brak_osoby', async () => {
+      osoby = [{ osoba: 'ania', github: 'ania', sub: 'sub-ani' }, { osoba: 'ania2', github: 'ANIA', sub: 'sub-ani2' }];
+      expect((await review('--zmiany')).cognifly).toEqual({ stan: 'BRAK_OSOBY' });
+    });
   });
 });

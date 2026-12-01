@@ -207,23 +207,36 @@ async function contextOf(client, id, slot, events, missing, name) {
  */
 const size = (v) => JSON.stringify(v).length;
 
+/** Marker left at the end of a shortened text. */
+const CUT_MARK = '\n[ucięto]';
+
 /**
- * Shortens a context text until the output fits.
+ * Shortens one text field from its end until the output fits.
  *
- * Call: `shrinkText(out, 'autozapis', max)`.
- * Expects: an output whose `out[key]` may hold `{tekst}`.
- * Output: none; the text is cut from the end (marked `[ucięto]`), or
- * the slot set to null when nothing of it can stay.
+ * Call: `shrinkField(out, out.zadanie, 'description', max)`.
+ * Expects: the whole output (for its size) and the object holding
+ * the field.
+ * Output: true when the field was a string (it is now cut and marked
+ * `[ucięto]`, or '' when nothing of it can stay), else false.
  */
-function shrinkText(out, key, max) {
-  const entry = out[key];
-  if (!entry) return;
-  const MARK = '\n[ucięto]';
-  while (size(out) > max && entry.tekst.length > 0) {
-    const keep = Math.max(0, entry.tekst.length - (size(out) - max) - MARK.length - 16);
-    entry.tekst = keep > 0 ? entry.tekst.slice(0, keep) + MARK : '';
+function shrinkField(out, holder, field, max) {
+  if (!holder || typeof holder[field] !== 'string') return false;
+  while (size(out) > max && holder[field].length > 0) {
+    const keep = Math.max(0, holder[field].length - (size(out) - max) - CUT_MARK.length - 16);
+    holder[field] = keep > 0 ? holder[field].slice(0, keep) + CUT_MARK : '';
   }
-  if (entry.tekst === '' && size(out) > max) out[key] = null;
+  return true;
+}
+
+/**
+ * Shortens a context slot's text; drops the slot when it is emptied
+ * and the output still does not fit.
+ *
+ * Call: `shrinkSlot(out, 'autozapis', max)`.
+ */
+function shrinkSlot(out, key, max) {
+  if (!shrinkField(out, out[key], 'tekst', max)) return;
+  if (out[key].tekst === '' && size(out) > max) out[key] = null;
 }
 
 /**
@@ -231,17 +244,23 @@ function shrinkText(out, key, max) {
  *
  * Call: `capOutput(out)`.
  * Expects: the output of `taskDetails` before printing.
- * Output: the same object, cut in this order: history (oldest first),
- * autosave text, package text, results (oldest first); the cut parts
- * are listed in `obcieto`.
+ * Output: the same object, at most `max` characters, cut in this
+ * order: history (oldest first), autosave text, results (oldest
+ * first), package text (last of the work context), then the task
+ * `description` and the event `opis` (event dropped if still too
+ * long). Cut parts are listed in `obcieto`.
  */
 export function capOutput(out, max = MAX_OUTPUT_CHARS) {
   const cut = new Set();
   const note = (name) => { cut.add(name); out.obcieto = [...cut]; };
-  while (size(out) > max && out.historia.length) { out.historia.shift(); note('historia'); }
-  if (size(out) > max && out.autozapis) { note('autozapis'); shrinkText(out, 'autozapis', max); }
-  if (size(out) > max && out.pakiet) { note('pakiet'); shrinkText(out, 'pakiet', max); }
-  while (size(out) > max && out.wyniki.length) { out.wyniki.shift(); note('wyniki'); }
+  const over = () => size(out) > max;
+  while (over() && out.historia.length) { out.historia.shift(); note('historia'); }
+  if (over() && out.autozapis) { note('autozapis'); shrinkSlot(out, 'autozapis', max); }
+  while (over() && out.wyniki.length) { out.wyniki.shift(); note('wyniki'); }
+  if (over() && out.pakiet) { note('pakiet'); shrinkSlot(out, 'pakiet', max); }
+  if (over() && shrinkField(out, out.zadanie, 'description', max)) note('opis_zadania');
+  if (over() && shrinkField(out, out.zdarzenie, 'opis', max)) note('zdarzenie');
+  if (over() && out.zdarzenie) { out.zdarzenie = null; note('zdarzenie'); }
   return out;
 }
 
