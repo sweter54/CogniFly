@@ -35,7 +35,7 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 ---
 
-### Zadanie 1: sekcje panelu bocznego (czysta logika)
+### Task 1: sekcje panelu bocznego (czysta logika)
 
 **Pliki:**
 - Create: `aplikacja/src/logic/sections.ts`
@@ -72,7 +72,7 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 ---
 
-### Zadanie 2: tryby okna i szerokości paneli (czysta logika)
+### Task 2: tryby okna i szerokości paneli (czysta logika)
 
 **Pliki:**
 - Create: `aplikacja/src/logic/layout.ts`
@@ -100,7 +100,7 @@ Wejścia i warunki, które specyfikacja zakłada, a żadne zadanie nie sprawdza 
 
 ---
 
-### Zadanie 3: szkielet układu (trzy panele, lista, szczegóły ze starą kartą)
+### Task 3: szkielet układu (trzy panele, lista, szczegóły ze starą kartą)
 
 Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazują dotychczasową kartę (z jej akcjami i formularzami). Akcje i dialogi przebudowuje Zadanie 4.
 
@@ -126,7 +126,7 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 
 ---
 
-### Zadanie 4: akcje jako lista z opisami i formularze w oknach dialogowych
+### Task 4: akcje jako lista z opisami i formularze w oknach dialogowych
 
 **Pliki:**
 - Create: `aplikacja/src/logic/action-info.ts`, `aplikacja/test/action-info.test.ts`
@@ -152,7 +152,7 @@ Po tym zadaniu aplikacja działa w nowym układzie, a szczegóły zadania pokazu
 
 ---
 
-### Zadanie 5: prośba o code review w dialogu (bez sekcji GitHuba)
+### Task 5: prośba o code review w dialogu (bez sekcji GitHuba)
 
 GitHub nie jest odpowiedzialnością CogniFly, więc nie ma sekcji ani grupowania. Przycisk „Poproś o code review” zostaje tymczasowo (do czasu konektora), ale w nowym układzie jako dialog w górnym pasku.
 
@@ -171,7 +171,7 @@ GitHub nie jest odpowiedzialnością CogniFly, więc nie ma sekcji ani grupowani
 
 ---
 
-### Zadanie 6: rozdzielacze, nakładka paska bocznego i tryb jednego panelu
+### Task 6: rozdzielacze, nakładka paska bocznego i tryb jednego panelu
 
 **Pliki:**
 - Modify: `aplikacja/src/windows/main.ts` (lub nowy `aplikacja/src/windows/layout-controls.ts`, jeśli `main.ts` przekroczy ok. 200 linii), `aplikacja/main.html`, `aplikacja/src/style.css`
@@ -192,7 +192,7 @@ GitHub nie jest odpowiedzialnością CogniFly, więc nie ma sekcji ani grupowani
 
 ---
 
-### Zadanie 7: sprawdzian końcowy
+### Task 7: sprawdzian końcowy
 
 **Pliki:**
 - Modify: `docs/superpowers/specs/2026-12-01-cognifly-okno-aplikacji-design.md` (tylko dopisek „Odbiór” na końcu, jeśli sprawdzian wykaże odstępstwa)
