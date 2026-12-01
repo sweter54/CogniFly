@@ -264,6 +264,16 @@ describe('stos CogniFly', () => {
     }
   });
 
+  test('webhook_may_write_the_event_history_before_publishing_to_the_bus', () => {
+    // wejscie/github.ts records every event (zapiszZdarzenie, oznaczOpublikowane) before PutEvents.
+    const [, p] = zasoby('AWS::IAM::Policy').find(([id]) => id.includes('Webhook'))!;
+    const akcje = (p.Properties.PolicyDocument.Statement as any[]).flatMap((s) => ([] as string[]).concat(s.Action));
+    expect(akcje).toContain('dynamodb:PutItem');
+    expect(akcje).toContain('dynamodb:UpdateItem');
+    const zapis = (p.Properties.PolicyDocument.Statement as any[]).find((s) => ([] as string[]).concat(s.Action).includes('dynamodb:PutItem'))!;
+    expect(JSON.stringify(zapis.Resource)).toContain('Tabela');
+  });
+
   test('każda trasa obsługiwana przez Lambdę API istnieje w API Gateway z JWT', () => {
     const zrodlo = readFileSync(new URL('../../serwer/src/api/index.ts', import.meta.url), 'utf8');
     const klucze = [...zrodlo.matchAll(/'((?:GET|POST) \/[^']+)'/g)].map((m) => m[1]);

@@ -338,7 +338,8 @@ export class StosCogniFly extends Stack {
     szyna.grantPutEventsTo(webhook);
     webhook.addToRolePolicy(odczytSekretow('github')); // sekret podpisu cognifly-test/github/<firma>
 
-    for (const f of [przetwarzanie, eskalacja, api, dostarczenia]) tabela.grantReadWriteData(f);
+    // The webhook records each event in the history before it publishes to the bus (wejscie/github.ts).
+    for (const f of [webhook, przetwarzanie, eskalacja, api, dostarczenia]) tabela.grantReadWriteData(f);
     // Token GitHuba tylko do odczytu per firma: cognifly-test/github-odczyt/<firma> (wartość wpisuje admin).
     for (const f of [api, dostarczenia]) f.addToRolePolicy(odczytSekretow('github-odczyt'));
     for (const f of [przetwarzanie, eskalacja]) {
