@@ -6,7 +6,10 @@ import { claimsFor } from './claims.js';
 const flagi = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../src/cdc/mode.js', async (orig) => ({
   ...(await orig<typeof import('../../src/cdc/mode.js')>()),
-  taskMode: async (firma: string) => (flagi.get(firma) ?? 'stare'),
+  taskMode: async (firma: string) => {
+    if (flagi.get(firma) === 'AWARIA') throw new Error('SSM niedostępne');
+    return flagi.get(firma) ?? 'stare';
+  },
 }));
 
 const { handler } = await import('../../src/api/index.js');
@@ -50,6 +53,24 @@ describe('GET /ja', () => {
     flagi.set('pilot', 'cdc');
     const r = await ja();
     expect(r.body.firmy.map((f: any) => [f.firma, f.tryb])).toEqual([['druga', 'stare'], ['pilot', 'cdc']]);
+  });
+
+  test('ja_returns_200_with_tryb_stare_when_ssm_fails_for_a_firm', async () => {
+    process.env.CDC_URL = 'https://cdc.example.test';
+    flagi.set('pilot', 'cdc');
+    flagi.set('druga', 'AWARIA'); // the fake SSM rejects for this company only
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await ja();
+    expect(r).toEqual({
+      status: 200,
+      body: {
+        sub: 'sub-michal', cdcUrl: 'https://cdc.example.test',
+        firmy: [{ firma: 'druga', osoba: 'michal-d', tryb: 'stare' }, { firma: 'pilot', osoba: 'michal', tryb: 'cdc' }],
+      },
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(log.mock.calls)).toContain('druga');
+    log.mockRestore();
   });
 
   test('cdcUrl is an empty string when CDC_URL is not set; firma and osoba stay as before', async () => {
