@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyRows, type Licence } from '../src/logic/company-rows.js';
+import { companyRows, statusText, type CompanyRow, type Licence } from '../src/logic/company-rows.js';
 import type { Membership } from '../src/logic/api.js';
 
 const m = (firma: string, tryb: Membership['tryb']): Membership => ({ firma, osoba: `${firma}-osoba`, tryb });
@@ -55,5 +55,26 @@ describe('companyRows', () => {
   it('carries_the_person_id_and_leaves_names_untouched', () => {
     const [row] = companyRows([{ firma: '<b>x</b>&', osoba: 'o<i>', tryb: 'cdc' }], '<b>x</b>&', { '<b>x</b>&': ACTIVE }, 'ok');
     expect(row).toMatchObject({ firma: '<b>x</b>&', osoba: 'o<i>', active: true, ready: true });
+  });
+});
+
+describe('statusText', () => {
+  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', osoba: 'o', active: false, ready: true, reason: '', link: '', ...over });
+
+  it('an_active_ready_row_says_the_state_of_the_link', () => {
+    expect(statusText(row({ active: true, link: 'ok' }))).toBe('aktywna · połączona');
+    expect(statusText(row({ active: true, link: 'brak' }))).toBe('aktywna · brak połączenia');
+    expect(statusText(row({ active: true, link: 'odmowa' }))).toBe('aktywna · odmowa');
+    expect(statusText(row({ active: true, link: 'sprawdzam' }))).toBe('aktywna · sprawdzam połączenie…');
+  });
+
+  it('an_active_row_that_is_not_ready_adds_the_reason', () => {
+    expect(statusText(row({ active: true, ready: false, reason: 'zadania tej firmy jeszcze nie przeszły do CDC', link: 'odmowa' })))
+      .toBe('aktywna · odmowa — zadania tej firmy jeszcze nie przeszły do CDC');
+  });
+
+  it('an_inactive_row_is_ready_or_says_why_not', () => {
+    expect(statusText(row({}))).toBe('gotowa');
+    expect(statusText(row({ ready: false, reason: 'firma nie ma licencji na CogniFly.' }))).toBe('firma nie ma licencji na CogniFly.');
   });
 });

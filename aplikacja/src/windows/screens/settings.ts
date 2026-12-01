@@ -1,5 +1,5 @@
-// Settings screen: who I am (from the server), my company (choice only
-// when I belong to several), the work folder and "change account".
+// Settings screen: who I am (from the server), the work folder and
+// "change account" (the company list is drawn by the main window).
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import { byId, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
@@ -28,24 +28,6 @@ function renderAccount(account: Account): void {
 }
 
 /**
- * Renders the company: plain text for one, a select for several.
- *
- * Call: `renderCompany(account)`.
- * Expects: `#company-name` and `#company-select` in the markup.
- * Output: none.
- */
-function renderCompany(account: Account): void {
-  const name = byId('company-name');
-  const select = byId<HTMLSelectElement>('company-select');
-  const many = account.companies.length > 1;
-  name.hidden = many;
-  select.hidden = !many;
-  name.textContent = account.company;
-  select.replaceChildren(...account.companies.map((m) => new Option(`${m.firma} (${m.osoba})`, m.firma)));
-  select.value = account.company;
-}
-
-/**
  * Picks a folder and saves it at once.
  *
  * Call: `await changeFolder(call, shown)` on "Wybierz…".
@@ -65,22 +47,6 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<void> {
 }
 
 /**
- * Switches the company.
- *
- * Call: `await changeCompany(call, company)` on select change.
- * Expects: a company from the list.
- * Output: none; shows the outcome.
- */
-async function changeCompany(call: Call, company: string): Promise<void> {
-  try {
-    await call('config.setCompany', { company });
-    setStatus(`Przełączono na firmę ${company}.`, 'ok');
-  } catch (e) {
-    setStatus(messageFor(e), 'error');
-  }
-}
-
-/**
  * Wires the settings screen.
  *
  * Call: `mountSettings(call, back)` once; `back` leaves the screen.
@@ -90,9 +56,6 @@ async function changeCompany(call: Call, company: string): Promise<void> {
 export function mountSettings(call: Call, back: () => void): SettingsScreen {
   const folder = byId('work-folder');
   byId('pick-folder').addEventListener('click', () => void changeFolder(call, folder));
-  byId<HTMLSelectElement>('company-select').addEventListener('change', (ev) => {
-    void changeCompany(call, (ev.target as HTMLSelectElement).value);
-  });
   byId('change-account').addEventListener('click', () => {
     call('session.logout', {}).catch((e) => setStatus(messageFor(e), 'error'));
   });
@@ -101,7 +64,6 @@ export function mountSettings(call: Call, back: () => void): SettingsScreen {
     async load() {
       const account = await call('account.get', {});
       renderAccount(account);
-      renderCompany(account);
     },
     showFolder(path) {
       setPath(folder, path);

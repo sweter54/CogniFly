@@ -212,3 +212,14 @@ body[data-screen="login"] #app > main { grid-column: 1; }
 .task .description { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
 .task .description:empty { display: none; }
 body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
+
+/* company list (settings and the no-link panel) */
+.company-list { width: 100%; text-align: left; }
+.companies { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.companies li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.companies li[data-active="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.companies li[data-ready="false"] .company-status { color: var(--muted); }
+.companies .company-name { overflow-wrap: anywhere; }
+.companies .company-person { grid-column: 1; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.companies .company-status { grid-column: 1; font-size: .85rem; overflow-wrap: anywhere; }
+.companies li button { grid-column: 2; grid-row: 1 / span 3; padding: 4px 12px; font-size: .85rem; }

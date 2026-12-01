@@ -40,9 +40,10 @@
         <img class="logo" src="/logo.png" alt="" width="72" height="72" />
         <h1>CogniFly</h1>
         <p id="nolink-text" role="status"></p>
+        <div id="nolink-companies" class="company-list"></div>
         <div class="actions">
           <button type="button" id="nolink-retry">Spróbuj ponownie</button>
-          <button type="button" id="nolink-settings" class="secondary">Zmień firmę</button>
+          <button type="button" id="nolink-settings" class="secondary">Ustawienia</button>
         </div>
       </section>
 
@@ -207,10 +208,11 @@
         <dl class="facts">
           <dt>E-mail</dt><dd id="account-email"></dd>
           <dt>Identyfikator</dt><dd id="account-id"></dd>
-          <dt>Firma</dt>
-          <dd><span id="company-name"></span><select id="company-select" aria-label="Firma" hidden></select></dd>
         </dl>
         <div class="actions start"><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
+        <h2>Firmy</h2>
+        <div id="company-list" class="company-list"></div>
+        <div class="actions start"><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <h2>Folder pracy</h2>
         <p class="hint">Tu CogniFly i Claude trzymają pliki zadań; tu otwiera się sesja „Pracuj w Claude”.</p>
         <div class="folder-row">

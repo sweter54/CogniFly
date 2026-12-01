@@ -2,6 +2,7 @@
 // inbox, the files and the settings. Switches screens on tray /
 // notification requests and keeps the header in sync with the session.
 import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protocol.js';
+import { renderCompanyList } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
@@ -9,7 +10,8 @@ import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
-import { linkState } from '../logic/link-state.js';
+import { companyRows } from '../logic/company-rows.js';
+import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
 import { byId, connect, messageFor, setStatus } from './ui.js';
@@ -112,6 +114,43 @@ async function main(): Promise<void> {
     byId('screen-nolink').hidden = !panel;
     byId('nolink-text').textContent = link.message;
     byId('screen-inbox').hidden = current !== 'inbox' || panel;
+    renderCompanies();
+  }
+
+  /**
+   * Draws the company list in the settings screen and the no-link panel.
+   * Call: from `renderChrome`. Expects: nothing.
+   * Output: none; rows come from the view (`companyRows`).
+   */
+  function renderCompanies(): void {
+    const rows = companyRows(view.companies, view.company, view.licences, linkStatus(view));
+    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
+    const checking = Object.values(view.licences).some((l) => l.state === 'pending');
+    byId<HTMLButtonElement>('company-refresh').disabled = checking;
+    byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';
+  }
+
+  /**
+   * Asks the background window to check the licences (cached unless forced).
+   * Call: `checkCompanies(force)`. Expects: nothing.
+   * Output: none; results arrive in the view.
+   */
+  function checkCompanies(force: boolean): void {
+    call('company.status', { force }).catch((e) => setStatus(messageFor(e), 'error'));
+  }
+
+  /**
+   * Switches to a ready company.
+   * Call: `await choose(firma)`. Expects: a company of the list.
+   * Output: none; shows the outcome, the view follows.
+   */
+  async function choose(firma: string): Promise<void> {
+    try {
+      await call('config.setCompany', { company: firma });
+      setStatus(`Przełączono na firmę ${firma}.`, 'ok');
+    } catch (e) {
+      setStatus(messageFor(e), 'error');
+    }
   }
 
   /**
@@ -135,6 +174,7 @@ async function main(): Promise<void> {
       showLogoutReason(view);
     } else if (current === 'login' && !view.workFolder) login.showFolder();
     renderChrome();
+    if (current === 'settings' || (current === 'inbox' && linkState(view).down)) checkCompanies(false);
   }
 
   /**
@@ -177,7 +217,9 @@ async function main(): Promise<void> {
   window.addEventListener('focus', () => {
     if (current === 'inbox') inbox.refresh();
   });
+  byId('company-refresh').addEventListener('click', () => checkCompanies(true));
   byId('nolink-retry').addEventListener('click', () => {
+    checkCompanies(true);
     setStatus('Sprawdzam połączenie…');
     call('inbox.refresh', {}).then((next) => { setStatus(''); apply(next as InboxView); }).catch((e) => setStatus(messageFor(e), 'error'));
   });

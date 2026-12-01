@@ -70,3 +70,22 @@ export function companyRows(
       return { firma: m.firma, osoba: m.osoba, active: isActive, ready: reason === '', reason, link: isActive ? link : '' };
     });
 }
+
+/** Polish text of the state of the link. */
+const LINK_TEXTS: Record<Exclude<LinkStatus, ''>, string> = {
+  sprawdzam: 'sprawdzam połączenie…', ok: 'połączona', brak: 'brak połączenia', odmowa: 'odmowa',
+};
+
+/**
+ * Status text of a row.
+ *
+ * Call: `statusText(row)`.
+ * Expects: a row of `companyRows`.
+ * Output: the active company: `aktywna · <link>`, with ` — <reason>` when it
+ * is not ready; another company: `gotowa` or its reason.
+ */
+export function statusText(row: CompanyRow): string {
+  if (!row.active) return row.ready ? 'gotowa' : row.reason;
+  const link = row.link === '' ? '' : ` · ${LINK_TEXTS[row.link]}`;
+  return `aktywna${link}${row.ready ? '' : ` — ${row.reason}`}`;
+}
