@@ -100,8 +100,10 @@ async function importedPr(k: Kontekst, id: string): Promise<{ repo: string; pr: 
  * Expects: a validated task id; CDC already hides tasks the person may not see.
  * Output: the id and the `repo`/`pr` parsed strictly from the description
  * when it is exactly `https://github.com/<repo>/pull/<pr>` (written by
- * `POST /recenzje`); otherwise (tasks imported at migration, tasks of the
- * CDC rule) from the old rows the task kept (`importedPr`). Any other text
+ * `POST /recenzje`); otherwise (tasks imported at migration) from the old rows the task
+ * kept (`importedPr`). Tasks created by the CDC rule after the cut-over
+ * have no old rows and CDC does not return `sourceKey` yet (Q5), so for
+ * them this answers 400 `ZLE_ZADANIE` (known gap). Any other text
  * of the description is never parsed.
  * Throws: CDC failures as `asHttpError` (404 `NIE_ZNALEZIONO`, 503
  * `CDC_NIEDOSTEPNE`), 403 `BRAK_DOSTEPU` when the caller is not the owner,

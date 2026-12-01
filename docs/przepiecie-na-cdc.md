@@ -360,18 +360,19 @@ CDC już ma. Dla pilota (dwie osoby) akceptowane.
   pokazuje „serwer CDC jeszcze nie na v2”; zadania się nie renderuje.
 - **Serwer (świadome):** `GET /zdarzenia/{id}` przegląda historię firmy (koszt
   nieograniczony, izolacja najemców zachowana); `taskMode` przy błędzie SSM trzyma
-  starą wartość bez odświeżania znacznika czasu (brak wycofywania); ponowienie po
+  starą wartość, ale pyta SSM ponownie najwcześniej po 5 s; ponowienie po
   timeoutcie CDC tworzy drugie zadanie recenzji (losowa część klucza); powód
-  dostarczenia `BRAK_OSOBY` to tylko ślad w `HIST`; stare `POST …/pliki` w `stare`
-  ma ten sam brak sprawdzania praw (nie regresja).
+  dostarczenia `BRAK_OSOBY` to tylko ślad w `HIST`; **luka (Q5):** „Dostarcz PR”
+  dla zadań CR tworzonych przez regułę `pilot-github-pr` po przełączeniu odpowiada
+  400 `ZLE_ZADANIE` (brak starych wpisów i `sourceKey`); działa dla zadań
+  zgłoszonych przez `POST /recenzje` i zaimportowanych.
 - **Wtyczka (świadome):** budżet 40 s CLI obejmuje tylko wywołania API CogniFly
   (`zadanie` to do trzech kolejnych rund CDC po 25 s); `watki.json` nie jest
-  przycinany; ścieżki Windows w migawce nie są dzielone po `\`; maskowanie sekretów
+  przycinany; literalny `\` w ścieżce POSIX jest traktowany jak separator (tylko wyświetlanie nazwy); maskowanie sekretów
   jest niedoskonałe (nadmaskowanie prozy „klucz: …” akceptowane); zagnieżdżony
   `claude` dziedziczy `CLAUDE_CODE_HOST_SESSION_ID` i może nadpisać migawkę rodzica;
   dławik 60 s nie jest atomowy.
-- **Aplikacja (świadome):** `controller.ts` ma ~1900 linii; `oneLine` nie usuwa
-  znaków sterujących bidi; brak lokalnego limitu długości powodu; skrzynka czyta
+- **Aplikacja (świadome):** `controller.ts` ma ~1900 linii; brak lokalnego limitu długości powodu; skrzynka czyta
   jedną stronę; TOCTOU dowiązań w plikach `~/.cognifly/`; test zakresu Tauri jest
   pusty, dopóki `cdcHost` jest pusty.
 - **Zostawione w specu:** kontekst zakończonego zadania wygasa po 90 dniach; zgoda
