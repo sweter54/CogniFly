@@ -413,7 +413,9 @@ describe('stos CogniFly', () => {
     const invoke = zasoby('AWS::IAM::Policy').flatMap(([, p]) =>
       (p.Properties.PolicyDocument.Statement as any[])
         .filter((s) => ([] as string[]).concat(s.Action).includes('execute-api:Invoke'))
-        .map((s) => ({ roles: JSON.stringify(p.Properties.Roles), s })));
+        .map((s) => ({ roles: JSON.stringify(p.Properties.Roles), s })))
+      // The CDC `/int` task routes of the API and Dostarczenia are covered in stos-cdc.test.ts.
+      .filter(({ roles }) => !/ApiServiceRole|DostarczeniaServiceRole/.test(roles));
     expect(invoke).toHaveLength(1);
     expect(invoke[0]!.roles).toContain('TozsamoscUzgodnij');
     expect(invoke[0]!.s).toEqual({
@@ -478,7 +480,7 @@ describe('stos z kontekstem heartwood', () => {
     const zInvoke = (tpl: Template) => Object.values<any>(tpl.toJSON().Resources).filter((r) =>
       r.Type === 'AWS::IAM::Policy'
       && r.Properties.Roles.some((x: any) => /^ApiServiceRole/.test(x.Ref))
-      && r.Properties.PolicyDocument.Statement.some((st: any) => st.Action === 'execute-api:Invoke'));
+      && r.Properties.PolicyDocument.Statement.some((st: any) => st.Action === 'execute-api:Invoke' && JSON.stringify(st.Resource).includes('abc123')));
     const apiEnv = (tpl: Template) => Object.values<any>(tpl.toJSON().Resources).find((r) =>
       r.Type === 'AWS::Lambda::Function' && r.Properties.FunctionName === 'cognifly-test-api')!
       .Properties.Environment.Variables;
@@ -487,7 +489,7 @@ describe('stos z kontekstem heartwood', () => {
     const t2 = Template.fromStack(zbuduj({ ...KONTEKST, heartwood: HW }));
     expect(apiEnv(t2)).toMatchObject({ HEARTWOOD_INT_URL: 'https://hw.example.com/prod' });
     const [p] = zInvoke(t2);
-    expect(p.Properties.PolicyDocument.Statement.filter((st: any) => st.Action === 'execute-api:Invoke'))
+    expect(p.Properties.PolicyDocument.Statement.filter((st: any) => st.Action === 'execute-api:Invoke' && JSON.stringify(st.Resource).includes('abc123')))
       .toEqual([{
         Action: 'execute-api:Invoke', Effect: 'Allow',
         Resource: 'arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*',

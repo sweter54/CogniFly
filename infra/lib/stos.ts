@@ -54,6 +54,49 @@ function adresCdc(scope: Construct): string {
   return StringParameter.valueFromLookup(scope, `/cdc/${ETAP}/api-url`, '');
 }
 
+/**
+ * Reads an SSM parameter of the CDC or Platforma at synth time.
+ *
+ * Call: `odczytaj(this, '/cdc/test/int-url')`.
+ * Expects: a stack with explicit account and region.
+ * Output: the parameter value; '' when it does not exist (the wiring that
+ *   depends on it is then left out and the server fails closed).
+ */
+function odczytaj(scope: Construct, nazwa: string): string {
+  return StringParameter.valueFromLookup(scope, nazwa, '');
+}
+
+/**
+ * Turns the SSM value of the CDC `/int` API into the API's own ARN.
+ *
+ * Call: `bazaArnApi('arn:aws:execute-api:r:a:abc123/*\/*\/int/*')`.
+ * Expects: an execute-api ARN, with or without a `/stage/method/path` tail.
+ * Output: `arn:aws:execute-api:r:a:abc123` (everything before the first
+ *   `/`); '' for an empty value.
+ */
+export function bazaArnApi(wartosc: string): string {
+  return wartosc.split('/')[0] ?? '';
+}
+
+/**
+ * Resource patterns of the CDC task routes the Lambdas may invoke.
+ *
+ * Call: `zasobyTrasZadan('arn:aws:execute-api:r:a:abc123')`.
+ * Output: patterns for `POST|GET /int/orgs/*\/tasks` and
+ *   `GET|PATCH /int/orgs/*\/tasks/*` on every stage. There is no
+ *   `POST .../tasks/import`, no `POST .../tasks/<id>` and no settings
+ *   route; the import and the company settings belong to the operator's own
+ *   role (scripts), never to a Lambda (spec 3.8, N2).
+ */
+export function zasobyTrasZadan(baza: string): string[] {
+  return [
+    `${baza}/*/POST/int/orgs/*/tasks`,
+    `${baza}/*/GET/int/orgs/*/tasks`,
+    `${baza}/*/GET/int/orgs/*/tasks/*`,
+    `${baza}/*/PATCH/int/orgs/*/tasks/*`,
+  ];
+}
+
 /** Detail types of Identity events handled by `TozsamoscZdarzenia`. */
 const TYPY_TOZSAMOSCI = ['person.added', 'person.role_changed', 'person.removed'];
 
@@ -186,27 +229,63 @@ export class StosCogniFly extends Stack {
       });
     };
 
-    const webhook = wspolne('Webhook', 'wejscie/github.ts', { COGNIFLY_SZYNA: NAZWA_SZYNY });
-    const eskalacja = wspolne('Eskalacja', 'eskalacja/obsluz.ts', {
+    // Addresses of CDC: `CDC_URL` (the person's API, also returned by `GET /ja`)
+    // and `CDC_INT_URL` (the system `/int` API of the connector). '' while CDC
+    // publishes none; the server then fails closed (serwer/src/cdc/system.ts).
+    const srodowiskoCdc = { CDC_URL: adresCdc(this), CDC_INT_URL: odczytaj(this, `/cdc/${ETAP}/int-url`) };
+    // ARN of the Platforma hub: the webhook publishes GitHub events there (spec 3.8).
+    const szynaPlatformy = odczytaj(this, `/platforma/${ETAP}/hub/arn`);
+    // ARN of the CDC `/int` API, to scope `execute-api:Invoke` to the task routes.
+    const bazaCdcInt = bazaArnApi(odczytaj(this, `/cdc/${ETAP}/int-invoke-arn`));
+
+    /**
+     * Gives a Lambda the task mode: env and IAM together, never one of them.
+     *
+     * The code (`taskMode` in serwer/src/cdc/mode.ts) reads the SSM parameter
+     * `/cognifly/<etap>/zadania-w-cdc/<firma>` for every Lambda that touches
+     * tasks. The parameter is NOT created by this stack: `ustaw-tryb` is the
+     * only writer, and a missing parameter means `stare`. So the stack neither
+     * creates nor sets it, and the Lambdas may only read it. The env without
+     * the right would break the Lambda even in `stare`.
+     */
+    const zTrybem = <F extends NodejsFunction>(f: F): F => {
+      f.addEnvironment('COGNIFLY_ETAP', ETAP);
+      f.addToRolePolicy(new PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: [this.formatArn({
+          service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/zadania-w-cdc/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+        })],
+      }));
+      return f;
+    };
+    // `PLIKI_ODWOLANIA` is deliberately NOT set on any Lambda: `POST /zadania/{id}/pliki`
+    // stays off (503 PLIKI_WYLACZONE) until Heartwood adds an acting-as check on /int refs.
+    // Timeouts: files routes keep a 25 s budget inside the 30 s Lambda limit; API Gateway cuts at 29 s.
+
+    const webhook = zTrybem(wspolne('Webhook', 'wejscie/github.ts', {
+      COGNIFLY_SZYNA: NAZWA_SZYNY, ...(szynaPlatformy ? { PLATFORMA_SZYNA: szynaPlatformy } : {}),
+    }));
+    // Same-account hub: PutEvents is allowed on exactly this bus.
+    if (szynaPlatformy) webhook.addToRolePolicy(new PolicyStatement({ actions: ['events:PutEvents'], resources: [szynaPlatformy] }));
+    const eskalacja = zTrybem(wspolne('Eskalacja', 'eskalacja/obsluz.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, COGNIFLY_NADAWCA: nadawca,
-    }, dlqEskalacji);
+    }, dlqEskalacji));
     // Platforma Identity: licence checks of the API (`GET /access`) and reconciliation.
     const adresTozsamosci = ssm(this, 'tozsamosc/api-url');
-    const api = wspolne('Api', 'api/index.ts', {
+    const api = zTrybem(wspolne('Api', 'api/index.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, TOZSAMOSC_URL: adresTozsamosci,
-      COGNIFLY_ETAP: ETAP, // etap in the task-mode parameter name `/cognifly/<etap>/zadania-w-cdc/<firma>`
-      CDC_URL: adresCdc(this), // returned by `GET /ja`; '' while CDC publishes no address
+      ...srodowiskoCdc,
       ...(heartwood ? { HEARTWOOD_INT_URL: heartwood.intUrl } : {}),
-    });
-    // Tryb zadań per firma (serwer/src/cdc/mode.ts) czyta parametry SSM zadania-w-cdc/<firma>.
-    api.addToRolePolicy(new PolicyStatement({
-      actions: ['ssm:GetParameter'],
-      resources: [this.formatArn({
-        service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/zadania-w-cdc/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
-      })],
     }));
     // Nasłuch dostarczeń: ocenia zaakceptowane PR (tylko odczyt GitHuba) i tworzy zadania „Dostarcz”.
-    const dostarczenia = wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI });
+    const dostarczenia = zTrybem(wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI, ...srodowiskoCdc }));
+    // System tasks in CDC (delivery tasks, review tasks) go through `/int`, SigV4: only the task
+    // routes, never `POST .../tasks/import` or the settings (those are the operator's).
+    if (bazaCdcInt) {
+      for (const f of [api, dostarczenia]) {
+        f.addToRolePolicy(new PolicyStatement({ actions: ['execute-api:Invoke'], resources: zasobyTrasZadan(bazaCdcInt) }));
+      }
+    }
 
     // Scheduler: grupa + rola, która może wyłącznie wywołać Lambdę eskalacji.
     const grupa = new CfnScheduleGroup(this, 'GrupaEskalacji', { name: NAZWA_GRUPY });
@@ -218,14 +297,14 @@ export class StosCogniFly extends Stack {
     });
     eskalacja.grantInvoke(schedulerRola);
 
-    const przetwarzanie = wspolne('Przetwarzanie', 'przetwarzanie/obsluz.ts', {
+    const przetwarzanie = zTrybem(wspolne('Przetwarzanie', 'przetwarzanie/obsluz.ts', {
       COGNIFLY_SZYNA: NAZWA_SZYNY,
       COGNIFLY_TABELA: NAZWA_TABELI,
       COGNIFLY_NADAWCA: nadawca,
       COGNIFLY_GRUPA_ESKALACJI: NAZWA_GRUPY,
       COGNIFLY_ESKALACJA_ARN: eskalacja.functionArn,
       COGNIFLY_SCHEDULER_ROLA_ARN: schedulerRola.roleArn,
-    }, dlq);
+    }, dlq));
 
     // --- Uprawnienia (least privilege) ---
     const odczytSekretow = (rodzaj: 'github' | 'discord' | 'github-odczyt') => new PolicyStatement({
@@ -304,8 +383,8 @@ export class StosCogniFly extends Stack {
     const regulyHeartwood: Rule[] = [];
     if (heartwood) {
       const env = { HEARTWOOD_INT_URL: heartwood.intUrl, COGNIFLY_TABELA: NAZWA_TABELI };
-      const praca = wspolne('HeartwoodPraca', 'heartwood/strumien.ts', env);
-      const zdarzenia = wspolne('HeartwoodZdarzenia', 'heartwood/zdarzenia.ts', { ...env, COGNIFLY_NADAWCA: nadawca });
+      const praca = zTrybem(wspolne('HeartwoodPraca', 'heartwood/strumien.ts', env));
+      const zdarzenia = zTrybem(wspolne('HeartwoodZdarzenia', 'heartwood/zdarzenia.ts', { ...env, COGNIFLY_NADAWCA: nadawca }));
       const dlqHeartwood = new Queue(this, 'DlqHeartwood', {
         queueName: `${PREFIKS}-heartwood-dlq`,
         retentionPeriod: Duration.days(14),
