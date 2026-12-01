@@ -176,9 +176,9 @@ describe('stos CogniFly', () => {
     for (const s of stm) expect(s.Resource).not.toBe('*');
   });
 
-  test('HTTP API: webhook bez autoryzatora, 19 tras API z JWT (Platforma)', () => {
+  test('HTTP API: webhook bez autoryzatora, 20 tras API z JWT (Platforma)', () => {
     const trasy = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties);
-    expect(trasy).toHaveLength(20);
+    expect(trasy).toHaveLength(21);
     const wh = trasy.find((r) => r.RouteKey === 'POST /webhook/github/{firma}');
     expect(wh).toBeDefined();
     expect(wh.AuthorizationType ?? 'NONE').toBe('NONE');
@@ -274,6 +274,14 @@ describe('stos CogniFly', () => {
       expect(r, k).toBeDefined();
       expect(r.AuthorizationType, k).toBe('JWT');
     }
+  });
+
+  test('new_routes_exist_files_post', () => {
+    const trasa = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties).find((x) => x.RouteKey === 'POST /zadania/{id}/pliki');
+    expect(trasa).toBeDefined();
+    expect(trasa.AuthorizationType).toBe('JWT');
+    expect(trasa.AuthorizerId).toBeDefined();
+    expect(JSON.stringify(trasa.Target)).toContain('ApiIntegracja');
   });
 
   test('new_routes_exist_event_by_id', () => {

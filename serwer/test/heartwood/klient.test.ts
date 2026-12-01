@@ -20,6 +20,17 @@ describe('intClient', () => {
     expect(sign).toHaveBeenCalledOnce();
   });
 
+  it('puts and deletes a work reference with a JSON body', async () => {
+    const { c, fetch } = setup();
+    await c.putWorkRef('pilot', 'cdc:zad_0123456789ab', { space: 'ws:a', path: 'x/y.docx' });
+    await c.deleteWorkRef('pilot', 'cdc:zad_0123456789ab', { space: 'ws:a', path: 'x/y.docx' });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([u, i]) => [i.method, u, i.body])).toEqual([
+      ['PUT', 'https://hw.test/int/orgs/pilot/work/cdc%3Azad_0123456789ab/refs', '{"space":"ws:a","path":"x/y.docx"}'],
+      ['DELETE', 'https://hw.test/int/orgs/pilot/work/cdc%3Azad_0123456789ab/refs', '{"space":"ws:a","path":"x/y.docx"}'],
+    ]);
+  });
+
   it('throws IntError with the body code', async () => {
     const { c } = setup(new Response('{"code":"BUSY"}', { status: 409 }));
     const err = await c.putOrg('o', 'N').catch((e) => e);

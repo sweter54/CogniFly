@@ -27,10 +27,22 @@ export type WorkFileVersion = {
   kind: 'put' | 'restore' | 'move' | 'delete'; fromSeq?: number; fromPath?: string;
 };
 
-/** Files of one work (Heartwood contract 3.5); `sub`s as identities. */
+/** A file a work refers to without locking it (`by` is a `sub`). */
+export type WorkFileRef = {
+  space: string; path: string; by: string; at: string; seq: number | null; deleted: boolean;
+};
+
+/** A file reference as sent to `PUT|DELETE .../refs`. */
+export type WorkRefTarget = { space: string; path: string };
+
+/**
+ * Files of one work (Heartwood contract 3.5); `sub`s as identities.
+ * `refs` and `hiddenRefs` come from Heartwood versions that know them.
+ */
 export type WorkFilesResponse = {
   writer: string | null; closed: boolean; locks: WorkFileLock[];
-  hiddenLocks: number; versions: WorkFileVersion[]; cursor?: string;
+  hiddenLocks: number; versions: WorkFileVersion[]; refs?: WorkFileRef[];
+  hiddenRefs?: number; cursor?: string;
 };
 
 /** Most version pages `getWorkFiles` fetches (100 versions each). */
@@ -40,6 +52,8 @@ export const MAX_WORK_FILE_PAGES = 20;
 export interface IntClient {
   getWorkFiles(org: string, workId: string): Promise<WorkFilesResponse>;
   putWork(org: string, workId: string, s: { writer: string | null; closed: boolean }): Promise<void>;
+  putWorkRef(org: string, workId: string, ref: WorkRefTarget): Promise<void>;
+  deleteWorkRef(org: string, workId: string, ref: WorkRefTarget): Promise<void>;
   putOrg(org: string, name: string): Promise<void>;
   putPerson(org: string, sub: string, isAdmin: boolean): Promise<void>;
   putWorkspace(org: string, ws: string, name: string): Promise<void>;
@@ -128,16 +142,25 @@ export function intClient(o: {
   const e = encodeURIComponent;
 
   /**
+   * Sends one signed PUT or DELETE with a JSON body under `/int`.
+   *
+   * Call: `await change('PUT', "/orgs/x", { name })`.
+   * Expects: an encoded path and a JSON-serialisable payload.
+   * Output: resolves on 2xx; otherwise throws `IntError`.
+   */
+  async function change(method: 'PUT' | 'DELETE', path: string, payload: object): Promise<void> {
+    const res = await send(method, `${base}/int${path}`, JSON.stringify(payload));
+    if (!res.ok) throw await errorOf(res);
+  }
+
+  /**
    * Sends one signed PUT under `/int`.
    *
    * Call: `await put("/orgs/x", { name })`.
    * Expects: an encoded path and a JSON-serialisable payload.
    * Output: resolves on 2xx; otherwise throws `IntError`.
    */
-  async function put(path: string, payload: object): Promise<void> {
-    const res = await send('PUT', `${base}/int${path}`, JSON.stringify(payload));
-    if (!res.ok) throw await errorOf(res);
-  }
+  const put = (path: string, payload: object): Promise<void> => change('PUT', path, payload);
 
   /**
    * Sends one signed GET under `/int` and parses the JSON answer.
@@ -175,6 +198,8 @@ export function intClient(o: {
   return {
     getWorkFiles,
     putWork: (org, id, s) => put(`/orgs/${e(org)}/work/${e(id)}`, s),
+    putWorkRef: (org, id, ref) => put(`/orgs/${e(org)}/work/${e(id)}/refs`, ref),
+    deleteWorkRef: (org, id, ref) => change('DELETE', `/orgs/${e(org)}/work/${e(id)}/refs`, ref),
     putOrg: (org, name) => put(`/orgs/${e(org)}`, { name }),
     putPerson: (org, sub, isAdmin) => put(`/orgs/${e(org)}/people/${e(sub)}`, { isAdmin }),
     putWorkspace: (org, ws, name) => put(`/orgs/${e(org)}/workspaces/${e(ws)}`, { name }),

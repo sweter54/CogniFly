@@ -27,24 +27,27 @@ export async function createTask(
 /**
  * Reads a task from CDC as the person.
  *
- * Call: `await readTask({ firma, token }, 'zad_…')`; `fetchFn` is for tests.
+ * Call: `await readTask({ firma, token }, 'zad_…')`; `fetchFn` is for tests;
+ * `timeoutMs` shortens the 25 s CDC limit (the files route uses 20 s).
  * Expects: the person's token; `CDC_URL` on `https`.
  * Output: the task (CDC decides whether the person may see it).
  * Throws: `CdcError` (404 when missing or invisible).
  */
-export async function readTask(k: { firma: string; token: string }, id: string, o: { fetchFn?: FetchFn } = {}): Promise<Task> {
-  return personClient(k, o.fetchFn).task(id);
+export async function readTask(
+  k: { firma: string; token: string }, id: string, o: { fetchFn?: FetchFn; timeoutMs?: number } = {},
+): Promise<Task> {
+  return personClient(k, o.fetchFn, o.timeoutMs).task(id);
 }
 
 /**
  * Builds the CDC client that acts as the person.
  *
- * Call: `personClient({ firma, token })`.
+ * Call: `personClient({ firma, token })`; `timeoutMs` is optional.
  * Output: a client for the company on `CDC_URL`, host-checked.
  */
-function personClient(k: { firma: string; token: string }, fetchFn?: FetchFn): CdcClient {
+function personClient(k: { firma: string; token: string }, fetchFn?: FetchFn, timeoutMs?: number): CdcClient {
   const cdcUrl = process.env.CDC_URL ?? '';
-  return cdcClient({ cdcUrl, allowedHost: hostOf(cdcUrl), org: k.firma, token: async () => k.token, fetchFn });
+  return cdcClient({ cdcUrl, allowedHost: hostOf(cdcUrl), org: k.firma, token: async () => k.token, fetchFn, timeoutMs });
 }
 
 /**
