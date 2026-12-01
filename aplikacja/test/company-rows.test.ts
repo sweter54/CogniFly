@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyRows, statusText, type CompanyRow, type Licence } from '../src/logic/company-rows.js';
+import { companyRows, needsLicenceCheck, noCompanyReady, statusText, type CompanyRow, type Licence } from '../src/logic/company-rows.js';
 import type { Membership } from '../src/logic/api.js';
 
 const m = (firma: string, tryb: Membership['tryb']): Membership => ({ firma, osoba: `${firma}-osoba`, tryb });
@@ -76,5 +76,34 @@ describe('statusText', () => {
   it('an_inactive_row_is_ready_or_says_why_not', () => {
     expect(statusText(row({}))).toBe('gotowa');
     expect(statusText(row({ ready: false, reason: 'firma nie ma licencji na CogniFly.' }))).toBe('firma nie ma licencji na CogniFly.');
+  });
+});
+
+describe('needsLicenceCheck', () => {
+  const list = [m('a', 'cdc'), m('b', 'cdc')];
+
+  it('a_visible_list_with_a_company_without_a_result_needs_a_check', () => {
+    expect(needsLicenceCheck(true, list, { a: ACTIVE })).toBe(true);
+    expect(needsLicenceCheck(true, list, {})).toBe(true);
+  });
+
+  it('no_check_when_every_company_has_a_result_even_a_pending_one', () => {
+    expect(needsLicenceCheck(true, list, { a: ACTIVE, b: { state: 'pending' } })).toBe(false);
+  });
+
+  it('no_check_when_the_list_is_not_visible_or_empty', () => {
+    expect(needsLicenceCheck(false, list, {})).toBe(false);
+    expect(needsLicenceCheck(true, [], {})).toBe(false);
+  });
+});
+
+describe('noCompanyReady', () => {
+  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', osoba: 'o', active: false, ready: false, reason: 'x', link: '', ...over });
+
+  it('true_only_when_every_row_is_decided_and_none_is_ready', () => {
+    expect(noCompanyReady([row({}), row({ firma: 'b' })])).toBe(true);
+    expect(noCompanyReady([row({}), row({ firma: 'b', ready: true, reason: '' })])).toBe(false);
+    expect(noCompanyReady([row({}), row({ firma: 'b', reason: 'sprawdzam…' })])).toBe(false);
+    expect(noCompanyReady([])).toBe(false);
   });
 });

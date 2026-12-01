@@ -10,7 +10,7 @@ import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
-import { companyRows } from '../logic/company-rows.js';
+import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
 import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
@@ -112,18 +112,21 @@ async function main(): Promise<void> {
     byId('app').dataset.chrome = bare ? 'none' : 'full';
     const panel = link.down && current === 'inbox';
     byId('screen-nolink').hidden = !panel;
-    byId('nolink-text').textContent = link.message;
+    const rows = companyRows(view.companies, view.company, view.licences, linkStatus(view));
+    byId('nolink-text').textContent = link.choice && noCompanyReady(rows) ? NONE_READY_TEXT : link.message;
     byId('screen-inbox').hidden = current !== 'inbox' || panel;
-    renderCompanies();
+    const banner = byId('blocked'); // the panel already says why work is stopped
+    banner.hidden = !view.loggedIn || !view.blocked || (panel && link.message === view.blocked);
+    renderCompanies(rows);
+    if (needsLicenceCheck(current === 'settings' || panel, view.companies, view.licences)) checkCompanies(false);
   }
 
   /**
    * Draws the company list in the settings screen and the no-link panel.
-   * Call: from `renderChrome`. Expects: nothing.
-   * Output: none; rows come from the view (`companyRows`).
+   * Call: from `renderChrome`. Expects: the rows of `companyRows`.
+   * Output: none.
    */
-  function renderCompanies(): void {
-    const rows = companyRows(view.companies, view.company, view.licences, linkStatus(view));
+  function renderCompanies(rows: CompanyRow[]): void {
     for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
     byId<HTMLButtonElement>('company-refresh').disabled = checking;
@@ -174,7 +177,6 @@ async function main(): Promise<void> {
       showLogoutReason(view);
     } else if (current === 'login' && !view.workFolder) login.showFolder();
     renderChrome();
-    if (current === 'settings' || (current === 'inbox' && linkState(view).down)) checkCompanies(false);
   }
 
   /**

@@ -1635,6 +1635,25 @@ describe('Controller: company status', () => {
     expect(await c.start()).toMatchObject({ chooseCompany: false, company: 'pilot', tasks: [task(1)] });
   });
 
+  it('start_with_several_companies_none_in_cdc_asks_for_a_choice', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, { ...acme, tryb: 'przerwa' }];
+    expect(await c.start()).toMatchObject({ chooseCompany: true, tasks: [], company: 'pilot', offline: false });
+  });
+
+  it('picking_a_company_while_the_choice_is_being_settled_wins', async () => {
+    const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, acme];
+    let picked = false;
+    vi.mocked(ports.heartwood.stop).mockImplementation(async () => {
+      if (picked) return;
+      picked = true;
+      await c.handlers()['config.setCompany']!({ company: 'acme' });
+    });
+    const v = await c.start();
+    expect(v).toMatchObject({ company: 'acme', chooseCompany: false, offline: false, tasks: [task(1)] });
+  });
+
   it('start_with_one_company_not_in_cdc_does_not_ask_for_a_choice', async () => {
     const { c, state } = setup({ tasks: [] });
     state.firmy = [{ ...pilot, tryb: 'stare' }];

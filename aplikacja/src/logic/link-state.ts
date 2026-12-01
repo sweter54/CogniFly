@@ -12,6 +12,10 @@ export interface LinkView {
   tasksNote: string | null;
   /** The app does not know which company to work in: the person must choose. */
   chooseCompany: boolean;
+  /** Why work is stopped (Polish) or `null`. */
+  blocked: string | null;
+  /** The person's companies (only the count is read). */
+  companies: readonly unknown[];
 }
 
 /** Text shown when the person must choose a company. */
@@ -41,15 +45,18 @@ export const NO_LINK_TEXT = 'Brak połączenia z serwerem. Sprawdź internet i s
  * Call: `linkState(view)`.
  * Expects: the inbox view.
  * Output: `down` when a person who finished the setup has no tasks to
- * show: the server gave a note (switching to CDC, refused, unreachable)
- * or did not answer before the first successful poll; `message` says
- * why (Polish). Offline after a successful poll keeps the tasks on
- * screen (`down` false).
+ * show: work is stopped and there is another company to choose, the
+ * app must choose a company, the server gave a note (switching to CDC,
+ * refused, unreachable) or did not answer before the first successful
+ * poll; `message` says why (Polish); `choice` tells that the cure is
+ * picking a company. Offline after a successful poll keeps the tasks
+ * on screen (`down` false); with one company a stop is only a banner.
  */
-export function linkState(view: LinkView): { down: boolean; message: string } {
-  if (!view.loggedIn || view.workFolder === '') return { down: false, message: '' };
-  if (view.chooseCompany) return { down: true, message: CHOOSE_COMPANY_TEXT };
-  if (view.tasksNote) return { down: true, message: view.tasksNote };
-  if (view.offline && view.updatedAt === null) return { down: true, message: NO_LINK_TEXT };
-  return { down: false, message: '' };
+export function linkState(view: LinkView): { down: boolean; message: string; choice: boolean } {
+  if (!view.loggedIn || view.workFolder === '') return { down: false, message: '', choice: false };
+  if (view.blocked !== null && view.companies.length > 1) return { down: true, message: view.blocked, choice: true };
+  if (view.chooseCompany) return { down: true, message: CHOOSE_COMPANY_TEXT, choice: true };
+  if (view.tasksNote) return { down: true, message: view.tasksNote, choice: false };
+  if (view.offline && view.updatedAt === null) return { down: true, message: NO_LINK_TEXT, choice: false };
+  return { down: false, message: '', choice: false };
 }

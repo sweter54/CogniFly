@@ -1462,7 +1462,10 @@ export class Controller {
     const me = await this.api().me();
     if (!this.isCurrent(epoch)) throw new LoginRequiredError(); // answer of an ended session: keep nothing
     this.me = me;
-    const fit = await this.fitCompany(me.companies);
+    const stored = this.config.company;
+    const settled = await this.fitCompany(me.companies);
+    // The person may have picked a company while the choice was being settled: their pick wins.
+    const fit = settled === 'choose' && this.config.company !== stored ? 'member' : settled;
     const member = me.companies.find((m) => m.firma === this.config.company);
     this.update({
       osoba: member?.osoba ?? null, sub: me.sub || null, taskMode: member?.tryb ?? null,
@@ -1488,7 +1491,7 @@ export class Controller {
     if (list.length === 0) return 'member';
     const stored = list.find((m) => m.firma === stale);
     if (stored) {
-      if (stored.tryb === 'cdc' || !list.some((m) => m.tryb === 'cdc')) return 'member';
+      if (stored.tryb === 'cdc' || list.length === 1) return 'member';
       this.ports.log?.(`company ${stale} not in CDC; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
       await this.stopFiles();

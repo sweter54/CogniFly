@@ -26,6 +26,12 @@ export interface CompanyRow {
   link: LinkStatus;
 }
 
+/** Reason shown while the licence of a company is being checked. */
+export const PENDING_REASON = 'sprawdzam…';
+
+/** Panel text when no company can be used. */
+export const NONE_READY_TEXT = 'Żadna firma nie jest gotowa.';
+
 /** Why a company whose tasks are not in CDC yet cannot be used. */
 const MODE_REASONS: Record<string, string> = {
   stare: 'zadania tej firmy jeszcze nie przeszły do CDC',
@@ -42,7 +48,7 @@ function licenceReason(licence: Licence): string {
     case 'active': return '';
     case 'inactive': return reasonText(licence.reason);
     case 'unchecked': return 'nie sprawdzono';
-    case 'pending': return 'sprawdzam…';
+    case 'pending': return PENDING_REASON;
   }
 }
 
@@ -88,4 +94,30 @@ export function statusText(row: CompanyRow): string {
   if (!row.active) return row.ready ? 'gotowa' : row.reason;
   const link = row.link === '' ? '' : ` · ${LINK_TEXTS[row.link]}`;
   return `aktywna${link}${row.ready ? '' : ` — ${row.reason}`}`;
+}
+
+/**
+ * Tells whether the licences must be asked for now.
+ *
+ * Call: `needsLicenceCheck(listVisible, view.companies, view.licences)` after every redraw.
+ * Expects: whether the company list is on screen, the companies and the results so far.
+ * Output: true when the list is visible and a company has no result yet
+ * (a `pending` one counts as asked, so the check is not repeated).
+ */
+export function needsLicenceCheck(
+  visible: boolean, companies: readonly Membership[], licences: Readonly<Record<string, Licence>>,
+): boolean {
+  return visible && companies.some((m) => licences[m.firma] === undefined);
+}
+
+/**
+ * Tells whether the person has no company to work in.
+ *
+ * Call: `noCompanyReady(rows)`.
+ * Expects: rows of `companyRows`.
+ * Output: true when there are rows, none is ready and none is still
+ * being checked.
+ */
+export function noCompanyReady(rows: readonly CompanyRow[]): boolean {
+  return rows.length > 0 && rows.every((r) => !r.ready && r.reason !== PENDING_REASON);
 }
