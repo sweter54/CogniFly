@@ -320,6 +320,19 @@ describe('buildSnapshot', () => {
     expect(files).not.toContain('plik-1.ts\n');
   });
 
+  it('windows paths: relative to cwd, ~\\ under home, else the file name; never C:\\Users\\<name>', () => {
+    const records = [
+      toolUse('Edit', { file_path: 'C:\\work\\projekt\\src\\a.ts' }),
+      toolUse('Edit', { file_path: 'C:\\Users\\jan\\dom\\notatki.md' }),
+      toolUse('Write', { file_path: 'D:\\Users\\ktos\\inny\\projektem.ts' }),
+      user('x'),
+    ];
+    const out = buildSnapshot(jsonl(records), { now: NOW, machine: 'M', cwd: 'C:\\work\\projekt\\', home: 'C:\\Users\\jan' });
+    const files = out.split('\nPliki:\n')[1].split('\n\nOstatnie tury:')[0];
+    expect(files.split('\n')).toEqual(['src\\a.ts', '~\\dom\\notatki.md', 'projektem.ts']);
+    expect(files).not.toMatch(/Users|jan|ktos|C:/);
+  });
+
   it('one message is one turn: split assistant records of one message merge, sidechains and meta are skipped', () => {
     const records = [
       { ...user('meta'), isMeta: true }, { ...assistant('z pod-agenta'), isSidechain: true },

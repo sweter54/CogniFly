@@ -704,14 +704,15 @@ ${text}`;
 }
 function shownPath(path, cwd, home) {
   const inside = (base) => {
-    const b = base.replace(/\/+$/, "");
-    return b && path.startsWith(`${b}/`) ? path.slice(b.length + 1) : null;
+    const b = base.replace(/[\\/]+$/, "");
+    const sep = path[b.length];
+    return b && path.startsWith(b) && (sep === "/" || sep === "\\") ? { sep, rest: path.slice(b.length + 1) } : null;
   };
   const relative = inside(cwd);
-  if (relative !== null) return relative;
+  if (relative !== null) return relative.rest;
   const underHome = inside(home);
-  if (underHome !== null) return `~/${underHome}`;
-  return path.split("/").filter(Boolean).at(-1) ?? path;
+  if (underHome !== null) return `~${underHome.sep}${underHome.rest}`;
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 function filesOf(list, cwd, home) {
   const used = [];

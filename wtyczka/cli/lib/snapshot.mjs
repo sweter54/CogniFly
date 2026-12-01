@@ -177,18 +177,23 @@ function turnsOf(list) {
 
 /**
  * Path as shown in `Pliki`: relative to the working directory, else
- * `~/…` under the home directory, else only the file name (never an
- * absolute path with a user name).
+ * `~/…` (`~\…` on Windows) under the home directory, else only the file
+ * name (never an absolute path with a user name). Both `/` and `\`
+ * separate parts, so Windows paths (`C:\Users\<name>\…`) are handled.
  *
  * Call: `shownPath('/w/p/src/a.ts', '/w/p', '/Users/x')` → `src/a.ts`.
  */
 function shownPath(path, cwd, home) {
-  const inside = (base) => { const b = base.replace(/\/+$/, ''); return b && path.startsWith(`${b}/`) ? path.slice(b.length + 1) : null; };
+  const inside = (base) => {
+    const b = base.replace(/[\\/]+$/, '');
+    const sep = path[b.length];
+    return b && path.startsWith(b) && (sep === '/' || sep === '\\') ? { sep, rest: path.slice(b.length + 1) } : null;
+  };
   const relative = inside(cwd);
-  if (relative !== null) return relative;
+  if (relative !== null) return relative.rest;
   const underHome = inside(home);
-  if (underHome !== null) return `~/${underHome}`;
-  return path.split('/').filter(Boolean).at(-1) ?? path;
+  if (underHome !== null) return `~${underHome.sep}${underHome.rest}`;
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 /**
