@@ -34,6 +34,7 @@ const MESSAGES: Record<string, string> = {
   WRONG_CODE: 'Kod jest nieprawidłowy. Użyj kodu z najnowszego maila.',
   CODE_EXPIRED: 'Kod wygasł. Kliknij „Wyślij nowy kod”.',
   SESSION_EXPIRED: 'Logowanie wygasło (kod jest ważny ok. 3 minuty). Kliknij „Wyślij nowy kod”.',
+  BAD_TITLE: 'Tytuł sesji jest nieprawidłowy.',
   NO_PENDING_LOGIN: 'Najpierw wyślij kod na e-mail.',
   UNEXPECTED_CHALLENGE: 'Logowanie nie powiodło się. Spróbuj ponownie od wpisania adresu e-mail.',
   NO_ACCOUNT: 'Ten adres nie ma aktywnego konta w CogniFly. Sprawdź adres albo poproś administratora firmy o dodanie Cię.',

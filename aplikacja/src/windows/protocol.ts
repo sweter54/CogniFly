@@ -97,7 +97,8 @@ export interface Methods {
   'task.sendBack': { params: { id: string; reason: string }; result: { ok: true } };
   'task.cancel': { params: { id: string; note?: string }; result: { ok: true } };
   'session.logout': { params: Record<string, never>; result: { ok: true } };
-  'task.openInClaude': { params: { id: string; newThread?: boolean }; result: { ok: true } };
+  /** `title` names a new session (Claude is asked to do it in the prompt). */
+  'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */

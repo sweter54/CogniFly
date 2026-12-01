@@ -283,7 +283,7 @@ export class Controller {
       'inbox.get': async () => this.view,
       'inbox.refresh': () => this.poll(),
       ...this.taskHandlers(),
-      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true)),
+      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
       'people.list': async () => ({ people: await this.api().people() }),
@@ -1709,22 +1709,23 @@ export class Controller {
   /**
    * Opens Claude Code for a task: the remembered thread, or a new one.
    *
-   * Call: rpc `task.openInClaude` (`newThread: true` forces a new one).
-   * Expects: a task id; a new-session link holds only the id and the
-   * work folder; a thread comes from `watki.json` of this computer
+   * Call: rpc `task.openInClaude` (`newThread: true` forces a new one;
+   * `title` names a new session).
+   * Expects: a task id; a new-session link holds only the id, the
+   * work folder and the cleaned title; a thread comes from `watki.json` of this computer
    * (read at each poll) and must be a Claude Desktop session id.
    * Output: `{ ok: true }` once the OS accepted the link.
    * Throws: `AppError('NO_WORK_FOLDER')` before setup is finished,
    * `AppError('BAD_TASK_ID')`, `AppError('CLAUDE_NOT_FOUND')` when no
    * app handles `claude://` (the cause is logged).
    */
-  private async openInClaude(id: string, newThread: boolean): Promise<{ ok: true }> {
+  private async openInClaude(id: string, newThread: boolean, title?: string): Promise<{ ok: true }> {
     if (!this.config.workFolder) {
       await this.ports.showScreen('login');
       throw new AppError('NO_WORK_FOLDER');
     }
     const thread = newThread ? undefined : this.view.threads[id];
-    const link = thread && THREAD_PATTERN.test(thread) ? threadLink(thread) : claudeLink(id, this.config.workFolder);
+    const link = thread && THREAD_PATTERN.test(thread) ? threadLink(thread) : claudeLink(id, this.config.workFolder, title);
     try {
       await this.ports.openUrl(link);
     } catch (e) {
@@ -1836,6 +1837,20 @@ function candidatesParam(params: unknown): string[] {
   const ok = Array.isArray(v) && v.length > 0 && v.length <= MAX_CANDIDATES && v.every((s) => typeof s === 'string' && SUB_PATTERN.test(s));
   if (!ok) throw refusal('ZLY_ADRESAT', 'candidates');
   return [...new Set(v as string[])];
+}
+
+/**
+ * Reads the optional session title of `task.openInClaude`.
+ *
+ * Call: `titleParam(params)`. Expects: the rpc params.
+ * Output: the title text, or `undefined` when none was sent.
+ * Throws: `AppError('BAD_TITLE')` when it is not a string.
+ */
+function titleParam(params: unknown): string | undefined {
+  const t = field(params, 'title');
+  if (t === undefined) return undefined;
+  if (typeof t !== 'string') throw new AppError('BAD_TITLE');
+  return t;
 }
 
 /**

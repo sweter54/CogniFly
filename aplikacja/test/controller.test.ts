@@ -747,6 +747,16 @@ describe('Controller', () => {
     expect(await c.handlers()['people.list']!({})).toEqual({ people: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
   });
 
+  it('openInClaude puts a cleaned session title in a new-session link only', async () => {
+    const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    const h = c.handlers();
+    await h['task.openInClaude']!({ id: id(1), newThread: true, title: 'Mój  tytuł\n<b>' });
+    const url = new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]);
+    expect(url.searchParams.get('q')).toBe(`Pracuj nad zadaniem CogniFly ${id(1)}. Nazwij tę sesję: „Mój tytuł b”.`);
+    await expect(h['task.openInClaude']!({ id: id(1), title: 5 })).rejects.toMatchObject({ code: 'BAD_TITLE' });
+  });
+
   it('openInClaude returns to the local thread unless a new one is asked for', async () => {
     const w = 'local_1fb5034c-8723-4c40-85c5-981eca105464';
     const { ports } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME }), task(2, 'w_trakcie', { ownerSub: ME })] });

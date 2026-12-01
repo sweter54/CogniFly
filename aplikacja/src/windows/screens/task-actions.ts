@@ -8,6 +8,7 @@ import type { Person, Task } from '@cognifly/wspolne/api';
 import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { type IconName } from '../../logic/action-icons.js';
+import { cleanSessionTitle } from '../../logic/claude-link.js';
 import { RpcError } from '../../logic/rpc.js';
 import { armed, button, byId, el, icon, messageFor, setStatus, type Call } from '../ui.js';
 
@@ -38,8 +39,12 @@ export interface CardContext {
 
 /** The open form of a task (shown in the dialog). */
 interface Draft {
-  form: 'reason' | 'person' | 'submit';
+  form: 'reason' | 'person' | 'submit' | 'session';
   action: Action;
+  /** Session form: open a new session (not the remembered thread). */
+  newThread?: boolean;
+  /** Session form: dialog heading when it differs from the action's label. */
+  heading?: string;
   text: string;
   /** Chosen person(s) (`sub`s). */
   picked: string[];
@@ -168,7 +173,7 @@ function rowsFor(task: Task, action: Action, ctx: CardContext): HTMLLIElement[] 
   const rows = [actionRow(b, ACTION_HINTS[action])];
   if (action === 'pracuj_w_claude' && ctx.thread !== undefined) {
     const fresh = actionButton('nowy_watek', 'Nowy wątek', false);
-    fresh.addEventListener('click', () => void openClaude(task, true, ctx));
+    fresh.addEventListener('click', () => openSessionForm(task, 'pracuj_w_claude', 'Nowy wątek', ctx));
     rows.push(actionRow(fresh, NEW_THREAD_HINT));
   }
   return rows;
@@ -204,7 +209,8 @@ function start(task: Task, action: Action, ctx: CardContext): void {
     return;
   }
   if (action === 'pracuj_w_claude' || action === 'kontynuuj_tutaj') {
-    void openClaude(task, action === 'kontynuuj_tutaj' || ctx.thread === undefined, ctx);
+    if (action === 'pracuj_w_claude' && ctx.thread !== undefined) void openClaude(task, false, ctx); // back to the thread: nothing to name
+    else openSessionForm(task, action, undefined, ctx);
     return;
   }
   const form: Draft['form'] = action === 'oddaj_do_akceptacji' ? 'submit' : action === 'przekaz' || action === 'zmien_kandydatow' ? 'person' : 'reason';
@@ -214,7 +220,48 @@ function start(task: Task, action: Action, ctx: CardContext): void {
 }
 
 /**
- * Opens Claude for the task.
+ * Asks for a session title before a new Claude session is opened.
+ *
+ * Call: `openSessionForm(task, action, heading, ctx)`.
+ * Output: none; the dialog opens with the task's title as the proposed
+ * name (the person may change or clear it).
+ */
+function openSessionForm(task: Task, action: Action, heading: string | undefined, ctx: CardContext): void {
+  const draft: Draft = { form: 'session', action, text: cleanSessionTitle(task.title), picked: [], askAcceptor: false, newThread: true, ...(heading ? { heading } : {}) };
+  drafts.set(task.id, draft);
+  openForm(task, draft, ctx);
+}
+
+/**
+ * Wires the session form ("Kontynuuj w Edytorze", "Pracuj w Claude", "Nowy wątek").
+ *
+ * Call: `sessionForm(form, task, draft, ctx, close)`.
+ * Output: none; an empty title opens the session without a name request.
+ */
+function sessionForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = 'Tytuł sesji (Claude zostanie poproszony o nazwanie sesji)';
+  byId('dlg-title').textContent = draft.heading ?? actionLabel(draft.action, false);
+  text.maxLength = 80;
+  text.required = false;
+  text.rows = 2;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
+  byId<HTMLButtonElement>('dlg-send').textContent = 'Otwórz w Edytorze';
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const title = text.value;
+    void sendFromDialog(ctx, async () => {
+      await ctx.call('task.openInClaude', { id: task.id, newThread: true, title });
+      close();
+      return { text: 'Otwieram nowy wątek w Edytorze — wyślij polecenie.', kind: 'ok' };
+    });
+  };
+}
+
+/**
+ * Opens Claude for the task (the remembered thread).
  *
  * Call: `await openClaude(task, newThread, ctx)`.
  * Output: none; the outcome goes to the status line.
@@ -246,8 +293,10 @@ function openForm(task: Task, draft: Draft, ctx: CardContext): void {
   byId<HTMLButtonElement>('dlg-cancel').onclick = close;
   for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row']) byId(id).hidden = true;
   byId<HTMLTextAreaElement>('dlg-text').required = false; // a hidden required field would block the submit
+  byId<HTMLTextAreaElement>('dlg-text').rows = 3;
   if (draft.form === 'reason') reasonForm(form, task, draft, ctx, close);
   else if (draft.form === 'person') personForm(form, task, draft, ctx, close);
+  else if (draft.form === 'session') sessionForm(form, task, draft, ctx, close);
   else submitForm(form, task, draft, ctx, close);
   dialogTask = task.id;
   if (!dlg.open) dlg.showModal();

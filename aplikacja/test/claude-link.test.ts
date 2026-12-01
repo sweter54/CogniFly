@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeLink, taskPrompt } from '../src/logic/claude-link.js';
+import { claudeLink, cleanSessionTitle, taskPrompt } from '../src/logic/claude-link.js';
 
 const ID = 'zad_0123456789ab';
 
@@ -34,5 +34,34 @@ describe('threadLink', () => {
     for (const bad of ['', 'last', 'local_x', 'local_1fb5034c-8723-4c40-85c5-981eca105464&q=1']) {
       expect(() => threadLink(bad)).toThrow(expect.objectContaining({ code: 'BAD_THREAD' }));
     }
+  });
+});
+
+describe('cleanSessionTitle', () => {
+  it('keeps_a_plain_title', () => {
+    expect(cleanSessionTitle('Nowy commit w PR #22 (repo sweter54/CogniFly) po recenzji')).toBe('Nowy commit w PR #22 (repo sweter54/CogniFly) po recenzji');
+  });
+
+  it('makes_one_line_without_control_characters_quotes_or_angle_brackets', () => {
+    expect(cleanSessionTitle('  Linia 1\n\tLinia  2\u0007 ')).toBe('Linia 1 Linia 2');
+    expect(cleanSessionTitle('Zrób „to” i "tamto" <b>x</b>')).toBe('Zrób to i tamto bx/b');
+  });
+
+  it('is_cut_to_80_characters_and_empty_stays_empty', () => {
+    expect(cleanSessionTitle('a'.repeat(200))).toHaveLength(80);
+    expect(cleanSessionTitle('  \n ')).toBe('');
+  });
+});
+
+describe('claudeLink with a session title', () => {
+  it('asks_claude_to_name_the_session_after_the_id_prompt', () => {
+    const url = new URL(claudeLink(ID, '', 'Przegląd PR #22'));
+    expect(url.searchParams.get('q')).toBe(`${taskPrompt(ID)}. Nazwij tę sesję: „Przegląd PR #22”.`);
+  });
+
+  it('cleans_the_title_and_leaves_the_prompt_alone_when_it_is_empty', () => {
+    expect(new URL(claudeLink(ID, '', 'Zły\n<script>')).searchParams.get('q')).toBe(`${taskPrompt(ID)}. Nazwij tę sesję: „Zły script”.`);
+    expect(claudeLink(ID, '', '  ')).toBe(claudeLink(ID, ''));
+    expect(claudeLink(ID, '', undefined)).toBe(claudeLink(ID, ''));
   });
 });
