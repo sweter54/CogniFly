@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Me } from '../src/logic/api.js';
 import { cdcFailure, readWithRetry, switchingNote, taskAccess } from '../src/logic/cdc-session.js';
 import { LoginRequiredError, RefusalError } from '../src/logic/errors.js';
+import { CDC_LOGIN_REFUSED } from '../src/logic/cdc-session.js';
 import { header, scriptedFetch, type Scripted } from './helpers.js';
 
 const HOST = 'cdc.example.test';
@@ -62,12 +63,22 @@ describe('taskAccess', () => {
     expect(a).toMatchObject({ kind: 'switching', mode: 'stare' });
   });
 
-  it('a 401 refreshes the token once; a second 401 is WYMAGA_LOGOWANIA (login required)', async () => {
+  it('a 401 refreshes the token once; a 401 after a good refresh is a CDC refusal, not a logout', async () => {
     const { a, calls, session } = access([{ status: 401 }, { status: 200, body: { items: [] } }, { status: 401 }, { status: 401 }]);
     if (a.kind !== 'cdc') throw new Error(a.kind);
     await a.client.mine();
     expect(session.forceRefresh).toHaveBeenCalledTimes(1);
     expect(header(calls[1]!, 'Authorization')).toBe('Bearer A2');
+    const e = await a.client.mine().catch((x: unknown) => x);
+    expect(cdcFailure(e)).toBeInstanceOf(RefusalError);
+    expect(cdcFailure(e)).toMatchObject({ code: CDC_LOGIN_REFUSED, text: expect.stringMatching(/^CDC nie przyjmuje logowania CogniFly/) });
+  });
+
+  it('a refresh that really fails passes LoginRequiredError on (logout)', async () => {
+    const f = scriptedFetch([{ status: 401 }]);
+    const session = { accessToken: vi.fn(async () => 'A1'), forceRefresh: vi.fn(async () => { throw new LoginRequiredError(); }) };
+    const a = taskAccess(me(), 'pilot', { cdcHost: HOST, session, fetchFn: f.fetch });
+    if (a.kind !== 'cdc') throw new Error(a.kind);
     const e = await a.client.mine().catch((x: unknown) => x);
     expect(cdcFailure(e)).toBeInstanceOf(LoginRequiredError);
   });

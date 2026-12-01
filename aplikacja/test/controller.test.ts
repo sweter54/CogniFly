@@ -268,15 +268,81 @@ describe('Controller', () => {
     expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).startsWith('https://evil'))).toEqual([]);
   });
 
-  it('a second 401 from CDC asks for login again (WYMAGA_LOGOWANIA)', async () => {
+  it('a CDC 401 after a good refresh keeps the session and the poll (CDC refuses the CogniFly login)', async () => {
     const { c, ports, state } = setup({ tasks: [task(1)] });
+    state.notes = [note(1)];
     await c.start();
+    const screens = vi.mocked(ports.showScreen).mock.calls.length;
     const base = vi.mocked(ports.fetch).getMockImplementation()!;
     vi.mocked(ports.fetch).mockImplementation(async (url, init) => (String(url).startsWith(CDC) ? json(401, {}) : base(url, init)));
     const v = await c.poll();
     expect(state.refreshes).toBeGreaterThanOrEqual(1);
-    expect(v).toMatchObject({ loggedIn: false, tasks: [] });
+    expect(v).toMatchObject({ loggedIn: true, tasks: [], notifications: [], unread: 0, tasksNote: expect.stringMatching(/^CDC nie przyjmuje logowania CogniFly/) });
+    expect(await ports.vault.read()).not.toBeNull();
+    expect(vi.mocked(ports.showScreen).mock.calls.length).toBe(screens);
+    const before = listReads(ports);
+    await c.poll();
+    expect(listReads(ports)).toBeGreaterThan(before);
+  });
+
+  it('a CDC 401 whose refresh really fails logs out (WYMAGA_LOGOWANIA)', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith(CDC)) return json(401, {});
+      if (String(url).startsWith('https://cognito-idp')) return json(400, { __type: 'NotAuthorizedException' });
+      return base(url, init);
+    });
+    const v = await c.poll();
+    expect(v).toMatchObject({ loggedIn: false, tasks: [], sub: null });
     expect(ports.showScreen).toHaveBeenLastCalledWith('login');
+  });
+
+  it('a rollback cdc -> stare between two polls stops every CDC call at the next poll', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    expect((await c.start()).tasks).toHaveLength(1);
+    const before = cdcReads(ports).length;
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'stare' }];
+    const v = await c.poll();
+    expect(cdcReads(ports).length).toBe(before);
+    expect(v).toMatchObject({ taskMode: 'stare', tasks: [], tasksNote: expect.stringMatching(/^Przełączanie zadań/) });
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZADANIA_POZA_CDC' });
+    expect(cdcReads(ports).length).toBe(before);
+  });
+
+  it('the first poll of an app run only remembers, even with a stored memory', async () => {
+    const { ports, state } = setup();
+    ports.store.setItem('cognifly.seen.v2', JSON.stringify(['n1']));
+    state.notes = [note(1), note(2), note(3)];
+    const c = controller(ports);
+    await c.start();
+    expect(ports.notify).not.toHaveBeenCalled();
+    state.notes = [note(1), note(2), note(3), note(4)];
+    await c.poll();
+    expect(vi.mocked(ports.notify).mock.calls).toEqual([['CogniFly', 'Powiadomienie 4']]);
+  });
+
+  it('who the person is is forgotten on logout and login (another person on the same computer)', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    expect((await c.start()).sub).toBe(ME);
+    await c.logout();
+    expect(c.current().sub).toBeNull();
+    const h = c.handlers();
+    await h['login.sendCode']!({ email: 'm@x.pl' });
+    state.firmy = [{ firma: 'pilot', osoba: 'ania', tryb: 'cdc' }];
+    await h['login.confirm']!({ code: '123456' });
+    expect(c.current()).toMatchObject({ sub: null, osoba: null, tasks: [] });
+    await c.poll();
+    expect(c.current().osoba).toBe('ania');
+  });
+
+  it('a revoked session forgets the person (sub)', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    vi.mocked(ports.fetch).mockImplementation(async (url) => json(String(url).includes('cognito') ? 400 : 401, { __type: 'NotAuthorizedException' }));
+    await c.poll();
+    expect(c.current()).toMatchObject({ loggedIn: false, sub: null, osoba: null });
   });
 
   it('login: wrong code keeps the pending login, right code stores session and polls', async () => {

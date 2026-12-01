@@ -6,7 +6,13 @@ import type { Mode } from '@cognifly/wspolne/api';
 import { CdcError, cdcClient, refusalOf, type CdcClient, type FetchFn } from '@cognifly/wspolne/cdc';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import type { Me } from './api.js';
-import { LoginRequiredError, RefusalError } from './errors.js';
+import { RefusalError } from './errors.js';
+
+/** Code of a CDC 401 that survived a successful token refresh. */
+export const CDC_LOGIN_REFUSED = 'CDC_ODMOWA_LOGOWANIA';
+
+/** Text of `CDC_LOGIN_REFUSED` (the CogniFly session itself is fine). */
+const CDC_LOGIN_REFUSED_TEXT = 'CDC nie przyjmuje logowania CogniFly. Zadania pojawią się, gdy CDC je przyjmie; jeśli to trwa, zgłoś to administratorowi.';
 
 /** Attempts of one read when CDC does not answer (its database may sleep). */
 export const CDC_READ_ATTEMPTS = 2;
@@ -144,14 +150,18 @@ export async function readWithRetry<T>(op: () => Promise<T>, attempts = CDC_READ
  * Call: `throw cdcFailure(e, 'zrobione')`.
  * Expects: anything thrown by a CDC call; `cel` = the target state
  * (used by the `ZLY_STAN` text).
- * Output: `LoginRequiredError` for a 401 that survived the refresh;
- * a `RefusalError` with the dictionary code and its Polish text
- * (`komunikat(refusalOf(e))`) for other `CdcError`s; anything else
+ * Output: a 401 that survived a successful refresh means CDC does
+ * not accept the CogniFly login (not an ended session): a
+ * `RefusalError` `CDC_ODMOWA_LOGOWANIA` with its text, the session
+ * is kept. A refresh that really fails throws `LoginRequiredError`
+ * from the token source, which is passed on unchanged (logout).
+ * Other `CdcError`s give a `RefusalError` with the dictionary code
+ * and its Polish text (`komunikat(refusalOf(e))`); anything else is
  * unchanged.
  */
 export function cdcFailure(e: unknown, cel?: string): unknown {
   if (!(e instanceof CdcError)) return e;
-  if (e.status === 401) return new LoginRequiredError();
+  if (e.status === 401) return new RefusalError(CDC_LOGIN_REFUSED, CDC_LOGIN_REFUSED_TEXT);
   const refusal = refusalOf(e);
   return new RefusalError(refusal.kod, komunikat(refusal, cel));
 }

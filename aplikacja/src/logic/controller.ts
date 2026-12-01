@@ -11,7 +11,7 @@ import {
 } from './access.js';
 import { badgeCount } from './actions.js';
 import { ApiClient, type Me, type Membership } from './api.js';
-import { cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
+import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
@@ -110,6 +110,8 @@ export class Controller {
   private me: Me | null = null;
   /** Task id → result text sent by a submit that did not finish yet. */
   private readonly sentResults = new Map<string, string>();
+  /** A poll of this app run already handled notifications. */
+  private announcedInRun = false;
   /** Tasks taken with "Biorę" in this app run. */
   private readonly takenHere = new Set<string>();
   /** Company + root the daemon was started for; null = not started. */
@@ -458,15 +460,16 @@ export class Controller {
    * How tasks of the current company are reached now.
    *
    * Call: `await this.currentAccess(refresh)`.
-   * Expects: a session; `refresh` = the poll (re-reads `GET /ja`
-   * while the company is not in mode `cdc`, so the switch shows up).
+   * Expects: a session; `refresh` = the poll: it re-reads `GET /ja`
+   * every time, so a switch to `cdc` and a rollback to `stare` or
+   * `przerwa` both take effect at the next poll (actions use the mode
+   * of the last poll).
    * Output: the access of `taskAccess`.
    * Throws: errors of `loadIdentity`; `AppError('BLOCKED')` when the
    * person must choose a company.
    */
   private async currentAccess(refresh = false): Promise<TaskAccess> {
-    const mode = this.me?.companies.find((m) => m.firma === this.config.company)?.tryb;
-    if (!this.me || (refresh && mode !== 'cdc')) {
+    if (!this.me || refresh) {
       if ((await this.loadIdentity()) === 'choose') throw new AppError('BLOCKED');
     }
     return taskAccess(this.me!, this.config.company, { cdcHost: this.config.cdcHost, session: this.session, fetchFn: this.ports.fetch });
@@ -1263,8 +1266,9 @@ export class Controller {
    * Output: none. Login required (also a second 401 from CDC) →
    * `sessionRevoked` when the session really ended; stopped work (a
    * licence refusal already handled by `withLicenceRetry`) keeps its
-   * reason; a CDC refusal shows its text in `tasksNote` (tasks are
-   * cleared when CDC is not on v2 or refuses the company, else kept;
+   * reason; a CDC refusal shows its text in `tasksNote` (tasks and
+   * notifications are cleared when CDC is not on v2, refuses the
+   * company or does not accept the CogniFly login, else kept;
    * CDC not answering also marks `offline`); anything else (network,
    * server error) → `offline`, tasks kept.
    */
@@ -1276,8 +1280,10 @@ export class Controller {
     }
     if (!this.view.loggedIn || this.view.blocked || !this.isCurrent(epoch)) return;
     if (e instanceof RefusalError) {
-      const drop = e.code === 'CDC_NIEZGODNE' || e.code === 'BRAK_DOSTEPU_FIRMY';
-      this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...(drop ? { tasks: [] } : {}) });
+      const drop = e.code === 'CDC_NIEZGODNE' || e.code === 'BRAK_DOSTEPU_FIRMY' || e.code === CDC_LOGIN_REFUSED;
+      if (drop) await this.showBadge(0);
+      const cleared = drop ? { tasks: [], notifications: [], unread: 0 } : {};
+      this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...cleared });
       return;
     }
     this.update({ offline: true });
@@ -1288,15 +1294,17 @@ export class Controller {
    *
    * Call: `await this.sessionRevoked()` on `LoginRequiredError`.
    * Expects: nothing.
-   * Output: none; logged-out view, notification memory cleared,
-   * daemon stopped, login screen opened.
+   * Output: none; logged-out view, who the person was and the
+   * notification memory forgotten, daemon stopped, login screen
+   * opened.
    */
   private async sessionRevoked(): Promise<void> {
     clearSeen(this.ports.store);
+    this.me = null;
     this.forgetAccess();
     this.forgetTasks();
     await this.showBadge(0);
-    this.update({ loggedIn: false, offline: false, blocked: null, ...NO_TASKS });
+    this.update({ loggedIn: false, offline: false, osoba: null, sub: null, blocked: null, ...NO_TASKS });
     await this.stopFiles();
     await this.ports.showScreen('login');
   }
@@ -1308,10 +1316,14 @@ export class Controller {
    * Expects: the unread entries from CDC.
    * Output: number of new entries; only each entry's `title` (one
    * short line) is shown; a failed notification is logged and
-   * skipped (the icon number still counts it); seen ids saved.
+   * skipped (the icon number still counts it); seen ids saved. The
+   * first poll of an app run only remembers, even with a stored
+   * memory: entries that came while the app was closed do not burst
+   * out at start (they are in the list and the icon number).
    */
   private async announce(items: CdcNotification[]): Promise<number> {
-    const { fresh, seen } = pickNewNotifications(items, loadSeen(this.ports.store));
+    const { fresh, seen } = pickNewNotifications(items, this.announcedInRun ? loadSeen(this.ports.store) : null);
+    this.announcedInRun = true;
     saveSeen(this.ports.store, seen);
     for (const n of fresh) {
       await this.ports.notify(NOTIFICATION_TITLE, notificationBody(n.title))
@@ -1462,8 +1474,9 @@ export class Controller {
    *
    * Call: rpc `login.confirm`.
    * Expects: a pending login.
-   * Output: the logged-in e-mail; an old stop reason is cleared and
-   * the poll checks access first (due for a new session).
+   * Output: the logged-in e-mail; an old stop reason, who the
+   * previous person was and their tasks are cleared, and the poll
+   * checks access first (due for a new session).
    * Throws: `CognitoError('NO_PENDING_LOGIN')`; `WRONG_CODE` keeps the
    * pending login for a retry, other errors drop it.
    */
@@ -1477,8 +1490,10 @@ export class Controller {
       throw e;
     }
     this.pending = null;
+    this.me = null; // the next poll reads /ja of the person now logged in
     this.forgetAccess();
-    this.update({ loggedIn: true, offline: false, email: pending.email, blocked: null });
+    this.forgetTasks();
+    this.update({ loggedIn: true, offline: false, email: pending.email, osoba: null, sub: null, blocked: null, ...NO_TASKS });
     void this.poll();
     return { email: pending.email };
   }

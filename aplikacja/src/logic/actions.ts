@@ -13,7 +13,12 @@ export type Action =
 export interface LocalContext {
   /** A Claude thread of this task is recorded on this computer. */
   hasThread?: boolean;
-  /** The person took the task in this app run ("Biorę" here). */
+  /**
+   * The person took the task in this app run ("Biorę" here). Kept in
+   * memory only, by design: after an app restart a task taken
+   * earlier, with no local thread, shows "Kontynuuj tutaj" (spec
+   * §3.11: continuing from the saved state is then the right offer).
+   */
   takenHere?: boolean;
 }
 
