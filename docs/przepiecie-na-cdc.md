@@ -61,8 +61,14 @@ pozycje oznaczone „blokuje” nie są spełnione.
       `PRZERWA`), zanim zawoła CDC albo Heartwood, żeby nie ujawniać cudzych
       plików ani odwołań.
 - [ ] Heartwood zakłada pracę `cdc:<id>` przy pierwszej blokadzie (kontrakt CDC
-      z 22.11 to zakłada; CogniFly nie woła `PUT /work` i nie zakłada ani nie
-      zwalnia blokad). Do potwierdzenia po stronie Heartwood.
+      z 22.11 to zakłada; serwer CogniFly nie woła `PUT /work` i nie zakłada ani
+      nie zwalnia blokad). Do potwierdzenia po stronie Heartwood.
+- [ ] **OTWARTE ZEWNĘTRZNE:** jedyny wyjątek to skrypt `przenies-do-cdc`: dla
+      zadania z odwołaniami, którego praca `cdc:<id>` jeszcze nie istnieje (404
+      `WORK`), zakłada ją przez `PUT /int/.../work/cdc:<id>` `{writer: null,
+      closed: false}` i ponawia odwołanie raz. Heartwood ma potwierdzić, że takie
+      założenie pracy (bez blokady, przed pierwszą blokadą) jest dozwolone i nie
+      koliduje z późniejszym założeniem przy blokadzie.
 - [ ] Kontrakt odwołań opisany jest dziś tylko w worktree Heartwood: ma trafić do
       jego dokumentacji.
 
@@ -94,7 +100,8 @@ pozycje oznaczone „blokuje” nie są spełnione.
       `POST …/tasks/import` i ustawień firmy: import i ustawienia robi operator
       własną rolą (skrypty).
 - [ ] Limity czasu: Lambda 30 s, API Gateway 29 s, wywołania CDC 25 s
-      (trasy plików mają budżet 25 s). Niczego nie zmieniamy.
+      (trasy plików mają budżet 25 s łącznie, w tym odczyt z CDC najwyżej 20 s).
+      Niczego nie zmieniamy.
 
 ### Klienty (blokady wydania, robi człowiek)
 
@@ -144,7 +151,9 @@ Zmiana zapamiętuje czas (`LastModifiedDate` parametru). **Odczekaj 65 s**
 (60 s plus 5 s zapasu na rozjazd zegarów; cache flagi to 30 s). `przenies-do-cdc`
 sam odmówi, jeśli minęło mniej.
 
-**3 i 4. Harmonogramy i import** robi jeden skrypt, krokami idempotentnymi
+**3 i 4. Import, potem harmonogramy i odwołania** robi jeden skrypt, krokami idempotentnymi
+(kolejność: import → usunięcie harmonogramów tylko potwierdzonych zadań tej firmy →
+przepisanie odwołań)
 (po błędzie uruchom go ponownie; CDC pomija identyfikatory, które już ma):
 
 ```bash
@@ -165,6 +174,14 @@ nie jest nieaktywny (lista winnych, nic nie zapisane). Potem:
    Harmonogramy innych firm i takie, których nie dało się odczytać, zostają;
    skrypt wypisuje, ile ich zostawił;
 3. przepisuje odwołania Heartwood `cognifly:<id>` na `cdc:<id>` i zamyka stare prace.
+   Heartwood zakłada pracę `cdc:<id>` dopiero przy pierwszej blokadzie, więc przed
+   nią `PUT …/work/cdc:<id>/refs` odpowiada 404 `reason: WORK`. Wtedy skrypt (tylko
+   z `--zastosuj`) zakłada pracę `PUT /int/orgs/pilot/work/cdc:<id>`
+   `{writer: null, closed: false}`, wypisuje linię „Praca cdc:<id>: nie istniała
+   w Heartwood, założono ją” i ponawia odwołanie **jeden raz**. Ponowne uruchomienie
+   jest bezpieczne (praca już jest, nic nie zakłada drugi raz). Gdy założenie albo
+   ponowienie się nie uda, przebieg kończy się kodem 1, a stara praca zostaje
+   otwarta z odwołaniem: uruchom skrypt ponownie po wyjaśnieniu błędu.
 
 **Zaległa eskalacja.** Zadania wypisane w linii „Zaległa eskalacja” mają
 `escalateAt = teraz`: CDC podniesie dla nich alarm `nikt_nie_wzial` przy najbliższym
@@ -317,8 +334,8 @@ zostają w „przełączaniu”). Po wycofaniu `odtworz-zdarzenia` odmówi (flag
 
 - zadania utworzone w CDC po przełączeniu (przenosi się ręcznie),
 - zmiany stanu na zaimportowanych zadaniach,
-- harmonogramy eskalacji (usunięte w kroku 3; po wycofaniu nie ma ich kto odtworzyć),
-- prace Heartwood `cognifly:<id>` (zamknięte w kroku 4; odwołania wskazują `cdc:<id>`),
+- harmonogramy eskalacji (usunięte w krokach 3 i 4 po imporcie; po wycofaniu nie ma ich kto odtworzyć),
+- prace Heartwood `cognifly:<id>` (zamknięte w krokach 3 i 4; odwołania wskazują `cdc:<id>`),
 - zdarzenia Heartwood z `przerwa` i `cdc` (odrzucone, nigdzie niezapisane),
 - zdarzenia z szyny CogniFly przetworzone po przełączeniu (pominięte),
 - konteksty robocze (pakiet, autozapis) zostają w CDC i są niewidoczne dla starej
@@ -333,7 +350,9 @@ CDC już ma. Dla pilota (dwie osoby) akceptowane.
 
 - **Zewnętrzne, Heartwood:** brak sprawdzania praw acting-as na `/int refs`
   (stąd `PLIKI_ODWOLANIA` wyłączone, także w trybie `stare`); założenie pracy
-  `cdc:<id>` przy pierwszej blokadzie; kontrakt odwołań tylko w worktree Heartwood.
+  `cdc:<id>` przy pierwszej blokadzie; założenie pracy `cdc:<id>` przez skrypt
+  migracji przy odwołaniach (do potwierdzenia); kontrakt odwołań tylko w worktree
+  Heartwood.
 - **Blokada wydania:** `DEFAULT_CONFIG.cdcHost` (pusty) i zakres Tauri HTTP;
   `konfiguruj --adres-cdc` we wtyczce.
 - **Ręczne sprawdzenie S13/S14** na Claude Desktop (sekcja wyżej).

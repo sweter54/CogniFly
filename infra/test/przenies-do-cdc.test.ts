@@ -27,9 +27,13 @@ const task = (p: Partial<Task>): Task => ({
   utworzono: '2026-11-30T10:00:00.000Z', opis: 'Nowy PR #12\nszczegóły', ...p,
 });
 
-/** Fake dependencies; every write is a spy. */
+/**
+ * Fake dependencies; every write is a spy. Heartwood is faked like the real
+ * one: a ref PUT on a `cdc:` work that was never created is 404 `WORK`.
+ */
 function fakes(o: { flag?: FlagInfo; tasks?: Task[]; people?: PersonRecord[]; schedules?: EscalationSchedule[] } = {}) {
   const deleted = new Set<string>();
+  const works = new Set<string>();
   const deps = {
     readFlag: vi.fn(async () => o.flag ?? PRZERWA),
     readTasks: vi.fn(async () => o.tasks ?? [task({})]),
@@ -39,13 +43,17 @@ function fakes(o: { flag?: FlagInfo; tasks?: Task[]; people?: PersonRecord[]; sc
     importTasks: vi.fn<MigrateDeps['importTasks']>(async (_f, ts) => ({ imported: ts.map((t) => t.id), skipped: [] })),
     work: {
       getWorkFiles: vi.fn<WorkClient['getWorkFiles']>(async () => ({ writer: null, closed: false, locks: [], hiddenLocks: 0, versions: [], refs: [] })),
-      putWorkRef: vi.fn(async () => {}), deleteWorkRef: vi.fn(async () => {}), putWork: vi.fn(async () => {}),
+      putWorkRef: vi.fn<WorkClient['putWorkRef']>(async (_org, id) => {
+        if (id.startsWith('cdc:') && !works.has(id)) throw new IntError(404, 'NOT_FOUND', 'WORK');
+      }),
+      deleteWorkRef: vi.fn(async () => {}),
+      putWork: vi.fn<WorkClient['putWork']>(async (_org, id) => { works.add(id); }),
     },
     now: () => NOW,
   } satisfies MigrateDeps;
   const lines: string[] = [];
   const writes = () => [deps.importTasks, deps.deleteEscalation, deps.work.putWorkRef, deps.work.deleteWorkRef, deps.work.putWork];
-  return { deps, lines, log: (s: string) => lines.push(s), writes };
+  return { deps, lines, log: (s: string) => lines.push(s), writes, works };
 }
 const imported = (f: ReturnType<typeof fakes>): ImportTask[] => f.deps.importTasks.mock.calls.flatMap((c) => c[1]);
 
@@ -168,7 +176,7 @@ describe('work references', () => {
     });
     expect(await migrate(opts(), f.deps, f.log)).toBe(0);
     expect(f.deps.work.getWorkFiles).toHaveBeenCalledWith('pilot', 'cognifly:zad_000000000001');
-    expect(f.deps.work.putWorkRef).toHaveBeenCalledTimes(1);
+    expect(f.deps.work.putWorkRef).toHaveBeenCalledTimes(2); // 404 WORK, work created, retried once
     expect(f.deps.work.putWorkRef).toHaveBeenCalledWith('pilot', 'cdc:zad_000000000001', { space: 'ws:wspolne', path: 'Zadania/a.docx' });
     expect(f.deps.work.deleteWorkRef).toHaveBeenCalledWith('pilot', 'cognifly:zad_000000000001', { space: 'ws:wspolne', path: 'Zadania/a.docx' });
     expect(f.deps.work.putWork).toHaveBeenCalledWith('pilot', 'cognifly:zad_000000000001', { writer: null, closed: true });
@@ -188,6 +196,51 @@ describe('work references', () => {
     expect(await moveWork(work, 'pilot', 'zad_000000000002')).toBe(0);
     work.getWorkFiles.mockRejectedValue(new IntError(500, 'BOOM'));
     await expect(moveWork(work, 'pilot', 'zad_000000000003')).rejects.toThrow(/500/);
+  });
+
+  const withRef = (f: ReturnType<typeof fakes>) => f.deps.work.getWorkFiles.mockResolvedValue({
+    writer: null, closed: false, locks: [], hiddenLocks: 0, versions: [], refs: [ref('Zadania/a.docx')],
+  });
+
+  test('missing_cdc_work_is_created_then_the_ref_is_moved_and_it_is_logged', async () => {
+    const f = fakes();
+    withRef(f);
+    const order: string[] = [];
+    f.deps.work.putWork.mockImplementation(async (_o, id, st) => { order.push(`work ${id} ${st.closed}`); f.works.add(id); });
+    f.deps.work.deleteWorkRef.mockImplementation(async () => { order.push('delete old ref'); });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    expect(order).toEqual(['work cdc:zad_000000000001 false', 'delete old ref', 'work cognifly:zad_000000000001 true']);
+    expect(f.deps.work.putWork).toHaveBeenCalledWith('pilot', 'cdc:zad_000000000001', { writer: null, closed: false });
+    expect(f.lines.join('\n')).toMatch(/cdc:zad_000000000001.*założono/);
+  });
+
+  test('a_rerun_after_the_work_was_created_does_not_create_it_again', async () => {
+    const f = fakes();
+    withRef(f);
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    const creations = f.deps.work.putWork.mock.calls.filter((c) => c[1] === 'cdc:zad_000000000001');
+    expect(creations).toHaveLength(1);
+  });
+
+  test('a_failed_work_creation_fails_the_run_and_the_old_work_stays_open_with_its_ref', async () => {
+    const f = fakes();
+    withRef(f);
+    f.deps.work.putWork.mockRejectedValue(new IntError(500, 'BOOM'));
+    expect(await migrate(opts(), f.deps, f.log)).toBe(1);
+    expect(f.deps.work.putWorkRef).toHaveBeenCalledTimes(1);
+    expect(f.deps.work.deleteWorkRef).not.toHaveBeenCalled();
+    expect(f.deps.work.putWork).not.toHaveBeenCalledWith('pilot', 'cognifly:zad_000000000001', expect.anything());
+    expect(f.lines.join('\n')).toMatch(/Praca zad_000000000001: błąd/);
+  });
+
+  test('a_ref_404_other_than_work_is_not_retried', async () => {
+    const f = fakes();
+    withRef(f);
+    f.deps.work.putWorkRef.mockRejectedValue(new IntError(404, 'NOT_FOUND'));
+    expect(await migrate(opts(), f.deps, f.log)).toBe(1);
+    expect(f.deps.work.putWorkRef).toHaveBeenCalledTimes(1);
+    expect(f.deps.work.putWork).not.toHaveBeenCalled();
   });
 
   test('a_heartwood_failure_for_one_task_fails_the_run_and_the_next_task_still_runs', async () => {

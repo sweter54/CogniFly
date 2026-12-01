@@ -25,7 +25,10 @@
  *     task whose schedule is gone or past gets `escalateAt = now` and is
  *     listed as an overdue escalation;
  *  3. per imported task: work references `cognifly:<id>` -> `cdc:<id>` in
- *     Heartwood, then the old work is closed.
+ *     Heartwood, then the old work is closed. Heartwood creates `cdc:<id>`
+ *     only at the first lock, so when a ref PUT is 404 `WORK` the script
+ *     creates the work (`PUT /int/.../work/cdc:<id>`, no writer, open) and
+ *     tries the ref once more; if that fails the old work stays open.
  * Every step is idempotent: after a failure run it again (CDC skips ids it
  * already has).
  *
@@ -303,16 +306,45 @@ export function ruleWithSubs(rule: Regula, subOf: Map<string, string>): { rule: 
 }
 
 /**
+ * Adds a reference to the new work, creating the work when Heartwood lacks it.
+ *
+ * Call: `await putRefCreatingWork(work, 'pilot', 'cdc:zad_…', ref, log)`.
+ * Expects: the work `cdc:<id>` may not exist yet (Heartwood creates it at
+ * the first lock; before that a ref PUT is 404 with reason `WORK`).
+ * Output: resolves once the reference is there. On 404 `WORK` the work is
+ * created open and without a writer (`PUT /int/.../work/<id>`), logged, and
+ * the reference is tried ONCE more. Any other error, a failed creation or
+ * a failed retry is thrown (the caller does not touch the old work then).
+ */
+async function putRefCreatingWork(
+  work: WorkClient, org: string, workId: string, ref: { space: string; path: string }, log: (s: string) => void,
+): Promise<void> {
+  try {
+    await work.putWorkRef(org, workId, ref);
+    return;
+  } catch (e) {
+    if (!(e instanceof IntError && e.status === 404 && e.reason === 'WORK')) throw e;
+  }
+  await work.putWork(org, workId, { writer: null, closed: false });
+  log(`Praca ${workId}: nie istniała w Heartwood, założono ją (bez piszącego, otwarta).`);
+  await work.putWorkRef(org, workId, ref);
+}
+
+/**
  * Moves one task's Heartwood work from `cognifly:<id>` to `cdc:<id>`.
  *
- * Call: `await moveWork(client, 'pilot', 'zad_…')`.
+ * Call: `await moveWork(client, 'pilot', 'zad_…', log)`.
  * Expects: the task is already in CDC.
  * Output: how many references moved. Each reference is added to the new
- * work first, then removed from the old one; the old work is then closed
- * (writer none). A task without old work (404) is left alone. References
- * to deleted files are not moved. Throws on any other Heartwood error.
+ * work first (creating `cdc:<id>` when Heartwood does not have it yet, see
+ * `putRefCreatingWork`), then removed from the old one; the old work is
+ * then closed (writer none). A task without old work (404) is left alone.
+ * References to deleted files are not moved. Throws on any other Heartwood
+ * error, before the old work is closed. Safe to run again.
  */
-export async function moveWork(work: WorkClient, org: string, taskId: string): Promise<number> {
+export async function moveWork(
+  work: WorkClient, org: string, taskId: string, log: (s: string) => void = () => {},
+): Promise<number> {
   const oldId = `cognifly:${taskId}`;
   const newId = `cdc:${taskId}`;
   let files;
@@ -325,7 +357,7 @@ export async function moveWork(work: WorkClient, org: string, taskId: string): P
   let moved = 0;
   for (const r of files.refs ?? []) {
     if (r.deleted) continue;
-    await work.putWorkRef(org, newId, { space: r.space, path: r.path });
+    await putRefCreatingWork(work, org, newId, { space: r.space, path: r.path }, log);
     await work.deleteWorkRef(org, oldId, { space: r.space, path: r.path });
     moved += 1;
   }
@@ -446,7 +478,7 @@ async function execute(
 
   for (const id of inCdc) {
     try {
-      const moved = await moveWork(deps.work, o.firma, id);
+      const moved = await moveWork(deps.work, o.firma, id, log);
       if (moved > 0) log(`Praca ${id}: przepisano ${moved} odwołań, stara praca zamknięta.`);
     } catch (e) {
       failed = true;
