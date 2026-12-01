@@ -24,6 +24,9 @@ const { handler } = await import('../../src/api/index.js');
 const { zapiszOsobe, zapiszTozsamosc } = await import('../../src/dane/konfiguracja.js');
 const { watchesOf } = await import('../../src/dane/dostarczenia.js');
 const { utworzZadanie, wez } = await import('../../src/dane/kolejka.js');
+const { zapiszZdarzenie } = await import('../../src/dane/historia.js');
+const { idZdarzenia } = await import('@cognifly/wspolne');
+type Zdarzenie = import('@cognifly/wspolne').Zdarzenie;
 
 const tabela = ustawTabeleTestowa('cognifly-test-api-dostarczenia-cdc');
 beforeAll(async () => {
@@ -111,6 +114,49 @@ describe('POST /dostarczenia in mode cdc', () => {
   test('a task of another PR is 403 INNY_PR', async () => {
     cdc.tasks.set(ID, crTask({ description: 'https://github.com/o/r/pull/7' }));
     expect(await start('f-cdc')).toMatchObject({ status: 403, body: { kod: 'INNY_PR' } });
+  });
+});
+
+/** Writes the old HIST + ZAD rows of an imported CR task (it keeps its `zad_` id). */
+async function importedCr(id: string, podmiot: Zdarzenie['podmiot']) {
+  const zdarzenie: Zdarzenie = {
+    id: idZdarzenia('github', `import-${id}`), firma: 'f-cdc', zrodlo: 'github', typ: 'github.pr.prosba_o_review',
+    czas: new Date(Date.now() - 5_000).toISOString(), podmiot, opis: 'CR', wymagaPracy: true,
+  };
+  await zapiszZdarzenie(zdarzenie);
+  await utworzZadanie('f-cdc', zdarzenie.id, ['michal'], { opis: 'CR', id });
+}
+
+describe('POST /dostarczenia in mode cdc for imported tasks (old rows kept)', () => {
+  const IMPORTED = 'zad_' + 'd'.repeat(12);
+  const description = 'Prośba o recenzję PR #5 (repo o/r) od ania';
+
+  test('an imported-style description with old ZAD/HIST rows starts the watch', async () => {
+    await importedCr(IMPORTED, { repo: 'o/r', pr: 5 });
+    cdc.tasks.set(IMPORTED, crTask({ id: IMPORTED, description }));
+    expect(await start('f-cdc', { id: IMPORTED })).toMatchObject({ status: 200, body: { ocena: { ready: true } } });
+    expect((await watchesOf('f-cdc')).find((w) => w.reviewTaskId === IMPORTED)).toMatchObject({ pr: 5, reviewer: 'michal' });
+  });
+
+  test('a crafted description cannot name another repo/PR than the old event', async () => {
+    const id = 'zad_' + 'e'.repeat(12);
+    await importedCr(id, { repo: 'o/r', pr: 5 });
+    cdc.tasks.set(id, crTask({ id, description: 'https://github.com/evil/x/pull/9 zobacz' }));
+    github.prs.set('evil/x#9', { ...prOk, number: 9 });
+    expect(await start('f-cdc', { id, repo: 'evil/x', pr: 9 })).toMatchObject({ status: 403, body: { kod: 'INNY_PR' } });
+  });
+
+  test('the old rows do not overrule CDC ownership', async () => {
+    const id = 'zad_' + 'f'.repeat(12);
+    await importedCr(id, { repo: 'o/r', pr: 5 });
+    cdc.tasks.set(id, crTask({ id, description, ownerSub: 'sub-ania' }));
+    expect(await start('f-cdc', { id })).toMatchObject({ status: 403, body: { kod: 'BRAK_DOSTEPU' } });
+  });
+
+  test('no old rows and an odd description is 400 ZLE_ZADANIE', async () => {
+    const id = 'zad_' + '1'.repeat(12);
+    cdc.tasks.set(id, crTask({ id, description }));
+    expect(await start('f-cdc', { id })).toMatchObject({ status: 400, body: { kod: 'ZLE_ZADANIE' } });
   });
 });
 
