@@ -12,11 +12,16 @@ button { max-width: 100%; font: inherit; padding: 7px 14px; border: 0; border-ra
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
 button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; min-width: 0; }
-#status { min-height: 1.4em; margin: 8px 0; color: var(--muted); overflow-wrap: anywhere; }
+#status { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#status:empty { display: none; }
+/* Outside the login screen the message floats over the content: it takes no room, so nothing jumps when it appears. */
+body:not([data-screen="login"]) #status:not(:empty) { position: fixed; right: 20px; bottom: 14px; z-index: 30; max-width: min(28rem, calc(100vw - 40px)); padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: Canvas; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
+body[data-screen="login"] #status:empty { display: block; min-height: 1.4em; }
+body[data-screen="login"] #status { margin: 8px 0; }
 #status[data-kind="error"] { color: var(--error); }
 #status[data-kind="ok"] { color: var(--ok); }
 .banner { margin: 0; padding: 10px 20px; background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--error); font-weight: 500; overflow-wrap: anywhere; }
-.bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .bar h1 { margin: 0; }
 .tasks { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .task { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
@@ -52,7 +57,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .facts select { max-width: 100%; }
 .actions.start { justify-content: flex-start; margin-top: 10px; }
-.folder-row { margin-top: 0; }
+.folder-row { margin: 0 0 16px; }
 .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; background: color-mix(in srgb, var(--line) 60%, transparent); }
 .badge[data-state="nowe"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .badge[data-state="eskalowane"] { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
@@ -194,6 +199,14 @@ dialog textarea, dialog select { width: 100%; max-width: 100%; font: inherit; pa
 body[data-screen="login"] #sidebar, body[data-screen="login"] .divider { display: none; }
 body[data-screen="login"] #app { grid-template-columns: minmax(0, 1fr); }
 body[data-screen="login"] #app > main { grid-column: 1; }
+
+/* tasks out of reach: one centred panel (logo, reason, actions), no sidebar and no empty panes */
+.lone-panel { max-width: 26rem; margin: 8vh auto 0; display: grid; gap: 12px; justify-items: center; text-align: center; }
+.lone-panel h1 { margin: 0; }
+.lone-panel p { margin: 0; overflow-wrap: anywhere; }
+.lone-panel .actions { justify-content: center; }
+.logo { display: block; }
+.login-logo { margin: 0 0 12px; }
 
 /* task description (free text, may be long or empty) */
 .task .description { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }

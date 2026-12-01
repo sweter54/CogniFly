@@ -36,7 +36,18 @@
     <main>
       <p id="status" role="status"></p>
 
+      <section id="screen-nolink" class="lone-panel" hidden>
+        <img class="logo" src="/logo.png" alt="" width="72" height="72" />
+        <h1>CogniFly</h1>
+        <p id="nolink-text" role="status"></p>
+        <div class="actions">
+          <button type="button" id="nolink-retry">Spróbuj ponownie</button>
+          <button type="button" id="nolink-settings" class="secondary">Zmień firmę</button>
+        </div>
+      </section>
+
       <section id="screen-login" hidden>
+        <img class="logo login-logo" src="/logo.png" alt="" width="56" height="56" />
         <ol class="steps" aria-label="Postęp logowania">
           <li data-step="email">1. E-mail</li>
           <li data-step="code">2. Kod z maila</li>

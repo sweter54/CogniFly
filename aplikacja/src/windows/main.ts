@@ -9,6 +9,7 @@ import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
+import { linkState } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
 import { byId, connect, messageFor, setStatus } from './ui.js';
@@ -24,8 +25,6 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
  * banner shows why work is stopped (logged in only).
  */
 function renderHeader(view: InboxView): void {
-  byId('sidebar').hidden = needsSetup(view);
-  byId('app').dataset.chrome = needsSetup(view) ? 'none' : 'full';
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const banner = byId('blocked');
@@ -97,6 +96,25 @@ async function main(): Promise<void> {
   const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'));
 
   /**
+   * Sets what surrounds the screen: the sidebar and the inbox give way
+   * to one panel (logo, reason, actions) when the tasks are out of reach.
+   * Call: after the view or the current screen changed. Expects: nothing.
+   * Output: none; the panel replaces the inbox, and the sidebar is gone
+   * on the inbox and settings screens (the files screen keeps it).
+   */
+  function renderChrome(): void {
+    const link = linkState(view);
+    const lone = link.down && (current === 'inbox' || current === 'settings');
+    const bare = needsSetup(view) || lone;
+    byId('sidebar').hidden = bare;
+    byId('app').dataset.chrome = bare ? 'none' : 'full';
+    const panel = link.down && current === 'inbox';
+    byId('screen-nolink').hidden = !panel;
+    byId('nolink-text').textContent = link.message;
+    byId('screen-inbox').hidden = current !== 'inbox' || panel;
+  }
+
+  /**
    * Navigates to a screen; until setup is finished (logged in and a
    * work folder chosen) only the setup is reachable.
    * Call: `go(screen)`. Expects: any screen.
@@ -116,6 +134,7 @@ async function main(): Promise<void> {
       login.reset();
       showLogoutReason(view);
     } else if (current === 'login' && !view.workFolder) login.showFolder();
+    renderChrome();
   }
 
   /**
@@ -134,6 +153,7 @@ async function main(): Promise<void> {
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);
     else if (current === 'settings') settings.showFolder(view.workFolder);
+    renderChrome();
   }
 
   const bus = tauriBus();
@@ -157,6 +177,11 @@ async function main(): Promise<void> {
   window.addEventListener('focus', () => {
     if (current === 'inbox') inbox.refresh();
   });
+  byId('nolink-retry').addEventListener('click', () => {
+    setStatus('Sprawdzam połączenie…');
+    call('inbox.refresh', {}).then((next) => { setStatus(''); apply(next as InboxView); }).catch((e) => setStatus(messageFor(e), 'error'));
+  });
+  byId('nolink-settings').addEventListener('click', () => go('settings'));
   byId('logout').addEventListener('click', () => void call('session.logout', {}).catch((e) => setStatus(messageFor(e), 'error')));
   renderHeader(view);
   go(view.loggedIn ? 'inbox' : 'login');
