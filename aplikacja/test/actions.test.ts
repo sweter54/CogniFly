@@ -21,7 +21,7 @@ const ROLES: Record<string, Partial<Task>> = {
 const TABLE: Record<TaskState, Record<string, Action[]>> = {
   wolne: { wlasciciel: [], kandydat: ['biore', 'przekaz'], akceptujacy: [], zlecajacy: ['anuluj'], obcy: [] },
   w_trakcie: {
-    wlasciciel: ['oddaj_do_akceptacji', 'zakoncz', 'nie_moge', 'przekaz', 'pracuj_w_claude'],
+    wlasciciel: ['oddaj_do_akceptacji', 'pracuj_w_claude', 'zakoncz', 'nie_moge', 'przekaz'],
     kandydat: [], akceptujacy: [], zlecajacy: ['anuluj'], obcy: [],
   },
   do_akceptacji: { wlasciciel: [], kandydat: [], akceptujacy: ['zaakceptuj', 'do_poprawy'], zlecajacy: ['anuluj'], obcy: [] },
@@ -40,14 +40,14 @@ describe('actionsFor', () => {
 
   it('roles_are_summed_without_duplicates', () => {
     const t = task('w_trakcie', { ownerSub: ME, requester: ME, candidates: [ME] });
-    expect(actionsFor(t, ME)).toEqual(['oddaj_do_akceptacji', 'zakoncz', 'nie_moge', 'przekaz', 'pracuj_w_claude', 'anuluj']);
+    expect(actionsFor(t, ME)).toEqual(['oddaj_do_akceptacji', 'pracuj_w_claude', 'zakoncz', 'nie_moge', 'przekaz', 'anuluj']);
     const free = task('wolne', { candidates: [ME], requester: ME, returned: { note: 'nie', by: 'x', at: '' } });
     expect(actionsFor(free, ME)).toEqual(['biore', 'przekaz', 'zmien_kandydatow', 'anuluj']);
   });
 
   it('owner_in_progress_has_submit_finish_cant_pass_claude', () => {
     const t = task('w_trakcie', { ownerSub: ME, review: { note: 'popraw', by: 'x', at: '' } });
-    expect(actionsFor(t, ME)).toEqual(['oddaj_do_akceptacji', 'zakoncz', 'nie_moge', 'przekaz', 'pracuj_w_claude']);
+    expect(actionsFor(t, ME)).toEqual(['oddaj_do_akceptacji', 'pracuj_w_claude', 'zakoncz', 'nie_moge', 'przekaz']);
     expect(actionsFor({ ...t, ownerKind: 'agent' }, ME)).toEqual([]);
   });
 
@@ -81,6 +81,12 @@ describe('actionsFor', () => {
     const justTaken = task('w_trakcie', { ownerSub: ME });
     expect(actionsFor(justTaken, ME, { hasThread: false, takenHere: true })).toContain('pracuj_w_claude');
     expect(actionsFor(justTaken, ME, { hasThread: false, takenHere: true })).not.toContain('kontynuuj_tutaj');
+  });
+
+  it('the_claude_button_is_the_second_action_of_the_owner_whichever_it_is', () => {
+    const mine = task('w_trakcie', { ownerSub: ME });
+    expect(actionsFor(mine, ME, { hasThread: false })[1]).toBe('kontynuuj_tutaj');
+    expect(actionsFor(mine, ME, { hasThread: true })[1]).toBe('pracuj_w_claude');
   });
 });
 
@@ -144,7 +150,7 @@ describe('button texts', () => {
     }
     expect(actionLabel('pracuj_w_claude', false)).toBe('Pracuj w Claude');
     expect(actionLabel('pracuj_w_claude', true)).toBe('Wróć do wątku w Claude');
-    expect(actionLabel('kontynuuj_tutaj', false)).toBe('Kontynuuj tutaj');
+    expect(actionLabel('kontynuuj_tutaj', false)).toBe('Kontynuuj w Edytorze');
   });
 
   it('zly_akceptujacy_opens_person_picker', () => {

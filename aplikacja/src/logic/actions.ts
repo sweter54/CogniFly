@@ -26,7 +26,7 @@ export interface LocalContext {
 const LABELS: Record<Action, string> = {
   biore: 'Biorę', przekaz: 'Przekaż…', zmien_kandydatow: 'Zmień kandydatów…', oddaj_do_akceptacji: 'Oddaj do akceptacji…',
   zakoncz: 'Zakończ sam', nie_moge: 'Zwróć…', zaakceptuj: 'Zaakceptuj', do_poprawy: 'Do poprawy…', anuluj: 'Anuluj zadanie',
-  pracuj_w_claude: 'Pracuj w Claude', kontynuuj_tutaj: 'Kontynuuj tutaj',
+  pracuj_w_claude: 'Pracuj w Claude', kontynuuj_tutaj: 'Kontynuuj w Edytorze',
 };
 
 /** Alarm kinds with their Polish names. */
@@ -80,14 +80,15 @@ function returnedRow(task: Task, sub: string): Action[] {
  * Row "w_trakcie × właściciel-osoba".
  *
  * Call: `ownerRow(task, sub, local)`.
- * Output: the owner's buttons; the Claude button is `kontynuuj_tutaj`
- * when this computer has no thread and did not just take the task.
+ * Output: the owner's buttons, the Claude button second; it is
+ * `kontynuuj_tutaj` when this computer has no thread and did not just
+ * take the task.
  */
 function ownerRow(task: Task, sub: string, local: LocalContext): Action[] {
   const person = task.ownerKind === undefined || task.ownerKind === 'osoba';
   if (task.state !== 'w_trakcie' || task.ownerSub !== sub || !person) return [];
   const claude: Action = local.hasThread === false && local.takenHere !== true ? 'kontynuuj_tutaj' : 'pracuj_w_claude';
-  return ['oddaj_do_akceptacji', 'zakoncz', 'nie_moge', 'przekaz', claude];
+  return ['oddaj_do_akceptacji', claude, 'zakoncz', 'nie_moge', 'przekaz'];
 }
 
 /**
