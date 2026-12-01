@@ -8,7 +8,7 @@ import { button, DAEMON_WAIT_MS, el, pathEl, PICKER_WAIT_MS, row, runFileAction,
 /** How often an open section reads the task's files again. */
 const REFRESH_MS = 15_000;
 
-/** Tasks whose section is open (kept across redraws of the list). */
+/** Tasks whose Pliki tab is shown (kept across redraws of the list). */
 const openTasks = new Set<string>();
 /** Last drawn model per task (a redraw shows it at once). */
 const shown = new Map<string, TaskFilesModel>();
@@ -195,27 +195,38 @@ function wireButtons(li: HTMLElement, call: Call, taskId: string): void {
 }
 
 /**
- * Sets up "Pliki zadania" under a task.
+ * Sets up the "Pliki" tab of a task.
  *
- * Call: `wireFiles(li, task.id, state, call)` for every task item.
- * Expects: the task template; the Heartwood supervisor state.
- * Output: none; shown while Heartwood runs; opening the section
- * reads the files, an open section is read again every 15 s while
- * on screen; an open section and its last data survive redraws.
+ * Call: `wireFiles(li, task.id, state, call, active)` for every task item.
+ * Expects: the task template; the Heartwood supervisor state; whether
+ * the Pliki tab is the one shown.
+ * Output: none; without a running Heartwood the tab says so; while the
+ * tab is shown the files are read once and again every 15 s; the last
+ * data survives redraws.
  */
-export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call: Call): void {
-  const box = part<HTMLDetailsElement>(li, '.task-files');
-  box.hidden = state !== 'running';
-  if (box.hidden) return;
+export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call: Call, active: boolean): void {
+  const running = state === 'running';
+  part(li, '.files-off').hidden = running;
+  part(li, '.files-body').hidden = !running;
+  if (!running) return void openTasks.delete(taskId);
   timer ??= setInterval(() => refreshOpen(call), REFRESH_MS);
   wireButtons(li, call, taskId);
-  box.open = openTasks.has(taskId);
   const last = shown.get(taskId);
   if (last) draw(li, call, taskId, last);
-  box.addEventListener('toggle', () => {
-    if (box.open === openTasks.has(taskId)) return; // set by a redraw
-    if (!box.open) return void openTasks.delete(taskId);
-    openTasks.add(taskId);
-    reload(call, taskId);
-  });
+  setFilesActive(call, taskId, active);
+}
+
+/**
+ * Tells the module whether the Pliki tab of a task is shown.
+ *
+ * Call: `setFilesActive(call, id, true)` when the tab is opened (and
+ * from `wireFiles`), `false` when another tab is.
+ * Expects: Heartwood running (the caller checks).
+ * Output: none; showing the tab for the first time reads the files.
+ */
+export function setFilesActive(call: Call, taskId: string, active: boolean): void {
+  if (!active) return void openTasks.delete(taskId);
+  const was = openTasks.has(taskId);
+  openTasks.add(taskId);
+  if (!was) reload(call, taskId);
 }

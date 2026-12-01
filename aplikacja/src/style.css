@@ -224,3 +224,14 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .companies .company-status { grid-column: 1; font-size: .85rem; overflow-wrap: anywhere; }
 .companies li button { grid-column: 2; grid-row: 1 / span 3; padding: 4px 12px; font-size: .85rem; }
 .companies li[data-ready="false"]:not([data-active="true"]) { opacity: .6; }
+
+/* task card: tabs Opis / Akcje / Pliki (third row, under the state and the title) */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 10px; border-bottom: 1px solid var(--line); }
+.tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; padding: 6px 14px; font-weight: 500; }
+.tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.task .panel { min-width: 0; }
+.task[data-tab="opis"] .panel:not([data-panel="opis"]),
+.task[data-tab="akcje"] .panel:not([data-panel="akcje"]),
+.task[data-tab="pliki"] .panel:not([data-panel="pliki"]) { display: none; }
+.task .description.muted { white-space: normal; }
+.task .action-list { margin-top: 0; }

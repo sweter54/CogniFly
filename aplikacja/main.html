@@ -132,27 +132,38 @@
           <li class="task">
             <span class="badge"></span>
             <p class="desc"></p>
-            <p class="description"></p>
-            <ul class="flags"></ul>
-            <p class="saved"></p>
-            <p class="meta"></p>
-            <ul class="action-list"></ul>
-            <details class="task-files" hidden>
-              <summary>Pliki zadania</summary>
-              <div class="actions start">
-                <button type="button" class="files-lock secondary" hidden>Zablokuj pliki…</button>
-                <button type="button" class="release-all secondary" hidden>Zwolnij wszystkie</button>
+            <div class="tabs" role="tablist" aria-label="Zadanie">
+              <button type="button" role="tab" data-tab="opis">Opis</button>
+              <button type="button" role="tab" data-tab="akcje">Akcje</button>
+              <button type="button" role="tab" data-tab="pliki">Pliki</button>
+            </div>
+            <div class="panel" role="tabpanel" data-panel="opis">
+              <p class="description"></p>
+              <ul class="flags"></ul>
+              <p class="saved"></p>
+              <p class="meta"></p>
+            </div>
+            <div class="panel" role="tabpanel" data-panel="akcje">
+              <ul class="action-list"></ul>
+            </div>
+            <div class="panel task-files" role="tabpanel" data-panel="pliki">
+              <p class="files-off muted" hidden>Serwer plików nie działa, więc plików zadania nie widać.</p>
+              <div class="files-body">
+                <div class="actions start">
+                  <button type="button" class="files-lock secondary" hidden>Zablokuj pliki…</button>
+                  <button type="button" class="release-all secondary" hidden>Zwolnij wszystkie</button>
+                </div>
+                <p class="files-error" hidden></p>
+                <h3>Zablokowane</h3>
+                <ul class="file-locks rows"></ul>
+                <p class="locks-empty muted" hidden>Brak zablokowanych plików.</p>
+                <p class="hidden-note muted" hidden></p>
+                <h3>Zmienione w zadaniu</h3>
+                <ul class="file-changes rows"></ul>
+                <p class="changes-empty muted" hidden>Brak zmian w tym zadaniu.</p>
+                <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
               </div>
-              <p class="files-error" hidden></p>
-              <h3>Zablokowane</h3>
-              <ul class="file-locks rows"></ul>
-              <p class="locks-empty muted" hidden>Brak zablokowanych plików.</p>
-              <p class="hidden-note muted" hidden></p>
-              <h3>Zmienione w zadaniu</h3>
-              <ul class="file-changes rows"></ul>
-              <p class="changes-empty muted" hidden>Brak zmian w tym zadaniu.</p>
-              <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
-            </details>
+            </div>
           </li>
         </template>
       </section>
