@@ -110,6 +110,9 @@ function reviewEvent(k: Kontekst, repo: string, pr: number, autor: string | null
   };
 }
 
+/** Polish text of a review request naming a reviewer without a `sub`. */
+const KOMUNIKAT_BEZ_SUB = 'Nie mogę poprosić o recenzję: co najmniej jedna z wybranych osób nie ma jeszcze konta w CDC. Wybierz inną osobę albo poproś prowadzącego o uzupełnienie rejestru osób.';
+
 /**
  * Makes the review-request task in CDC with the person's own token.
  *
@@ -118,13 +121,15 @@ function reviewEvent(k: Kontekst, repo: string, pr: number, autor: string | null
  * Output: 200 `{ stan: 'ZGLOSZONO', zadanie: <id> }` after the PR check;
  * the history event is written once the task exists. The task's
  * `externalKey` is `github:review:<repo>#<pr>:<person>:<random>`.
- * Throws: 400 `ZLY_ADRESAT` (`pole: 'recenzenci'`) for a reviewer without
- * `sub`, nothing sent; a CDC failure as `asHttpError` (timeout: 503
+ * Throws: 400 `ZLY_ADRESAT` (`pole: 'recenzenci'`, with a Polish
+ * `komunikat`) for a reviewer without `sub`, nothing sent; a CDC failure as `asHttpError` (timeout: 503
  * `CDC_NIEDOSTEPNE`).
  */
 async function requestInCdc(k: Kontekst, repo: string, pr: number, chosen: { osoba: string; sub?: string }[]): Promise<Odpowiedz> {
   const subs = chosen.map((r) => r.sub);
-  if (!subs.every((s): s is string => !!s)) throw new HttpBlad(400, 'ZLY_ADRESAT', { pole: 'recenzenci' });
+  if (!subs.every((s): s is string => !!s)) {
+    throw new HttpBlad(400, 'ZLY_ADRESAT', { pole: 'recenzenci', komunikat: KOMUNIKAT_BEZ_SUB });
+  }
   const autor = await checkPr(k.firma, repo, pr);
   const rand = randomBytes(8).toString('hex');
   const event = reviewEvent(k, repo, pr, autor, rand);

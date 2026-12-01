@@ -111,6 +111,8 @@ describe('POST /recenzje in mode cdc', () => {
   test('a reviewer without sub is refused locally, CDC is not called', async () => {
     const r = await zglos('f-cdc', { repo: 'o/r', pr: 4, recenzenci: ['ania', 'bezsub'] });
     expect(r).toMatchObject({ status: 400, body: { kod: 'ZLY_ADRESAT', pole: 'recenzenci' } });
+    expect(r.body.komunikat).toMatch(/recenz/i);
+    expect(r.body.komunikat).not.toMatch(/Przekaza/);
     expect(sent).toHaveLength(0);
   });
 
