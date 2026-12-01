@@ -5,7 +5,7 @@
 // the redrawn list, so a refresh never clears what is typed.
 // Person text is shown with textContent only: it is data.
 import type { Person, Task } from '@cognifly/wspolne/api';
-import { ACTION_HINTS, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
+import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { RpcError } from '../../logic/rpc.js';
 import { armed, button, byId, el, messageFor, setStatus, type Call } from '../ui.js';
@@ -193,7 +193,7 @@ function start(task: Task, action: Action, ctx: CardContext): void {
     return;
   }
   const form: Draft['form'] = action === 'oddaj_do_akceptacji' ? 'submit' : action === 'przekaz' || action === 'zmien_kandydatow' ? 'person' : 'reason';
-  const draft: Draft = { form, action, text: '', picked: action === 'zmien_kandydatow' ? [...task.candidates] : [], askAcceptor: false };
+  const draft: Draft = { form, action, text: '', picked: action === 'zmien_kandydatow' ? [...task.candidates] : [], askAcceptor: action === 'oddaj_do_akceptacji' && acceptorFirst(task, ctx.sub) };
   drafts.set(task.id, draft);
   openForm(task, draft, ctx);
 }

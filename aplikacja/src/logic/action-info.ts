@@ -1,5 +1,6 @@
 // One-line description of what each task action does (shown under the
 // label in the detail pane). Fixed Polish text: never data from CDC.
+import type { Task } from '@cognifly/wspolne/api';
 import type { Action } from './actions.js';
 
 /** What happens when the person uses the action. */
@@ -19,6 +20,19 @@ export const ACTION_HINTS: Record<Action, string> = {
 
 /** Hint of the "Nowy wątek" button that sits next to "Wróć do wątku w Claude". */
 export const NEW_THREAD_HINT = 'Zacznij od nowa, bez poprzedniego wątku';
+
+/**
+ * Tells whether "Oddaj do akceptacji" must name the acceptor from the start.
+ *
+ * Call: `acceptorFirst(task, sub)`.
+ * Expects: the task and the person's CDC `sub` (null when unknown).
+ * Output: true when the person asked for the task and also works on it:
+ * the default acceptor is the requester, who may not accept their own
+ * work, so a first send without a name would only be refused.
+ */
+export function acceptorFirst(task: Task, sub: string | null): boolean {
+  return sub !== null && task.requester === sub && task.ownerSub === sub;
+}
 
 /**
  * Tells whether the open dialog still belongs to what is shown.

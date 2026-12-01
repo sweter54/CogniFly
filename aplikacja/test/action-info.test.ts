@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { actionLabel, type Action } from '../src/logic/actions.js';
-import { ACTION_HINTS, dialogStillValid } from '../src/logic/action-info.js';
+import { ACTION_HINTS, acceptorFirst, dialogStillValid } from '../src/logic/action-info.js';
+import type { Task } from '@cognifly/wspolne/api';
+
+const task = (over: Partial<Task>): Task => ({
+  id: 'zad_000000000001', org: 'pilot', title: 't', description: '', state: 'w_trakcie', version: 1, candidates: [], createdAt: '', updatedAt: '', ...over,
+});
+
+describe('acceptorFirst', () => {
+  it('asks_for_the_acceptor_at_once_when_i_am_the_requester_and_the_worker', () => {
+    expect(acceptorFirst(task({ ownerSub: 'me', requester: 'me' }), 'me')).toBe(true);
+  });
+
+  it('lets_the_server_pick_when_someone_else_requested_the_task', () => {
+    expect(acceptorFirst(task({ ownerSub: 'me', requester: 'other' }), 'me')).toBe(false);
+    expect(acceptorFirst(task({ ownerSub: 'me' }), 'me')).toBe(false);
+  });
+
+  it('never_asks_without_a_known_person', () => {
+    expect(acceptorFirst(task({ ownerSub: 'me', requester: 'me' }), null)).toBe(false);
+  });
+});
 
 const ALL: Action[] = [
   'biore', 'przekaz', 'zmien_kandydatow', 'oddaj_do_akceptacji', 'zakoncz', 'nie_moge', 'zaakceptuj', 'do_poprawy', 'anuluj', 'pracuj_w_claude', 'kontynuuj_tutaj',
