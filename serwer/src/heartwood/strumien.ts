@@ -4,6 +4,7 @@ import { unmarshall } from '@aws-sdk/util-dynamodb';
 import type { AttributeValue } from '@aws-sdk/client-dynamodb';
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
+import { taskMode } from '../cdc/mode.js';
 import { intClient, type IntClient } from './klient.js';
 import { workIdOf, workStateOf, type WorkState } from './praca.js';
 
@@ -95,7 +96,9 @@ async function sendRecord(r: DynamoDBRecord, firma: string, d: StreamDeps): Prom
  * Call: `await handleStream(event, deps)`.
  * Expects: stream records of the CogniFly table (any item type).
  * Output: partial batch response; a record whose call failed is
- * listed by `eventID` so that it is retried. Non-task records skip.
+ * listed by `eventID` so that it is retried. Non-task records skip, and
+ * so do tasks of a company outside task mode `stare` (CogniFly then
+ * sends no work state; a failed mode read is retried like a failed call).
  */
 export async function handleStream(event: DynamoDBStreamEvent, d: StreamDeps): Promise<StreamResult> {
   const failures: { itemIdentifier: string }[] = [];
@@ -104,6 +107,7 @@ export async function handleStream(event: DynamoDBStreamEvent, d: StreamDeps): P
     const firma = pk ? TASK_PK.exec(pk)?.[1] : undefined;
     if (!firma) continue;
     try {
+      if ((await taskMode(firma)) !== 'stare') continue;
       await sendRecord(r, firma, d);
     } catch (e) {
       d.log('work state call failed', { firma, error: String(e) });

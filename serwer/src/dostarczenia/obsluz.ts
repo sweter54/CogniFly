@@ -1,6 +1,7 @@
 // Delivery watcher: re-assesses accepted PRs on GitHub signals (CI,
 // pushes, merges) and on a schedule; creates the "Dostarcz" task once a
 // PR and its chain are ready. Read-only towards GitHub.
+import { taskMode } from '../cdc/mode.js';
 import { idZdarzenia, type Zdarzenie } from '@cognifly/wspolne';
 import { zapiszZdarzenie } from '../dane/historia.js';
 import { pobierzZadanie, utworzZadanie } from '../dane/kolejka.js';
@@ -80,7 +81,8 @@ export async function evaluateCompany(firma: string, repo?: string): Promise<voi
  * Expects: a stored watch.
  * Output: the assessment; ready → "Dostarcz" task ensured; merged →
  * watch delivered; closed unmerged → watch closed (no more sweeps);
- * otherwise waiting with reasons.
+ * otherwise waiting with reasons. Ready outside task mode `stare`: no
+ * task and the watch is left as it was (a later sweep catches up).
  */
 async function evaluateWatch(w: Watch): Promise<Assessment> {
   const result = await assess(w.firma, { repo: w.repo, number: w.pr }, w);
@@ -91,6 +93,7 @@ async function evaluateWatch(w: Watch): Promise<Assessment> {
   } else if (result.reasons.includes('ZAMKNIETY')) {
     await updateWatch(w.firma, w.repo, w.pr, { status: 'closed', reasons: result.reasons, checkedAt });
   } else if (result.ready) {
+    if ((await taskMode(w.firma)) !== 'stare') return { ready: result.ready, reasons: result.reasons, order: result.order };
     const deliveryTaskId = await ensureDeliveryTask(w, result.author ?? null);
     await updateWatch(w.firma, w.repo, w.pr, { status: 'ready', reasons: [], checkedAt, deliveryTaskId, repos });
   } else {

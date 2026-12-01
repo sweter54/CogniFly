@@ -1,5 +1,6 @@
 import { ConflictException, CreateScheduleCommand, SchedulerClient } from '@aws-sdk/client-scheduler';
 import { zwalidujZdarzenie, type Kanal, type Zdarzenie } from '@cognifly/wspolne';
+import { taskMode } from '../cdc/mode.js';
 import { zapiszZdarzenie } from '../dane/historia.js';
 import { regulyFirmy, roleFirmy } from '../dane/konfiguracja.js';
 import { pobierzZadanie, utworzZadanie } from '../dane/kolejka.js';
@@ -18,7 +19,7 @@ export interface Zaleznosci {
   teraz: () => Date;
 }
 
-export interface Wynik { wynik: 'DUPLIKAT' | 'ZAPISANE'; zadanieId?: string }
+export interface Wynik { wynik: 'DUPLIKAT' | 'ZAPISANE' | 'POMINIETE'; zadanieId?: string }
 
 const MIN_OPOZNIENIE_MS = 60_000;
 
@@ -33,9 +34,12 @@ const atWyrazenie = (d: Date) => `at(${d.toISOString().slice(0, 19)})`;
  *    Gdy reguły dają zadanie, domykamy brakujące kroki (zadanie, budzik), ale NIE wysyłamy powiadomień
  *    (mogły już pójść; wysłanie ich ponownie jest gorsze niż możliwe pominięcie przy awarii między krokami).
  *  - Budzik domykany tylko, gdy zadanie nadal w stanie `nowe` (inaczej eskalacja jest już zbędna lub wykonana).
+ *  - Poza trybem `stare` (`przerwa`, `cdc`) nic nie zapisuje: zdarzenie czeka w historii (zapisał je webhook)
+ *    na odtworzenie, a zadania tworzy CDC. Błąd odczytu trybu to wyjątek (EventBridge ponowi).
  *  - Błąd powiadomień jest logowany i nie przerywa przetwarzania (zadanie istnieje, ponowienie nic by nie dało).
  */
 export async function obsluzZdarzenie(z: Zdarzenie, zal: Zaleznosci): Promise<Wynik> {
+  if ((await taskMode(z.firma)) !== 'stare') return { wynik: 'POMINIETE' };
   const zapis = await zapiszZdarzenie(z);
   const nowe = zapis === 'NOWE';
 

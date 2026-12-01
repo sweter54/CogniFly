@@ -2,6 +2,7 @@
 // tasks and notifications (source `pliki`, decision D7 of the plan).
 import { idZdarzenia, zwalidujZdarzenie, type Kanal, type Zdarzenie } from '@cognifly/wspolne';
 import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
+import { taskMode } from '../cdc/mode.js';
 import { przytnij } from '../powiadomienia/format.js';
 import type { WyslijPowiadomienia } from '../przetwarzanie/obsluz.js';
 import { taskIdOf, workStateOf } from './praca.js';
@@ -344,7 +345,9 @@ async function notifyAll(z: Zdarzenie, recipients: string[], d: HandleDeps): Pro
  * Output: the event is saved; with recipients, a task with id
  * `zad_<24 hex of event id>` is created (also on a duplicate, to
  * finish an interrupted run) or, for a new event, notifications are
- * sent. Unreadable events are logged and skipped.
+ * sent. Unreadable events are logged and skipped. Outside task mode
+ * `stare` nothing is saved, created or sent (tasks live in CDC); a
+ * failed mode read throws so that the bus retries.
  */
 export async function handleHeartwoodEvent(e: HwEvent, d: HandleDeps): Promise<void> {
   const r = await plan(e, d);
@@ -353,6 +356,7 @@ export async function handleHeartwoodEvent(e: HwEvent, d: HandleDeps): Promise<v
     return;
   }
   const { zdarzenie: z, task, recipients } = r;
+  if ((await taskMode(z.firma)) !== 'stare') return;
   const fresh = (await d.save(z)) === 'NOWE';
   if (recipients.length === 0) return;
   if (task) {

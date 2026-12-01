@@ -1,12 +1,17 @@
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { Zdarzenie, Zrodlo } from '@cognifly/wspolne';
 import { klient, nazwaTabeli, transakcja } from './tabela.js';
 
 const pkHist = (firma: string) => `FIRMA#${firma}#HIST`;
 const pkEvt = (firma: string) => `FIRMA#${firma}#EVT`;
+const skHist = (z: Zdarzenie) => `${new Date(z.czas).toISOString()}#${z.id}`;
 
-/** Idempotentny zapis: znacznik EVT (attribute_not_exists) + wpis historii w jednej transakcji. */
-export async function zapiszZdarzenie(z: Zdarzenie, dniRetencji = 90): Promise<'NOWE' | 'DUPLIKAT'> {
+/**
+ * Idempotentny zapis: znacznik EVT (attribute_not_exists) + wpis historii w jednej transakcji.
+ * `opublikowano` (tylko tryby `przerwa` i `cdc`): czy zdarzenie poszło na szynę Platformy;
+ * bez niego wpis nie ma tego pola (tryb `stare`).
+ */
+export async function zapiszZdarzenie(z: Zdarzenie, dniRetencji = 90, opublikowano?: boolean): Promise<'NOWE' | 'DUPLIKAT'> {
   const wygasa = Math.floor(Date.now() / 1000) + dniRetencji * 86400;
   const T = nazwaTabeli();
   const wynik = await transakcja([
@@ -21,11 +26,32 @@ export async function zapiszZdarzenie(z: Zdarzenie, dniRetencji = 90): Promise<'
       // sk z znormalizowanego ISO (zawsze z ms), by kolejność leksykalna zgadzała się z granicami z toISOString()
       Put: {
         TableName: T,
-        Item: { pk: pkHist(z.firma), sk: `${new Date(z.czas).toISOString()}#${z.id}`, zrodlo: z.zrodlo, typ: z.typ, zdarzenie: z, wygasa },
+        Item: {
+          pk: pkHist(z.firma), sk: skHist(z), zrodlo: z.zrodlo, typ: z.typ, zdarzenie: z, wygasa,
+          ...(opublikowano === undefined ? {} : { opublikowano }),
+        },
       },
     },
   ]);
   return wynik === 'OK' ? 'NOWE' : 'DUPLIKAT';
+}
+
+/**
+ * Marks a history entry as published on the Platforma bus.
+ *
+ * Call: `await oznaczOpublikowane(zdarzenie)` after a successful publish.
+ * Expects: an event already written by `zapiszZdarzenie`.
+ * Output: the entry has `opublikowano: true`; a missing entry is not
+ * created (the condition fails and the error is thrown).
+ */
+export async function oznaczOpublikowane(z: Zdarzenie): Promise<void> {
+  await klient().send(new UpdateCommand({
+    TableName: nazwaTabeli(),
+    Key: { pk: pkHist(z.firma), sk: skHist(z) },
+    UpdateExpression: 'SET opublikowano = :t',
+    ConditionExpression: 'attribute_exists(sk)',
+    ExpressionAttributeValues: { ':t': true },
+  }));
 }
 
 /** Zdarzenia firmy w [od, doCzasu], malejąco po czasie, maks. 200. */

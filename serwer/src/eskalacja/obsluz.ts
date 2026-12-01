@@ -1,15 +1,18 @@
 import type { Kanal } from '@cognifly/wspolne';
+import { taskMode } from '../cdc/mode.js';
 import { oznaczEskalowane, pobierzZadanie } from '../dane/kolejka.js';
 import { wyslijPowiadomienia } from '../powiadomienia/wyslij.js';
 
 /**
  * Rekord EVT przechowuje tylko znacznik idempotencji, więc treść bierzemy z zadania (`opis` zbudowany przez serwer).
+ * Poza trybem `stare` budzik nic nie robi (zadania są w CDC, `ZAD` jest nieruszane).
  * Bramka `oznaczEskalowane` (warunek stan = nowe) rozstrzyga wyścig z „biorę”: po przegranej nic nie wysyłamy.
  */
 export async function obsluzEskalacje(
   wej: { firma: string; zadanieId: string },
   wyslij: typeof wyslijPowiadomienia = wyslijPowiadomienia,
 ): Promise<'ESKALOWANE' | 'POMINIETE'> {
+  if ((await taskMode(wej.firma)) !== 'stare') return 'POMINIETE';
   const zadanie = await pobierzZadanie(wej.firma, wej.zadanieId);
   if (!zadanie) return 'POMINIETE';
   if (!(await oznaczEskalowane(wej.firma, wej.zadanieId))) return 'POMINIETE';
