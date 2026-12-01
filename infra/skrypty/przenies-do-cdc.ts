@@ -8,14 +8,22 @@
  * Scheduler, SSM) and prints the plan; Heartwood and CDC are not called.
  *
  * With `--zastosuj` it REFUSES unless the company's flag is `przerwa` and was
- * set at least 60 s ago (SSM `LastModifiedDate`; N13: the flag cache is 30 s).
- * Before any write it checks that every person on the tasks has a `sub`; the
- * missing ones are listed and nothing is written. Then:
+ * set at least 65 s ago (SSM `LastModifiedDate`; N13: 60 s plus 5 s for clock
+ * skew, the flag cache is 30 s). Before any write it checks that every person
+ * on the tasks has a `sub` (people removed from the company count, CDC accepts
+ * historical people) and that nobody in `escalateTo` is inactive; the
+ * offenders are listed and nothing is written. Then:
  *  1. `POST /int/orgs/{org}/tasks/import` with `{tasks: [...]}`. State names
  *     stay v1 (`nowe`, `wziete`, `eskalowane`, `odrzucone`...): CDC translates
  *     them, CogniFly maps nothing. `usuniete` tasks are skipped (Q1);
- *  2. deletes the `cognifly-<etap>-esk-*` schedules (their time was read
- *     first and travels as `escalateAt` of `nowe` tasks);
+ *  2. deletes the escalation schedules of THIS company's tasks that CDC
+ *     confirmed (imported or already there). The schedule names carry no
+ *     company and the group is shared, so a schedule is deleted only when
+ *     its task id was confirmed AND its target input names this company;
+ *     schedules of other companies and of tasks CDC refused stay. Their time
+ *     was read first and travels as `escalateAt` of `nowe` tasks; a `nowe`
+ *     task whose schedule is gone or past gets `escalateAt = now` and is
+ *     listed as an overdue escalation;
  *  3. per imported task: work references `cognifly:<id>` -> `cdc:<id>` in
  *     Heartwood, then the old work is closed.
  * Every step is idempotent: after a failure run it again (CDC skips ids it
@@ -25,7 +33,7 @@
  * with `sub`s instead of person ids (no gate, no flag check, no writes).
  *
  *   --firma <id>                company id (required)
- *   --etap <e>                  stage (default `COGNIFLY_ETAP` or `test`)
+ *   --etap <e>                  stage; only `test` exists (default `COGNIFLY_ETAP` or `test`)
  *   --cdc-int-url <url>         CDC `/int` address (or `CDC_INT_URL`)
  *   --heartwood-int-url <url>   Heartwood `/int` address (or `HEARTWOOD_INT_URL`)
  *   --grupa-eskalacji <g>       schedule group (default `cognifly-<etap>-eskalacje`)
@@ -42,10 +50,13 @@ import type { Regula } from '@cognifly/wspolne';
 import type { TaskV1, TaskStateV1 } from '@cognifly/wspolne/v1';
 import { modeParameterName, type TaskMode } from '../../serwer/src/cdc/mode.js';
 import { IntError, type IntClient } from '../../serwer/src/heartwood/klient.js';
+import { knownStage } from './etap.js';
 import { regulaPilota } from './zasiej-pilot.js';
 
 /** How long the flag must have been `przerwa` before an import (N13). */
 export const MIN_PAUSE_MS = 60_000;
+/** Extra wait against the clock skew between this machine and SSM. */
+export const SKEW_MARGIN_MS = 5_000;
 /** Largest batch CDC imports in one call (`IMPORT_MAX`). */
 export const IMPORT_BATCH = 500;
 /** Longest task title CDC accepts. */
@@ -60,8 +71,15 @@ export interface MigrateOptions {
 /** The flag as SSM reports it. */
 export interface FlagInfo { value: TaskMode | null; modifiedAt: Date | null }
 
-/** One escalation schedule; `at` is its fire time (ISO) when readable. */
-export interface EscalationSchedule { name: string; taskId: string; at: string | null }
+/**
+ * One escalation schedule. `at` is its fire time (ISO) when readable;
+ * `firma` is the company named in its target input (null when unreadable:
+ * such a schedule is never touched).
+ */
+export interface EscalationSchedule { name: string; taskId: string; firma: string | null; at: string | null }
+
+/** A person record of the company; `active` is false for a removed person. */
+export interface PersonRecord { osoba: string; sub?: string; active: boolean }
 
 /** One task in the CDC import body (v1 state name, subs as people). */
 export interface ImportTask {
@@ -83,7 +101,7 @@ export type WorkClient = Pick<IntClient, 'getWorkFiles' | 'putWorkRef' | 'delete
 export interface MigrateDeps {
   readFlag(parameter: string): Promise<FlagInfo>;
   readTasks(firma: string): Promise<TaskV1[]>;
-  readPeople(firma: string): Promise<{ osoba: string; sub?: string }[]>;
+  readPeople(firma: string): Promise<PersonRecord[]>;
   listEscalations(): Promise<EscalationSchedule[]>;
   deleteEscalation(name: string): Promise<void>;
   importTasks(firma: string, tasks: ImportTask[]): Promise<ImportResult>;
@@ -109,7 +127,7 @@ export function readMigrateOptions(argv: string[], env: NodeJS.ProcessEnv): Migr
     },
   });
   if (!values.firma) throw new Error('Brak wartości --firma.');
-  const etap = values.etap ?? env.COGNIFLY_ETAP ?? 'test';
+  const etap = knownStage(values.etap ?? env.COGNIFLY_ETAP ?? 'test');
   return {
     firma: values.firma, etap, apply: values.zastosuj === true, printRule: values['wypisz-regule'] === true,
     personOfRule: values['osoba-michal'] ?? 'michal',
@@ -125,13 +143,14 @@ export function readMigrateOptions(argv: string[], env: NodeJS.ProcessEnv): Migr
  *
  * Call: `flagProblem({ value: 'przerwa', modifiedAt }, new Date())`.
  * Output: a Polish reason, or `null` when the flag is `przerwa` and was set
- * at least `MIN_PAUSE_MS` ago.
+ * at least `MIN_PAUSE_MS` plus `SKEW_MARGIN_MS` ago.
  */
 export function flagProblem(flag: FlagInfo, now: Date): string | null {
   if (flag.value !== 'przerwa') return `flaga firmy to "${flag.value ?? 'stare'}", import wymaga "przerwa"`;
   if (!flag.modifiedAt) return 'brak czasu ostatniej zmiany flagi (LastModifiedDate)';
   const age = now.getTime() - flag.modifiedAt.getTime();
-  return age >= MIN_PAUSE_MS ? null : `flaga jest "przerwa" dopiero od ${Math.max(0, Math.floor(age / 1000))} s, trzeba co najmniej 60 s`;
+  const need = MIN_PAUSE_MS + SKEW_MARGIN_MS;
+  return age >= need ? null : `flaga jest "przerwa" dopiero od ${Math.max(0, Math.floor(age / 1000))} s, trzeba co najmniej ${need / 1000} s (60 s i zapas na zegary)`;
 }
 
 /**
@@ -143,6 +162,22 @@ export function flagProblem(flag: FlagInfo, now: Date): string | null {
 export function scheduleTime(expression: string | undefined): string | null {
   const m = /^at\((\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\)$/.exec(expression ?? '');
   return m ? `${m[1]}.000Z` : null;
+}
+
+/**
+ * Reads the target input of an escalation schedule.
+ *
+ * Call: `scheduleInput('{"firma":"pilot","zadanieId":"zad_…"}')`.
+ * Output: `firma` and `zadanieId` when they are strings, else null each.
+ */
+export function scheduleInput(input: string | undefined): { firma: string | null; zadanieId: string | null } {
+  try {
+    const v: unknown = JSON.parse(input ?? '');
+    const o = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+    return { firma: typeof o.firma === 'string' ? o.firma : null, zadanieId: typeof o.zadanieId === 'string' ? o.zadanieId : null };
+  } catch {
+    return { firma: null, zadanieId: null };
+  }
 }
 
 /**
@@ -160,32 +195,62 @@ export function titleOf(opis: string, id: string): string {
 /** People of a task that have no `sub`: person id -> task ids. */
 export type MissingSubs = Map<string, Set<string>>;
 
+/** What `buildImport` found besides the tasks. */
+export interface ImportPlan {
+  tasks: ImportTask[];
+  /** People without a `sub` (their entry in `tasks` holds the person id: do not send). */
+  missing: MissingSubs;
+  /** Removed people named in `escalateTo` (CDC needs those to be active). */
+  inactive: MissingSubs;
+  /** `nowe` tasks whose escalation is already due (schedule gone or past). */
+  overdue: string[];
+}
+
 /**
  * Turns the tasks into the CDC import body.
  *
- * Call: `buildImport(tasks, subOf, deadlines)`.
- * Expects: `subOf` maps a person id to its `sub`; `deadlines` maps a task id
- * to the fire time of its escalation schedule.
- * Output: `tasks` (v1 state names unchanged; people as `sub`; `usuniete`
- * left out; `escalateTo` for `nowe` and `eskalowane`; `escalateAt` for
- * `nowe` when a schedule time is known) and `missing`, the people without
- * a `sub` (their entry in `tasks` holds the person id and must not be sent).
+ * Call: `buildImport(tasks, people, deadlines, now)`.
+ * Expects: `people` are ALL person records of the company (removed ones too:
+ * CDC accepts historical people); `deadlines` maps a task id to the fire
+ * time (ISO) of its escalation schedule, for this company only.
+ * Output: an `ImportPlan`. `tasks` keep v1 state names, hold people as
+ * `sub`, leave out `usuniete`, give `escalateTo` to `nowe` and `eskalowane`
+ * and `escalateAt` to `nowe`: the schedule time when it is in the future,
+ * else `now` (the escalation is overdue and the task id goes to `overdue`).
  */
 export function buildImport(
-  tasks: TaskV1[], subOf: Map<string, string>, deadlines: Map<string, string>,
-): { tasks: ImportTask[]; missing: MissingSubs } {
+  tasks: TaskV1[], people: PersonRecord[], deadlines: Map<string, string>, now: Date,
+): ImportPlan {
+  const subOf = subMap(people);
+  const activeOf = new Set(people.filter((p) => p.active).map((p) => p.osoba));
   const missing: MissingSubs = new Map();
+  const inactive: MissingSubs = new Map();
+  const overdue: string[] = [];
   const out: ImportTask[] = [];
+  const note = (m: MissingSubs, osoba: string, id: string) => m.set(osoba, (m.get(osoba) ?? new Set()).add(id));
   for (const t of tasks) {
     if (t.stan === 'usuniete') continue;
     const sub = (osoba: string): string => {
       const s = subOf.get(osoba);
       if (s) return s;
-      missing.set(osoba, (missing.get(osoba) ?? new Set()).add(t.id));
+      note(missing, osoba, t.id);
       return osoba;
     };
+    const escalateToSub = (osoba: string): string => {
+      const s = sub(osoba);
+      if (subOf.has(osoba) && !activeOf.has(osoba)) note(inactive, osoba, t.id);
+      return s;
+    };
     const escalates = t.stan === 'nowe' || t.stan === 'eskalowane';
-    const deadline = t.stan === 'nowe' ? deadlines.get(t.id) : undefined;
+    let escalateAt: string | undefined;
+    if (t.stan === 'nowe') {
+      const at = deadlines.get(t.id);
+      if (at && Date.parse(at) > now.getTime()) escalateAt = at;
+      else {
+        escalateAt = now.toISOString();
+        overdue.push(t.id);
+      }
+    }
     out.push({
       id: t.id, title: titleOf(t.opis, t.id), description: t.opis, state: t.stan,
       candidates: t.kandydaci.map(sub),
@@ -193,25 +258,25 @@ export function buildImport(
       ...(t.nadawca ? { requester: sub(t.nadawca) } : {}),
       ...(t.akceptujacy ? { acceptorSub: sub(t.akceptujacy) } : {}),
       ...(t.odrzucenie ? { rejection: { note: t.odrzucenie.powod, by: sub(t.odrzucenie.osoba), at: t.odrzucenie.czas ?? t.utworzono } } : {}),
-      ...(escalates && t.eskalujDo?.length ? { escalateTo: t.eskalujDo.map((e) => sub(e.osoba)) } : {}),
-      ...(deadline ? { escalateAt: deadline } : {}),
+      ...(escalates && t.eskalujDo?.length ? { escalateTo: t.eskalujDo.map((e) => escalateToSub(e.osoba)) } : {}),
+      ...(escalateAt ? { escalateAt } : {}),
       createdAt: t.utworzono, updatedAt: t.utworzono,
       events: [{ at: t.utworzono, actor: t.nadawca ? sub(t.nadawca) : 'system:import', kind: 'created', data: { source: 'cognifly-import' } }],
     });
   }
-  return { tasks: out, missing };
+  return { tasks: out, missing, inactive, overdue };
 }
 
 /**
- * Prints the people without a `sub` and returns whether there were any.
+ * Prints a list of people with their tasks and returns whether it is not empty.
  *
- * Call: `reportMissing(missing, log)`.
- * Output: true when `missing` is not empty (the caller must stop).
+ * Call: `reportPeople(missing, 'Osoby bez sub …', log)`.
+ * Output: true when the list is not empty (the caller must stop).
  */
-function reportMissing(missing: MissingSubs, log: (s: string) => void): boolean {
-  if (missing.size === 0) return false;
-  log('Osoby bez sub (uzupełnij rejestr osób z Tożsamości; nic nie zostało zapisane):');
-  for (const [osoba, ids] of missing) log(`- ${osoba}: ${[...ids].join(', ')}`);
+function reportPeople(list: MissingSubs, title: string, log: (s: string) => void): boolean {
+  if (list.size === 0) return false;
+  log(title);
+  for (const [osoba, ids] of list) log(`- ${osoba}: ${[...ids].join(', ')}`);
   return true;
 }
 
@@ -276,7 +341,7 @@ export async function moveWork(work: WorkClient, org: string, taskId: string): P
  * Reads the people registry only: no gate, no flag, no writes.
  */
 async function printRule(o: MigrateOptions, deps: MigrateDeps, log: (s: string) => void): Promise<number> {
-  const subOf = subMap(await deps.readPeople(o.firma));
+  const subOf = subMap((await deps.readPeople(o.firma)).filter((p) => p.active));
   const { rule, missing } = ruleWithSubs(regulaPilota(o.personOfRule), subOf);
   if (missing.length > 0) {
     log(`Brak sub dla: ${[...new Set(missing)].join(', ')}`);
@@ -292,7 +357,7 @@ async function printRule(o: MigrateOptions, deps: MigrateDeps, log: (s: string) 
  * Call: `subMap(people)`.
  * Output: a map without the people that have no `sub`.
  */
-function subMap(people: { osoba: string; sub?: string }[]): Map<string, string> {
+function subMap(people: Pick<PersonRecord, 'osoba' | 'sub'>[]): Map<string, string> {
   return new Map(people.flatMap((p) => (p.sub ? [[p.osoba, p.sub] as [string, string]] : [])));
 }
 
@@ -316,30 +381,38 @@ export async function migrate(o: MigrateOptions, deps: MigrateDeps, log: (s: str
 
   const problem = flagProblem(await deps.readFlag(parameter), deps.now());
   if (problem && o.apply) {
-    log(`Odmowa: ${problem}. Ustaw tryb skryptem ustaw-tryb i poczekaj 60 s.`);
+    log(`Odmowa: ${problem}. Ustaw tryb skryptem ustaw-tryb i poczekaj 65 s.`);
     return 1;
   }
   if (problem) log(`Uwaga: ${problem} (z --zastosuj byłaby odmowa).`);
 
   const [tasks, people, schedules] = await Promise.all([deps.readTasks(o.firma), deps.readPeople(o.firma), deps.listEscalations()]);
-  const deadlines = new Map(schedules.flatMap((s) => (s.at ? [[s.taskId, s.at] as [string, string]] : [])));
-  const built = buildImport(tasks, subMap(people), deadlines);
-  if (reportMissing(built.missing, log)) return 1;
+  // The schedule group is shared by all companies: only schedules that name this company are ours.
+  const mine = schedules.filter((s) => s.firma === o.firma);
+  const deadlines = new Map(mine.flatMap((s) => (s.at ? [[s.taskId, s.at] as [string, string]] : [])));
+  const built = buildImport(tasks, people, deadlines, deps.now());
+  const stop = reportPeople(built.missing, 'Osoby bez sub (uzupełnij rejestr osób z Tożsamości; nic nie zostało zapisane):', log);
+  if (reportPeople(built.inactive, 'Osoby usunięte z firmy w escalateTo (CDC wymaga aktywnych; zmień eskalację tych zadań; nic nie zostało zapisane):', log) || stop) return 1;
 
+  const importIds = new Set(built.tasks.map((t) => t.id));
+  const deletable = mine.filter((s) => importIds.has(s.taskId));
   log(`Zadań w ZAD: ${tasks.length}, do importu: ${built.tasks.length}, pominięte (usuniete): ${tasks.length - built.tasks.length}.`);
-  log(`Harmonogramy eskalacji do usunięcia: ${schedules.length}.`);
+  log(`Harmonogramy eskalacji firmy do usunięcia po potwierdzeniu importu: ${deletable.length} (harmonogramów innych firm w grupie: ${schedules.length - mine.length}, nie ruszam).`);
+  if (built.overdue.length > 0) log(`Zaległa eskalacja (harmonogram wygasł lub minął; escalateAt = teraz): ${built.overdue.join(', ')}`);
   if (!o.apply) {
     log('Odwołania cognifly:<id> -> cdc:<id> i zamknięcie starych prac wykonam po imporcie.');
     return 0;
   }
-  return execute(o, deps, built.tasks, schedules, log);
+  return execute(o, deps, built.tasks, deletable, log);
 }
 
 /**
  * Runs the writes: import, schedules, work references.
  *
  * Call: `await execute(options, deps, tasks, schedules, log)`.
- * Expects: the checks of `migrate` passed.
+ * Expects: the checks of `migrate` passed; `schedules` are this company's
+ * schedules of tasks in `tasks`. Only those whose task CDC confirmed
+ * (imported or already there) are deleted.
  * Output: the exit code (1 when any task is `invalid` in CDC or any later
  * step failed; the steps for the other tasks still run).
  */
@@ -359,7 +432,9 @@ async function execute(
     log(`Import: ${r.imported.length} nowych, ${r.skipped.filter((s) => s.reason === 'exists').length} już było w CDC.`);
   }
 
-  for (const s of schedules) {
+  const confirmed = new Set(inCdc);
+  const toDelete = schedules.filter((s) => confirmed.has(s.taskId));
+  for (const s of toDelete) {
     try {
       await deps.deleteEscalation(s.name);
     } catch (e) {
@@ -367,7 +442,7 @@ async function execute(
       log(`Harmonogram ${s.name}: nie usunięto (${e instanceof Error ? e.message : String(e)})`);
     }
   }
-  log(`Harmonogramy eskalacji: przetworzono ${schedules.length}.`);
+  log(`Harmonogramy eskalacji: usunięto ${toDelete.length} z ${schedules.length} (reszta czeka na naprawę zadań odrzuconych przez CDC).`);
 
   for (const id of inCdc) {
     try {
@@ -396,7 +471,8 @@ async function realMigrateDeps(o: MigrateOptions): Promise<MigrateDeps> {
   }
   // Dynamic imports: server modules read env (table, region) lazily.
   const { wszystkieZadania } = await import('../../serwer/src/dane/kolejka.js');
-  const { rejestrOsob } = await import('../../serwer/src/dane/konfiguracja.js');
+  const { klient, nazwaTabeli } = await import('../../serwer/src/dane/tabela.js');
+  const { QueryCommand } = await import('@aws-sdk/lib-dynamodb');
   const { intClient, signedFetch } = await import('../../serwer/src/heartwood/klient.js');
   const { GetParameterCommand, SSMClient } = await import('@aws-sdk/client-ssm');
   const sch = await import('@aws-sdk/client-scheduler');
@@ -417,7 +493,25 @@ async function realMigrateDeps(o: MigrateOptions): Promise<MigrateDeps> {
       }
     },
     readTasks: wszystkieZadania,
-    readPeople: rejestrOsob,
+    // All `OSOBA#` records, removed ones too (`rejestrOsob` hides them). Key scheme of `dane/konfiguracja.ts`.
+    readPeople: async (firma) => {
+      const out: PersonRecord[] = [];
+      let start: Record<string, unknown> | undefined;
+      do {
+        const r = await klient().send(new QueryCommand({
+          TableName: nazwaTabeli(), KeyConditionExpression: 'pk = :pk AND begins_with(sk, :p)',
+          ExpressionAttributeValues: { ':pk': `FIRMA#${firma}#KONF`, ':p': 'OSOBA#' }, ConsistentRead: true, ExclusiveStartKey: start,
+        }));
+        for (const it of r.Items ?? []) {
+          out.push({
+            osoba: (it.sk as string).slice('OSOBA#'.length), active: it.usunieta === undefined,
+            ...(typeof it.sub === 'string' ? { sub: it.sub } : {}),
+          });
+        }
+        start = r.LastEvaluatedKey;
+      } while (start);
+      return out;
+    },
     listEscalations: async () => {
       const out: EscalationSchedule[] = [];
       let token: string | undefined;
@@ -426,7 +520,11 @@ async function realMigrateDeps(o: MigrateOptions): Promise<MigrateDeps> {
         for (const s of page.Schedules ?? []) {
           if (!s.Name) continue;
           const one = await scheduler.send(new sch.GetScheduleCommand({ Name: s.Name, GroupName: o.scheduleGroup }));
-          out.push({ name: s.Name, taskId: s.Name.slice(prefix.length), at: scheduleTime(one.ScheduleExpression) });
+          const input = scheduleInput(one.Target?.Input);
+          out.push({
+            name: s.Name, taskId: input.zadanieId ?? s.Name.slice(prefix.length), firma: input.firma,
+            at: scheduleTime(one.ScheduleExpression),
+          });
         }
         token = page.NextToken;
       } while (token);

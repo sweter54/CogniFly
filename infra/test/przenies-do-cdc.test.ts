@@ -3,15 +3,19 @@ import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { IntError } from '../../serwer/src/heartwood/klient.js';
 import {
   buildImport, flagProblem, migrate, moveWork, readMigrateOptions, scheduleTime, titleOf,
-  type EscalationSchedule, type FlagInfo, type ImportTask, type MigrateDeps, type MigrateOptions, type WorkClient,
+  type EscalationSchedule, type FlagInfo, type ImportTask, type MigrateDeps, type MigrateOptions, type PersonRecord, type WorkClient,
 } from '../skrypty/przenies-do-cdc.js';
 
 const NOW = new Date('2026-12-01T12:00:00Z');
-const PRZERWA: FlagInfo = { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 61_000) };
-const PEOPLE = [
-  { osoba: 'michal', sub: 'sub-michal' },
-  { osoba: 'szymon', sub: 'sub-szymon' },
+const PRZERWA: FlagInfo = { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 66_000) };
+const PEOPLE: PersonRecord[] = [
+  { osoba: 'michal', sub: 'sub-michal', active: true },
+  { osoba: 'szymon', sub: 'sub-szymon', active: true },
 ];
+/** A schedule of this company's task, firing 15 minutes after NOW. */
+const sched = (id: string, o: Partial<EscalationSchedule> = {}): EscalationSchedule => ({
+  name: `cognifly-test-esk-${id}`, taskId: id, firma: 'pilot', at: '2026-12-01T12:15:00.000Z', ...o,
+});
 
 const opts = (o: Partial<MigrateOptions> = {}): MigrateOptions => ({
   firma: 'pilot', etap: 'test', apply: true, printRule: false, personOfRule: 'michal',
@@ -24,13 +28,14 @@ const task = (p: Partial<Task>): Task => ({
 });
 
 /** Fake dependencies; every write is a spy. */
-function fakes(o: { flag?: FlagInfo; tasks?: Task[]; people?: typeof PEOPLE | { osoba: string; sub?: string }[]; schedules?: EscalationSchedule[] } = {}) {
+function fakes(o: { flag?: FlagInfo; tasks?: Task[]; people?: PersonRecord[]; schedules?: EscalationSchedule[] } = {}) {
+  const deleted = new Set<string>();
   const deps = {
     readFlag: vi.fn(async () => o.flag ?? PRZERWA),
     readTasks: vi.fn(async () => o.tasks ?? [task({})]),
     readPeople: vi.fn(async () => o.people ?? PEOPLE),
-    listEscalations: vi.fn(async () => o.schedules ?? []),
-    deleteEscalation: vi.fn(async () => {}),
+    listEscalations: vi.fn(async () => (o.schedules ?? []).filter((x) => !deleted.has(x.name))),
+    deleteEscalation: vi.fn(async (name: string) => { deleted.add(name); }),
     importTasks: vi.fn<MigrateDeps['importTasks']>(async (_f, ts) => ({ imported: ts.map((t) => t.id), skipped: [] })),
     work: {
       getWorkFiles: vi.fn<WorkClient['getWorkFiles']>(async () => ({ writer: null, closed: false, locks: [], hiddenLocks: 0, versions: [], refs: [] })),
@@ -51,6 +56,7 @@ describe('flag precondition', () => {
       { value: 'stare', modifiedAt: new Date(NOW.getTime() - 3_600_000) },
       { value: 'cdc', modifiedAt: new Date(NOW.getTime() - 3_600_000) },
       { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 30_000) },
+      { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 64_000) },
       { value: 'przerwa', modifiedAt: null },
     ];
     for (const flag of cases) {
@@ -59,7 +65,7 @@ describe('flag precondition', () => {
       for (const w of f.writes()) expect(w).not.toHaveBeenCalled();
       expect(f.lines.join('\n')).toContain('Odmowa');
     }
-    const ok = fakes({ flag: { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 60_000) } });
+    const ok = fakes({ flag: { value: 'przerwa', modifiedAt: new Date(NOW.getTime() - 65_000) } });
     expect(await migrate(opts(), ok.deps, ok.log)).toBe(0);
     expect(ok.deps.importTasks).toHaveBeenCalledTimes(1);
   });
@@ -75,7 +81,7 @@ describe('people', () => {
   test('stops_on_person_without_sub_before_any_write', async () => {
     const f = fakes({
       tasks: [task({ kandydaci: ['michal', 'szymon'] }), task({ id: 'zad_000000000002', stan: 'w_trakcie', wlasciciel: 'ewa' })],
-      people: [{ osoba: 'michal', sub: 'sub-michal' }, { osoba: 'szymon' }],
+      people: [{ osoba: 'michal', sub: 'sub-michal', active: true }, { osoba: 'szymon', active: true }],
     });
     expect(await migrate(opts(), f.deps, f.log)).toBe(1);
     for (const w of f.writes()) expect(w).not.toHaveBeenCalled();
@@ -119,25 +125,24 @@ describe('import body', () => {
   });
 
   test('import_carries_escalation_deadline', () => {
-    const subs = new Map([['michal', 'sub-michal'], ['szymon', 'sub-szymon']]);
-    const deadlines = new Map([['zad_000000000001', '2026-12-01T10:15:00.000Z'], ['zad_000000000002', '2026-12-01T10:30:00.000Z']]);
+    const deadlines = new Map([['zad_000000000001', '2026-12-01T12:15:00.000Z'], ['zad_000000000002', '2026-12-01T12:30:00.000Z']]);
     const { tasks, missing } = buildImport([
       task({ eskalujDo: [{ osoba: 'szymon', kanaly: ['email'] }] }),
       task({ id: 'zad_000000000002', stan: 'w_trakcie', wlasciciel: 'michal', eskalujDo: [{ osoba: 'szymon', kanaly: ['email'] }] }),
-    ], subs, deadlines);
+    ], PEOPLE, deadlines, NOW);
     expect(missing.size).toBe(0);
-    expect(tasks[0]).toMatchObject({ escalateAt: '2026-12-01T10:15:00.000Z', escalateTo: ['sub-szymon'] });
+    expect(tasks[0]).toMatchObject({ escalateAt: '2026-12-01T12:15:00.000Z', escalateTo: ['sub-szymon'] });
     expect(tasks[1]).not.toHaveProperty('escalateAt');
     expect(tasks[1]).not.toHaveProperty('escalateTo');
   });
 
   test('deadline_comes_from_the_schedule_and_the_schedule_is_deleted_after_the_import', async () => {
     const order: string[] = [];
-    const f = fakes({ schedules: [{ name: 'cognifly-test-esk-zad_000000000001', taskId: 'zad_000000000001', at: '2026-12-01T10:15:00.000Z' }] });
+    const f = fakes({ schedules: [sched('zad_000000000001')] });
     f.deps.importTasks.mockImplementation(async (_f, ts) => { order.push('import'); return { imported: ts.map((t) => t.id), skipped: [] }; });
     f.deps.deleteEscalation.mockImplementation(async () => { order.push('delete'); });
     expect(await migrate(opts(), f.deps, f.log)).toBe(0);
-    expect(imported(f)[0]!.escalateAt).toBe('2026-12-01T10:15:00.000Z');
+    expect(imported(f)[0]!.escalateAt).toBe('2026-12-01T12:15:00.000Z');
     expect(f.deps.deleteEscalation).toHaveBeenCalledWith('cognifly-test-esk-zad_000000000001');
     expect(order).toEqual(['import', 'delete']);
   });
@@ -208,7 +213,7 @@ describe('rule', () => {
   });
 
   test('rule_is_not_printed_when_the_person_has_no_sub', async () => {
-    const f = fakes({ people: [{ osoba: 'michal' }] });
+    const f = fakes({ people: [{ osoba: 'michal', active: true }] });
     expect(await migrate(opts({ printRule: true }), f.deps, f.log)).toBe(1);
     expect(f.lines.join('\n')).toContain('michal');
     expect(f.lines.join('\n')).not.toContain('pilot-github-pr');
@@ -218,12 +223,13 @@ describe('rule', () => {
 describe('dry run', () => {
   test('dry_run_writes_nothing', async () => {
     const f = fakes({
-      schedules: [{ name: 'cognifly-test-esk-zad_000000000001', taskId: 'zad_000000000001', at: null }],
+      schedules: [sched('zad_000000000001')],
       flag: { value: 'stare', modifiedAt: null },
     });
     expect(await migrate(opts({ apply: false }), f.deps, f.log)).toBe(0);
     for (const w of f.writes()) expect(w).not.toHaveBeenCalled();
     expect(f.deps.work.getWorkFiles).not.toHaveBeenCalled();
+    expect(f.lines.join('\n')).toContain('usunięcia po potwierdzeniu importu: 1');
     expect(f.lines.join('\n')).toContain('PODGLĄD');
     expect(f.lines.join('\n')).toContain('Uwaga');
   });
@@ -248,8 +254,102 @@ describe('helpers', () => {
   });
 
   test('readMigrateOptions_defaults_to_a_preview', () => {
+    expect(() => readMigrateOptions(['--firma', 'pilot', '--etap', 'prod'], {})).toThrow(/Nieznany etap/);
+    expect(() => readMigrateOptions(['--firma', 'pilot'], { COGNIFLY_ETAP: 'dev' })).toThrow(/Nieznany etap/);
     expect(readMigrateOptions(['--firma', 'pilot'], {})).toMatchObject({ apply: false, printRule: false, etap: 'test', scheduleGroup: 'cognifly-test-eskalacje' });
     expect(readMigrateOptions(['--firma', 'pilot', '--zastosuj', '--wypisz-regule'], { CDC_INT_URL: 'https://x' })).toMatchObject({ apply: true, printRule: true, cdcIntUrl: 'https://x' });
     expect(() => readMigrateOptions([], {})).toThrow(/--firma/);
+  });
+});
+
+describe('schedules of other firms and of refused tasks (fix round 1)', () => {
+  const A = 'zad_000000000001';
+  const B = 'zad_000000000002';
+  const FOREIGN = 'zad_0000000000ff';
+
+  test('a_foreign_firm_schedule_is_never_deleted_in_dry_run_count_or_execute', async () => {
+    const schedules = [sched(A), sched(FOREIGN, { firma: 'inna' }), sched('zad_0000000000fe', { firma: null })];
+    const dry = fakes({ schedules });
+    expect(await migrate(opts({ apply: false }), dry.deps, dry.log)).toBe(0);
+    expect(dry.lines.join('\n')).toContain('usunięcia po potwierdzeniu importu: 1 (harmonogramów innych firm w grupie: 2');
+    const f = fakes({ schedules });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    expect(f.deps.deleteEscalation.mock.calls.map((c) => c[0])).toEqual([`cognifly-test-esk-${A}`]);
+  });
+
+  test('a_schedule_of_a_task_with_the_same_id_in_another_firm_does_not_give_a_deadline', async () => {
+    const f = fakes({ schedules: [sched(A, { firma: 'inna', at: '2026-12-01T13:00:00.000Z' })] });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    expect(imported(f)[0]!.escalateAt).toBe(NOW.toISOString());
+    expect(f.deps.deleteEscalation).not.toHaveBeenCalled();
+  });
+
+  test('a_schedule_of_a_task_cdc_marked_invalid_stays_and_the_rerun_still_has_its_deadline', async () => {
+    const f = fakes({ tasks: [task({ id: A }), task({ id: B })], schedules: [sched(A), sched(B, { at: '2026-12-01T12:40:00.000Z' })] });
+    f.deps.importTasks.mockResolvedValueOnce({ imported: [A], skipped: [{ id: B, reason: 'invalid', field: 'candidates' }] });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(1);
+    expect(f.deps.deleteEscalation.mock.calls.map((c) => c[0])).toEqual([`cognifly-test-esk-${A}`]);
+    // the operator repaired the data; the second run sees the schedule of B and sends its time
+    f.deps.importTasks.mockClear();
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    const again = imported(f);
+    expect(again.map((t) => t.id)).toEqual([A, B]);
+    expect(again.find((t) => t.id === B)!.escalateAt).toBe('2026-12-01T12:40:00.000Z');
+    expect(f.deps.deleteEscalation.mock.calls.map((c) => c[0])).toContain(`cognifly-test-esk-${B}`);
+  });
+
+  test('overdue_escalation_is_due_now_and_listed_in_dry_run_and_run', async () => {
+    const tasks = [task({ id: A }), task({ id: B }), task({ id: 'zad_000000000003' })];
+    const schedules = [sched(B, { at: '2026-12-01T11:00:00.000Z' }), sched('zad_000000000003')];
+    for (const apply of [false, true]) {
+      const f = fakes({ tasks, schedules });
+      expect(await migrate(opts({ apply }), f.deps, f.log)).toBe(0);
+      expect(f.lines.join('\n')).toContain(`Zaległa eskalacja`);
+      expect(f.lines.join('\n')).toContain(`${A}, ${B}`);
+      expect(f.lines.join('\n')).not.toMatch(/Zaległa eskalacja[^\n]*zad_000000000003/);
+      if (apply) {
+        const body = imported(f);
+        expect(body[0]!.escalateAt).toBe(NOW.toISOString());
+        expect(body[1]!.escalateAt).toBe(NOW.toISOString());
+        expect(body[2]!.escalateAt).toBe('2026-12-01T12:15:00.000Z');
+      }
+    }
+  });
+});
+
+describe('removed people (fix round 1)', () => {
+  const REMOVED: PersonRecord = { osoba: 'ewa', sub: 'sub-ewa', active: false };
+
+  test('a_removed_person_with_a_sub_on_a_finished_task_does_not_stop_the_import', async () => {
+    const f = fakes({
+      tasks: [task({ stan: 'zrobione', wlasciciel: 'ewa', nadawca: 'ewa', kandydaci: ['ewa', 'michal'] })],
+      people: [...PEOPLE, REMOVED],
+    });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(0);
+    expect(imported(f)[0]).toMatchObject({ ownerSub: 'sub-ewa', requester: 'sub-ewa', candidates: ['sub-ewa', 'sub-michal'] });
+  });
+
+  test('a_removed_person_in_escalate_to_stops_before_any_write_with_its_own_message', async () => {
+    const f = fakes({
+      tasks: [task({ eskalujDo: [{ osoba: 'ewa', kanaly: ['email'] }] })],
+      people: [...PEOPLE, REMOVED],
+    });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(1);
+    for (const w of f.writes()) expect(w).not.toHaveBeenCalled();
+    const out = f.lines.join('\n');
+    expect(out).toContain('usunięte z firmy w escalateTo');
+    expect(out).toContain('ewa: zad_000000000001');
+    expect(out).not.toContain('Osoby bez sub');
+  });
+
+  test('a_person_without_any_sub_is_still_reported_as_missing_even_if_removed', async () => {
+    const f = fakes({ tasks: [task({ wlasciciel: 'ewa', stan: 'w_trakcie' })], people: [...PEOPLE, { osoba: 'ewa', active: false }] });
+    expect(await migrate(opts(), f.deps, f.log)).toBe(1);
+    expect(f.lines.join('\n')).toContain('Osoby bez sub');
+  });
+
+  test('the_rule_never_names_a_removed_person', async () => {
+    const f = fakes({ people: [{ osoba: 'michal', sub: 'sub-michal', active: false }] });
+    expect(await migrate(opts({ printRule: true }), f.deps, f.log)).toBe(1);
   });
 });

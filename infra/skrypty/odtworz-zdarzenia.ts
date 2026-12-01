@@ -12,11 +12,14 @@
  * publish makes no duplicate task). The first failure stops the run (code 1)
  * to keep the order.
  *
+ * It REFUSES (also in the preview) unless the company's CURRENT flag is `cdc`
+ * (step 7 comes after step 6; after a rollback the old events must not go to CDC).
+ *
  * DRY RUN BY DEFAULT: without `--zastosuj` it only reads and lists.
  *
  *   --firma <id>      company id (required)
  *   --od <ISO>        earliest event time to replay (required)
- *   --etap <e>        stage (default `COGNIFLY_ETAP` or `test`)
+ *   --etap <e>        stage; only `test` exists (default `COGNIFLY_ETAP` or `test`)
  *   --szyna <arn>     Platforma bus ARN (or `PLATFORMA_SZYNA`; otherwise
  *                     SSM `/platforma/<etap>/hub/arn`)
  *   --region <r>      region (default eu-central-1)
@@ -28,6 +31,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import type { Zdarzenie } from '@cognifly/wspolne';
 import { modeParameterName } from '../../serwer/src/cdc/mode.js';
+import { knownStage } from './etap.js';
 
 /** Parsed command line. */
 export interface ReplayOptions {
@@ -72,7 +76,7 @@ export function readReplayOptions(argv: string[], env: NodeJS.ProcessEnv): Repla
   if (!values.od || Number.isNaN(from.getTime())) throw new Error('--od musi być czasem ISO, np. 2026-12-01T10:00:00Z.');
   return {
     firma: values.firma, from, apply: values.zastosuj === true,
-    etap: values.etap ?? env.COGNIFLY_ETAP ?? 'test',
+    etap: knownStage(values.etap ?? env.COGNIFLY_ETAP ?? 'test'),
     bus: values.szyna ?? env.PLATFORMA_SZYNA ?? '',
     region: values.region ?? env.AWS_REGION ?? 'eu-central-1',
   };
@@ -120,8 +124,8 @@ export function selectReplay(entries: HistEntry[], from: Date): Zdarzenie[] {
  *
  * Call: `await replay(options, deps, log)`.
  * Expects: parsed options; fakes in tests, real deps in `main`.
- * Output: the exit code: 0 = done or previewed, 1 = no `przerwa` in the flag
- * history or a failed publish or mark (the run stops there). Without
+ * Output: the exit code: 0 = done or previewed, 1 = the current flag is not
+ * `cdc`, no `przerwa` in the flag history or a failed publish or mark (the run stops there). Without
  * `apply` nothing is published or marked.
  */
 export async function replay(o: ReplayOptions, deps: ReplayDeps, log: (s: string) => void = console.log): Promise<number> {
@@ -131,7 +135,13 @@ export async function replay(o: ReplayOptions, deps: ReplayDeps, log: (s: string
     return 1;
   }
   log(`Odtworzenie zdarzeń firmy "${o.firma}": ${o.apply ? 'ZASTOSOWANIE' : 'PODGLĄD (nic nie jest publikowane; dodaj --zastosuj)'}`);
-  const paused = pauseStart(await deps.flagHistory(parameter));
+  const versions = await deps.flagHistory(parameter);
+  const current = [...versions].sort((a, b) => a.at.getTime() - b.at.getTime()).at(-1)?.value;
+  if (current !== 'cdc') {
+    log(`Odmowa: obecny tryb to "${current ?? 'stare'}", odtwarzanie wchodzi po przełączeniu na \`cdc\`.`);
+    return 1;
+  }
+  const paused = pauseStart(versions);
   if (!paused) {
     log('Odmowa: w historii flagi nie ma wpisu "przerwa", nie wiadomo, od kiedy odtwarzać.');
     return 1;

@@ -87,8 +87,22 @@ describe('replay', () => {
     expect(f.deps.markPublished).toHaveBeenCalledTimes(1);
   });
 
+  test('refuses_unless_the_current_flag_is_cdc_also_in_dry_run', async () => {
+    const entries: HistEntry[] = [{ zdarzenie: ev('evt_a', '2026-12-01T10:05:00.000Z'), opublikowano: false }];
+    const rolledBack: FlagVersion[] = [...HISTORY, { value: 'stare', at: at('2026-12-01T11:00:00Z') }];
+    for (const history of [rolledBack, HISTORY.slice(0, 2)]) {
+      for (const apply of [true, false]) {
+        const f = fakes(entries, history);
+        expect(await replay(opts({ apply }), f.deps, f.log)).toBe(1);
+        expect(f.deps.publish).not.toHaveBeenCalled();
+        expect(f.deps.entries).not.toHaveBeenCalled();
+        expect(f.lines.join('\n')).toContain('obecny tryb');
+      }
+    }
+  });
+
   test('refuses_when_the_flag_was_never_przerwa', async () => {
-    const f = fakes([{ zdarzenie: ev('evt_a', '2026-12-01T10:05:00.000Z'), opublikowano: false }], [{ value: 'stare', at: at('2026-11-01T00:00:00Z') }]);
+    const f = fakes([{ zdarzenie: ev('evt_a', '2026-12-01T10:05:00.000Z'), opublikowano: false }], [{ value: 'cdc', at: at('2026-11-01T00:00:00Z') }]);
     expect(await replay(opts(), f.deps, f.log)).toBe(1);
     expect(f.deps.publish).not.toHaveBeenCalled();
   });
@@ -117,5 +131,6 @@ describe('helpers', () => {
     expect(() => readReplayOptions(['--firma', 'pilot'], {})).toThrow(/--od/);
     expect(() => readReplayOptions(['--firma', 'pilot', '--od', 'wczoraj'], {})).toThrow(/--od/);
     expect(() => readReplayOptions(['--od', '2026-12-01T10:00:00Z'], {})).toThrow(/--firma/);
+    expect(() => readReplayOptions(['--firma', 'pilot', '--od', '2026-12-01T10:00:00Z', '--etap', 'prod'], {})).toThrow(/Nieznany etap/);
   });
 });
