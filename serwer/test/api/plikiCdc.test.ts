@@ -250,6 +250,40 @@ describe('shared 25 s deadline of the files routes', () => {
   });
 });
 
+describe('unexpected Heartwood failures are logged by name and status only', () => {
+  test.each([
+    ['IntError 500', async () => { const { IntError } = await import('../../src/heartwood/klient.js'); return new IntError(500, 'HTTP_500'); }, 'IntError', '500'],
+    ['network error', async () => new TypeError('fetch failed Bearer sekret-token'), 'TypeError', '-'],
+  ])('%s', async (_label, make, name, status) => {
+    const e = await make();
+    hw.client.getWorkFiles = vi.fn(async () => { throw e; });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await get('f-cdc')).status).toBe(503);
+      expect(log).toHaveBeenCalledTimes(1);
+      const line = log.mock.calls[0]!.map(String).join(' ');
+      expect(line).toContain(name);
+      expect(line).toContain(status);
+      expect(line).not.toContain('sekret');
+      expect(line).not.toContain('HTTP_500');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('a 404 is not logged', async () => {
+    const { IntError } = await import('../../src/heartwood/klient.js');
+    hw.client.getWorkFiles = vi.fn(async () => { throw new IntError(404, 'NOT_FOUND', 'WORK'); });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await get('f-cdc')).status).toBe(404);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
 describe('other modes', () => {
   test('przerwa: POST is 503 PRZERWA, nothing is called', async () => {
     const r = await post('f-przerwa', { space: 'ws:w', path: 'a' });

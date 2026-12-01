@@ -101,7 +101,8 @@ function blad(status: number, kod: keyof typeof KOMUNIKATY): HttpBlad {
  * Expects: any caught value (`IntError`, abort, network error).
  * Output: 404 with reason `WORK` as `BRAK_PRACY`, other 404 as
  * `NIE_ZNALEZIONO`, 400 as `ZLE_DANE`; everything else, including the
- * deadline abort, as 503 `PLIKI_NIEDOSTEPNE`.
+ * deadline abort, as 503 `PLIKI_NIEDOSTEPNE`, logged with the error's
+ * name and HTTP status only (never its message: it may carry tokens).
  */
 function heartwoodBlad(e: unknown): HttpBlad {
   if (e instanceof IntError && e.status === 404) {
@@ -110,6 +111,8 @@ function heartwoodBlad(e: unknown): HttpBlad {
       : new HttpBlad(404, 'NIE_ZNALEZIONO', { komunikat: komunikat({ kod: 'NIE_ZNALEZIONO' }) });
   }
   if (e instanceof IntError && e.status === 400) return new HttpBlad(400, 'ZLE_DANE');
+  const name = e instanceof Error ? e.name : typeof e;
+  console.error(`Heartwood: ${name} status ${e instanceof IntError ? e.status : '-'}`);
   return blad(503, 'PLIKI_NIEDOSTEPNE');
 }
 
