@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, kod, wyloguj } from './sesja.mjs';
 import { firmaPolecenia, KODY_LICENCJI, odmowaDostepu, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
 import { apiFailure } from './cdc-session.mjs';
+import { autosaveStatus, clearSnapshots, setAutosave } from './autosave.mjs';
 import { inbox, odchudz, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
 
 const DOBA = 86_400_000;
@@ -244,16 +245,19 @@ export function sessionDeps(ctx) {
 
 /** Commands of the CLI (the v1 task changes are gone: CDC and the gateway do them). */
 const POLECENIA = ['zaloguj', 'kod', 'zdarzenia', 'skrzynka', 'zadanie', 'ocena-dostarczenia', 'dostarczenie', 'osoby',
-  'zglos-cr', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
+  'zglos-cr', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis'];
 
 /** Work commands: they run only with an active access (Identity). */
-const PRACA = ['skrzynka', 'zadanie', 'zglos-cr', 'podsumowanie', 'zdarzenia', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
+const PRACA = ['skrzynka', 'zadanie', 'zglos-cr', 'podsumowanie', 'zdarzenia', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis'];
+
+/** Subcommands of `autozapis`; only `wyczysc` goes to CDC, the rest is local. */
+const AUTOSAVE = ['wlacz', 'wylacz', 'stan', 'wyczysc'];
 
 /** Commands taking a task id as the second word. */
 const Z_ZADANIEM = ['zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
 
 /** Commands that call CDC (it may need ~15 s to wake up; limit 25 s). */
-const CDC = ['skrzynka', 'zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun'];
+const CDC = ['skrzynka', 'zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis'];
 
 /** Time budget of `podsumowanie` (the hook gives it 1,5 s in total). */
 const CZAS_PODSUMOWANIA = 1200;
@@ -305,6 +309,7 @@ function argumenty(polecenie, poz, opcje) {
     a.id = poz[1];
     if (!ID_ZADANIA.test(a.id ?? '')) throw new Stan('NIE_ZNALEZIONO');
   }
+  if (polecenie === 'autozapis' && !AUTOSAVE.includes(poz[1])) throw new Stan('ZLE_PARAMETRY');
   if (polecenie === 'zglos-cr') {
     a.recenzenci = String(opcje.recenzenci ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     if (!a.recenzenci.length || !a.recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan('ZLE_PARAMETRY');
@@ -370,6 +375,19 @@ async function polecenieApi(ctx, polecenie, a, opcje) {
 }
 
 /**
+ * Runs the local subcommands of `autozapis` (no network, no login).
+ *
+ * Call: `localAutosave(kat, 'wlacz')`.
+ * Output: `{stan: 'OK', wlaczony}` (`wlacz`, `wylacz`) or the status
+ * with the last success and error (`stan`).
+ * Throws: `Stan('ODMOWA')` for a symlinked settings file.
+ */
+function localAutosave(kat, sub) {
+  if (sub === 'stan') return autosaveStatus(kat);
+  return setAutosave(kat, sub === 'wlacz');
+}
+
+/**
  * Runs one CLI command.
  *
  * Call: `await wykonaj(process.argv.slice(2))`.
@@ -388,6 +406,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
     if (polecenie === 'konfiguruj') return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan('BLAD', { kod: 'NIEZNANE_POLECENIE' });
     const a = argumenty(polecenie, poz, opcje);
+    if (polecenie === 'autozapis' && poz[1] !== 'wyczysc') return localAutosave(kat, poz[1]);
     const tekst = polecenie === 'pakiet-zapisz' ? await readStdin(stdin ?? process.stdin) : undefined;
 
     const start = Date.now();
@@ -404,6 +423,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
       case 'pakiet-zapisz': return await packageSave(deps, a.id, tekst);
       case 'pakiet-pokaz': return await packageShow(deps, a.id);
       case 'pakiet-usun': return await packageDelete(deps, a.id, opcje.autozapis === true);
+      case 'autozapis': return await clearSnapshots(deps);
       default: return await polecenieApi(ctx, polecenie, a, opcje);
     }
   } catch (e) {

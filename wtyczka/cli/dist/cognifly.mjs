@@ -608,6 +608,60 @@ async function openCdc(deps, { timeoutMs } = {}) {
   return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.firma };
 }
 
+// cli/lib/autosave.mjs
+import { closeSync as closeSync3, fstatSync, lstatSync as lstatSync2, openSync as openSync3, readdirSync, readSync } from "node:fs";
+import { join as join3 } from "node:path";
+
+// cli/lib/threads.mjs
+import { closeSync as closeSync2, constants as constants2, openSync as openSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join2 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
+var THREADS_FILE = "watki.json";
+var CLI_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function readThreads(kat) {
+  const all = czytaj(kat, THREADS_FILE);
+  return isPlain(all) ? all : {};
+}
+function withEntry(all, firma, taskId, entry) {
+  const company = isPlain(all[firma]) ? all[firma] : {};
+  return { ...all, [firma]: { ...company, [taskId]: entry } };
+}
+function writeMerged(kat, merge, hooks = {}) {
+  przygotujKatalog(kat);
+  const first = readThreads(kat);
+  hooks.afterFirstRead?.();
+  const tmp = join2(kat, `.${THREADS_FILE}.${randomBytes2(6).toString("hex")}.tmp`);
+  const fd = openSync2(tmp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL, 384);
+  try {
+    try {
+      writeFileSync2(fd, JSON.stringify(merge(first)));
+    } finally {
+      closeSync2(fd);
+    }
+    const fresh = readThreads(kat);
+    if (JSON.stringify(fresh) !== JSON.stringify(first)) writeFileSync2(tmp, JSON.stringify(merge(fresh)));
+    renameSync2(tmp, join2(kat, THREADS_FILE));
+  } catch (e) {
+    try {
+      unlinkSync2(tmp);
+    } catch {
+    }
+    throw e;
+  }
+}
+function rememberThread(kat, firma, taskId, env, now = /* @__PURE__ */ new Date(), hooks = {}) {
+  const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;
+  if (typeof sesja !== "string" || !THREAD_PATTERN.test(sesja)) return "NIEZNANY";
+  try {
+    const cli = CLI_SESSION_PATTERN.test(String(env.CLAUDE_CODE_SESSION_ID)) ? { cli: env.CLAUDE_CODE_SESSION_ID } : {};
+    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString(), ...cli }), hooks);
+    return "ZAPISANO";
+  } catch (e) {
+    return e instanceof Stan ? e.stan : "BLAD";
+  }
+}
+
 // cli/lib/work.mjs
 import { hostname } from "node:os";
 
@@ -651,54 +705,6 @@ function summaryLine(c) {
   ];
   const text = parts.filter(([v]) => v > 0).map(([v, label]) => `${shown(v)} ${label}`).join(", ");
   return text === "" ? "" : `CogniFly: ${text}`.slice(0, SUMMARY_MAX_CHARS);
-}
-
-// cli/lib/threads.mjs
-import { closeSync as closeSync2, constants as constants2, openSync as openSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join2 } from "node:path";
-import { randomBytes as randomBytes2 } from "node:crypto";
-var THREADS_FILE = "watki.json";
-var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-function readThreads(kat) {
-  const all = czytaj(kat, THREADS_FILE);
-  return isPlain(all) ? all : {};
-}
-function withEntry(all, firma, taskId, entry) {
-  const company = isPlain(all[firma]) ? all[firma] : {};
-  return { ...all, [firma]: { ...company, [taskId]: entry } };
-}
-function writeMerged(kat, merge, hooks = {}) {
-  przygotujKatalog(kat);
-  const first = readThreads(kat);
-  hooks.afterFirstRead?.();
-  const tmp = join2(kat, `.${THREADS_FILE}.${randomBytes2(6).toString("hex")}.tmp`);
-  const fd = openSync2(tmp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL, 384);
-  try {
-    try {
-      writeFileSync2(fd, JSON.stringify(merge(first)));
-    } finally {
-      closeSync2(fd);
-    }
-    const fresh = readThreads(kat);
-    if (JSON.stringify(fresh) !== JSON.stringify(first)) writeFileSync2(tmp, JSON.stringify(merge(fresh)));
-    renameSync2(tmp, join2(kat, THREADS_FILE));
-  } catch (e) {
-    try {
-      unlinkSync2(tmp);
-    } catch {
-    }
-    throw e;
-  }
-}
-function rememberThread(kat, firma, taskId, env, now = /* @__PURE__ */ new Date(), hooks = {}) {
-  const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;
-  if (typeof sesja !== "string" || !THREAD_PATTERN.test(sesja)) return "NIEZNANY";
-  try {
-    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString() }), hooks);
-    return "ZAPISANO";
-  } catch (e) {
-    return e instanceof Stan ? e.stan : "BLAD";
-  }
 }
 
 // cli/lib/work.mjs
@@ -786,8 +792,8 @@ function changedSince(events, zapisano) {
   const saved = Date.parse(zapisano);
   if (Number.isNaN(saved)) return false;
   return events.some((e) => {
-    const at = Date.parse(e?.at);
-    if (Number.isNaN(at) || at <= saved) return false;
+    const at2 = Date.parse(e?.at);
+    if (Number.isNaN(at2) || at2 <= saved) return false;
     if (e.kind === "state_changed") return true;
     const fields = Array.isArray(e.data?.fields) ? e.data.fields : [];
     return e.kind === "updated" && fields.some((f) => f === "owner" || f === "ownerSub");
@@ -905,6 +911,74 @@ async function packageDelete(deps, id, snapshot) {
   const slot = snapshot ? "snapshot" : "package";
   await cdc(() => client.contextDelete(id, slot));
   return { stan: "USUNIETO", zadanie: id, slot };
+}
+
+// cli/lib/autosave.mjs
+var SETTINGS_FILE = "ustawienia.json";
+var STATE_DIR = "autozapis";
+var isPlain2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function readSettings(kat) {
+  const settings = czytaj(kat, SETTINGS_FILE);
+  return isPlain2(settings) ? settings : {};
+}
+function setAutosave(kat, on) {
+  zapisz(kat, SETTINGS_FILE, { ...readSettings(kat), autozapis: on });
+  return { stan: "OK", wlaczony: on };
+}
+function readStates(kat) {
+  const dir = join3(kat, STATE_DIR);
+  let st;
+  try {
+    st = lstatSync2(dir);
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stan("ODMOWA");
+  const states = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json") || name.startsWith(".")) continue;
+    try {
+      const state = czytaj(dir, name);
+      if (isPlain2(state)) states.push(state);
+    } catch {
+    }
+  }
+  return states;
+}
+function at(value) {
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? -Infinity : ms;
+}
+function newest(states, field) {
+  return states.filter((s) => at(s[field]) > -Infinity).sort((a, b) => at(b[field]) - at(a[field]))[0];
+}
+function autosaveStatus(kat) {
+  const wlaczony = readSettings(kat).autozapis === true;
+  const states = readStates(kat);
+  const success = newest(states, "ostatniSukces")?.ostatniSukces;
+  const error = newest(states, "proba")?.ostatniBlad;
+  return {
+    stan: "OK",
+    wlaczony,
+    ...typeof success === "string" ? { ostatniSukces: success } : {},
+    ...typeof error === "string" && error ? { ostatniBlad: error } : {}
+  };
+}
+async function clearSnapshots(deps) {
+  const { client } = await openCdc(deps);
+  const { items } = await cdc(() => client.contextList());
+  let usunieto = 0;
+  try {
+    for (const item of items.filter((i) => i.slot === "snapshot")) {
+      await cdc(() => client.contextDelete(item.zadanie, "snapshot"));
+      usunieto++;
+    }
+  } catch (e) {
+    if (e instanceof Stan) throw new Stan(e.stan, { ...e.dane, usunieto });
+    throw e;
+  }
+  return { stan: "OK", usunieto };
 }
 
 // cli/lib/api.mjs
@@ -1079,11 +1153,13 @@ var POLECENIA = [
   "podsumowanie",
   "pakiet-zapisz",
   "pakiet-pokaz",
-  "pakiet-usun"
+  "pakiet-usun",
+  "autozapis"
 ];
-var PRACA = ["skrzynka", "zadanie", "zglos-cr", "podsumowanie", "zdarzenia", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
+var PRACA = ["skrzynka", "zadanie", "zglos-cr", "podsumowanie", "zdarzenia", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var AUTOSAVE = ["wlacz", "wylacz", "stan", "wyczysc"];
 var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
-var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
+var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
 var CZAS_PODSUMOWANIA = 1200;
 function budzet(polecenie) {
   if (polecenie === "podsumowanie") return CZAS_PODSUMOWANIA;
@@ -1107,6 +1183,7 @@ function argumenty(polecenie, poz, opcje) {
     a.id = poz[1];
     if (!ID_ZADANIA.test(a.id ?? "")) throw new Stan("NIE_ZNALEZIONO");
   }
+  if (polecenie === "autozapis" && !AUTOSAVE.includes(poz[1])) throw new Stan("ZLE_PARAMETRY");
   if (polecenie === "zglos-cr") {
     a.recenzenci = String(opcje.recenzenci ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     if (!a.recenzenci.length || !a.recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan("ZLE_PARAMETRY");
@@ -1160,6 +1237,10 @@ async function polecenieApi(ctx, polecenie, a, opcje) {
   }
   return { stan: "BLAD", kod: "NIEZNANE_POLECENIE" };
 }
+function localAutosave(kat, sub) {
+  if (sub === "stan") return autosaveStatus(kat);
+  return setAutosave(kat, sub === "wlacz");
+}
 async function wykonaj(argv, env = process.env, stdin = void 0) {
   const { poz, opcje } = parsuj(argv);
   const polecenie = poz[0];
@@ -1172,6 +1253,7 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
     if (polecenie === "konfiguruj") return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan("BLAD", { kod: "NIEZNANE_POLECENIE" });
     const a = argumenty(polecenie, poz, opcje);
+    if (polecenie === "autozapis" && poz[1] !== "wyczysc") return localAutosave(kat, poz[1]);
     const tekst = polecenie === "pakiet-zapisz" ? await readStdin(stdin ?? process.stdin) : void 0;
     const start = Date.now();
     const ctx = kontekst(env, opcje, AbortSignal.timeout(budzet(polecenie)));
@@ -1194,6 +1276,8 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
         return await packageShow(deps, a.id);
       case "pakiet-usun":
         return await packageDelete(deps, a.id, opcje.autozapis === true);
+      case "autozapis":
+        return await clearSnapshots(deps);
       default:
         return await polecenieApi(ctx, polecenie, a, opcje);
     }

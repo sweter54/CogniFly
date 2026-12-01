@@ -60,7 +60,7 @@ export function odchudz(z) {
  * Output: the call's result.
  * Throws: `Stan` from `asStan`.
  */
-async function cdc(run) {
+export async function cdc(run) {
   try { return await run(); } catch (e) { throw asStan(e); }
 }
 

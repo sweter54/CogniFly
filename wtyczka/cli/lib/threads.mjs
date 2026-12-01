@@ -11,6 +11,9 @@ import { Stan, czytaj, przygotujKatalog } from './sesja.mjs';
 /** File name inside the session directory. */
 export const THREADS_FILE = 'watki.json';
 
+/** Claude Code's own session id (the hook input `session_id`). */
+export const CLI_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /**
  * Tells whether a value is a plain object (not null, not an array).
  *
@@ -78,7 +81,9 @@ function writeMerged(kat, merge, hooks = {}) {
  *
  * Call: `rememberThread(kat, 'pilot', 'zad_…', process.env)`.
  * Expects: the session directory, the company, a validated task id,
- * the environment (`CLAUDE_CODE_HOST_SESSION_ID`); `hooks` for tests.
+ * the environment (`CLAUDE_CODE_HOST_SESSION_ID`; also
+ * `CLAUDE_CODE_SESSION_ID`, stored as `cli` when valid: Claude Desktop
+ * gives the hook that id, not the host one); `hooks` for tests.
  * Output: `ZAPISANO`; `NIEZNANY` without a valid session id (nothing
  * written: autosave will not cover this session); `ODMOWA` when the
  * file is a symlink or not a regular file (nothing written). Other
@@ -88,7 +93,8 @@ export function rememberThread(kat, firma, taskId, env, now = new Date(), hooks 
   const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;
   if (typeof sesja !== 'string' || !THREAD_PATTERN.test(sesja)) return 'NIEZNANY';
   try {
-    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString() }), hooks);
+    const cli = CLI_SESSION_PATTERN.test(String(env.CLAUDE_CODE_SESSION_ID)) ? { cli: env.CLAUDE_CODE_SESSION_ID } : {};
+    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString(), ...cli }), hooks);
     return 'ZAPISANO';
   } catch (e) {
     return e instanceof Stan ? e.stan : 'BLAD';

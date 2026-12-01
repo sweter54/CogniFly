@@ -80,13 +80,14 @@ Szkic recenzji zapisuje się lokalnie; skrypt **mechanicznie** pilnuje zasad pon
    - zmiany potrzebne: zaproponuj **podsumowanie** (co poprawić, dlaczego), uzgodnij je z człowiekiem i zapisz
      `werdykt --zmiany --podsumowanie "…"`.
    `NIEOMOWIONE` = wróć do kroku 3.
-5. **Wysłanie:** poproś człowieka o wpisanie `/cognifly:wyslij-komentarz`. Po wysłaniu: przy zmianach zadanie
-   przechodzi na autora PR; przy akceptacji serwer CogniFly pilnuje, kiedy zmianę (z łańcuchem) da się dostarczyć,
-   i utworzy zadanie „Dostarcz PR” dla autora i recenzenta.
+5. **Wysłanie:** poproś człowieka o wpisanie `/cognifly:wyslij-komentarz`. Po wysłaniu wynik ma krok
+   `nastepnyKrok.zwolnij` (zwolnienie zadania do autora PR): wykonaj go według skilla `cognifly` dopiero po zgodzie
+   człowieka (`zadania_zwolnij`, `to` = `sub`). Przy akceptacji serwer CogniFly pilnuje, kiedy zmianę (z łańcuchem)
+   da się dostarczyć, i utworzy zadanie „Dostarcz PR” dla autora i recenzenta.
 
 # Dostarczenie (zadanie „Dostarcz PR #…”)
 
-1. Sprawdź gotowość na świeżo: `node "${CLAUDE_PLUGIN_ROOT}/cli/cognifly.mjs" ocena-dostarczenia --repo <repo> --pr <nr>`.
+1. Sprawdź gotowość na świeżo: `node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" ocena-dostarczenia --repo <repo> --pr <nr>`.
    Gdy `ready: false` — pokaż powody (`reasons`) i kolejność łańcucha (`order`); nie scalaj.
 2. Gdy gotowe: odczytaj dozwolone metody scalania (`gh api repos/<repo>` → `allow_merge_commit`,
    `allow_squash_merge`, `allow_rebase_merge`), zapytaj człowieka o metodę i o zgodę.

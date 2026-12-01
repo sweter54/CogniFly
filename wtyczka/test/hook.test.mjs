@@ -198,9 +198,9 @@ describe('hook startu sesji', () => {
     }, 20_000);
   });
 
-  it('hooks.json: SessionStart z node i limitem > 1,5 s; poza tym tylko bramka wysyłania (brak hooka na wiadomości)', () => {
+  it('hooks.json: SessionStart z node i limitem > 1,5 s; poza tym bramka wysyłania i autozapis (Stop, PreCompact, SessionEnd; brak hooka na wiadomości)', () => {
     const h = JSON.parse(readFileSync(join(KORZEN, 'hooks', 'hooks.json'), 'utf8'));
-    expect(Object.keys(h.hooks).sort()).toEqual(['PreToolUse', 'SessionStart']);
+    expect(Object.keys(h.hooks).sort()).toEqual(['PreCompact', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop']);
     expect(h.hooks.PreToolUse).toEqual([{ matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/bramka-wyslij.mjs"', timeout: 5 }] }]);
     const cmd = h.hooks.SessionStart[0].hooks[0];
     expect(cmd.type).toBe('command');

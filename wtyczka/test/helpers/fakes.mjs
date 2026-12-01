@@ -5,7 +5,7 @@ import { createServer as createHttps } from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildCli } from '../../mcp/zbuduj.mjs';
+import { buildCli, buildHook } from '../../mcp/zbuduj.mjs';
 
 /**
  * Creates a self-signed certificate for 127.0.0.1 with openssl.
@@ -57,18 +57,21 @@ export function fakeServer(handler, tls) {
 }
 
 /**
- * Builds the current CLI source into a plugin-like folder.
+ * Builds the current CLI and autosave hook sources into a plugin-like
+ * folder.
  *
  * Call: `await freshCli(tmpRoot)`.
  * Expects: a temporary directory.
- * Output: `{root, cli}`: the folder (as `CLAUDE_PLUGIN_ROOT`) and the
- * path of `cli/dist/cognifly.mjs` inside it.
+ * Output: `{root, cli, hook}`: the folder (as `CLAUDE_PLUGIN_ROOT`) and
+ * the paths of `cli/dist/cognifly.mjs` and `hooks/dist/autozapis.mjs`.
  */
 export async function freshCli(tmpRoot) {
   const root = join(tmpRoot, 'wtyczka');
   mkdirSync(join(root, 'cli', 'dist'), { recursive: true });
+  mkdirSync(join(root, 'hooks', 'dist'), { recursive: true });
   const cli = await buildCli(join(root, 'cli', 'dist', 'cognifly.mjs'));
-  return { root, cli };
+  const hook = await buildHook(join(root, 'hooks', 'dist', 'autozapis.mjs'));
+  return { root, cli, hook };
 }
 
 /**
