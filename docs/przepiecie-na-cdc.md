@@ -105,10 +105,10 @@ pozycje oznaczone „blokuje” nie są spełnione.
 
 ### Klienty (blokady wydania, robi człowiek)
 
-- [ ] **`DEFAULT_CONFIG.cdcHost`** w `aplikacja/src/logic/config.ts` jest dziś
-      pusty: ustaw domenę CDC z SSM `/cdc/test/api-url`. Bez tego aplikacja
-      odmawia każdego żądania do CDC.
-- [ ] Zakres HTTP Tauri (`http:default.allow` w
+- [x] **`DEFAULT_CONFIG.cdcHost`** w `aplikacja/src/logic/config.ts` ustawiony na
+      `a2hjmzbju3.execute-api.eu-central-1.amazonaws.com` (host z SSM `/cdc/test/api-url`,
+      2026-12-01). Przy zmianie adresu CDC zmień go razem z zakresem Tauri.
+- [x] Zakres HTTP Tauri (`http:default.allow` w
       `aplikacja/src-tauri/capabilities/background.json`) obejmuje adres CDC.
       Wzorzec `https://*.execute-api.*.amazonaws.com/*` wystarcza tylko dla hosta
       API Gateway; inny host trzeba dopisać (test `capabilities_allow_cdc_host`).
@@ -353,8 +353,8 @@ CDC już ma. Dla pilota (dwie osoby) akceptowane.
   `cdc:<id>` przy pierwszej blokadzie; założenie pracy `cdc:<id>` przez skrypt
   migracji przy odwołaniach (do potwierdzenia); kontrakt odwołań tylko w worktree
   Heartwood.
-- **Blokada wydania:** `DEFAULT_CONFIG.cdcHost` (pusty) i zakres Tauri HTTP;
-  `konfiguruj --adres-cdc` we wtyczce.
+- **Blokada wydania:** wtyczka: `konfiguruj --adres-cdc` (`cdcHost` aplikacji ustawiony, zakres Tauri
+  go obejmuje, pilnuje tego test).
 - **Ręczne sprawdzenie S13/S14** na Claude Desktop (sekcja wyżej).
 - **Wolne zadania w CDC v1:** stan spoza pięciu daje `CDC_NIEZGODNE` i aplikacja
   pokazuje „serwer CDC jeszcze nie na v2”; zadania się nie renderuje.
@@ -374,7 +374,7 @@ CDC już ma. Dla pilota (dwie osoby) akceptowane.
   dławik 60 s nie jest atomowy.
 - **Aplikacja (świadome):** `controller.ts` ma ~1900 linii; brak lokalnego limitu długości powodu; skrzynka czyta
   jedną stronę; TOCTOU dowiązań w plikach `~/.cognifly/`; test zakresu Tauri jest
-  pusty, dopóki `cdcHost` jest pusty.
+  aktywny, bo `cdcHost` jest ustawiony.
 - **Zostawione w specu:** kontekst zakończonego zadania wygasa po 90 dniach; zgoda
   na autozapis jako konwencja skilla; nazwa komputera może zawierać imię osoby;
   brak automatycznego odtwarzania i wycofania; bramka nie jest ponownie sprawdzana

@@ -41,9 +41,9 @@ export const DEFAULT_CONFIG: Readonly<AppConfig> = Object.freeze({
   // Platforma Identity API (test stage): the daemon checks access there.
   identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
   // CDC test API (SSM `/cdc/test/api-url`, the value the server returns
-  // as `cdcUrl`): host only. Empty until CDC publishes it; set it here
-  // and in the Tauri capability scope in the same release (task 7b).
-  cdcHost: '',
+  // as `cdcUrl`): host only. The Tauri capability scope
+  // (`https://*.execute-api.*.amazonaws.com/*`) already covers it.
+  cdcHost: 'a2hjmzbju3.execute-api.eu-central-1.amazonaws.com',
 });
 
 const STORE_KEY = 'cognifly.config';

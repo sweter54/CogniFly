@@ -13,7 +13,7 @@ describe('config', () => {
       heartwoodUrl: 'https://eohqtq0t3j.execute-api.eu-central-1.amazonaws.com',
       heartwoodWsUrl: 'wss://s0ulscfugh.execute-api.eu-central-1.amazonaws.com/prod',
       identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
-      cdcHost: '',
+      cdcHost: 'a2hjmzbju3.execute-api.eu-central-1.amazonaws.com',
     });
   });
 
