@@ -29,6 +29,9 @@
     "allow-heartwood-call",
     "allow-pick-files",
     "allow-pick-folder",
+    "allow-read-threads",
+    "allow-read-autosave-status",
+    "allow-set-badge",
     {
       "identifier": "http:default",
       "allow": [

@@ -4,10 +4,12 @@
 //! opener for `claude://` links and showing Heartwood folders in
 //! Finder, dialog for the folder picker, deep link `cognifly://` to
 //! show a task),
-//! the keychain commands, the Heartwood daemon commands and window
+//! the keychain commands, the read-only readers of the plugin's state
+//! files (`cognifly_files`) and the tray badge, the Heartwood daemon commands and window
 //! behaviour. Business logic is in the TypeScript UI (`aplikacja/src`);
 //! daemon supervision and its socket API are in `heartwood/`.
 
+mod cognifly_files;
 pub mod heartwood;
 mod picker;
 pub mod vault;
@@ -159,6 +161,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             picker::pick_files,
             picker::pick_folder,
+            cognifly_files::read_threads,
+            cognifly_files::read_autosave_status,
+            cognifly_files::set_badge,
             vault::vault_read,
             vault::vault_write,
             vault::vault_delete,
