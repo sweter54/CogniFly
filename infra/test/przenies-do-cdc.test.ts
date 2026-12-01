@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { IntError } from '../../serwer/src/heartwood/klient.js';
 import {
-  buildImport, flagProblem, migrate, moveWork, readMigrateOptions, scheduleTime, titleOf,
+  buildImport, escalationOf, flagProblem, migrate, moveWork, parseImportResult, readMigrateOptions, scheduleTime, titleOf,
   type EscalationSchedule, type FlagInfo, type ImportTask, type MigrateDeps, type MigrateOptions, type PersonRecord, type WorkClient,
 } from '../skrypty/przenies-do-cdc.js';
 
@@ -290,6 +290,35 @@ describe('dry run', () => {
   test('a_dry_run_still_lists_people_without_sub', async () => {
     const f = fakes({ people: [] });
     expect(await migrate(opts({ apply: false }), f.deps, f.log)).toBe(1);
+  });
+});
+
+describe('CDC import answer and schedule names (final review f)', () => {
+  test('parseImportResult accepts the CDC shape and refuses anything else in Polish', () => {
+    const ok = { imported: ['zad_1'], skipped: [{ id: 'zad_2', reason: 'exists' }] };
+    expect(parseImportResult(ok)).toEqual(ok);
+    for (const bad of [null, {}, { imported: [] }, { skipped: [] }, { imported: 'x', skipped: [] }, [], 'ok']) {
+      expect(() => parseImportResult(bad)).toThrow(/Nieoczekiwana odpowiedź CDC na import/);
+    }
+  });
+
+  test('a malformed import answer stops the run before any schedule or work is touched', async () => {
+    const f = fakes({ schedules: [sched('zad_000000000001')] });
+    f.deps.importTasks.mockImplementation(async () => parseImportResult({ ok: true }));
+    await expect(migrate(opts(), f.deps, f.log)).rejects.toThrow(/import/);
+    expect(f.deps.deleteEscalation).not.toHaveBeenCalled();
+    expect(f.deps.work.getWorkFiles).not.toHaveBeenCalled();
+  });
+
+  test('escalationOf keeps only schedules named prefix + zadanieId of their input', () => {
+    const P = 'cognifly-test-esk-';
+    const input = (z: string) => JSON.stringify({ firma: 'pilot', zadanieId: z });
+    expect(escalationOf(`${P}zad_1`, P, input('zad_1'), 'at(2026-12-01T12:15:00)')).toEqual({
+      name: `${P}zad_1`, taskId: 'zad_1', firma: 'pilot', at: '2026-12-01T12:15:00.000Z',
+    });
+    expect(escalationOf(`${P}zad_1`, P, input('zad_2'), undefined)).toBeNull();
+    expect(escalationOf(`${P}zad_1`, P, JSON.stringify({ firma: 'pilot' }), undefined)).toBeNull();
+    expect(escalationOf(`${P}zad_1`, P, 'nie json', undefined)).toBeNull();
   });
 });
 

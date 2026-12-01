@@ -13,13 +13,15 @@
  * on the tasks has a `sub` (people removed from the company count, CDC accepts
  * historical people) and that nobody in `escalateTo` is inactive; the
  * offenders are listed and nothing is written. Then:
- *  1. `POST /int/orgs/{org}/tasks/import` with `{tasks: [...]}`. State names
+ *  1. `POST /int/orgs/{org}/tasks/import` with `{tasks: [...]}` (an answer
+ *     without `imported`/`skipped` arrays stops the run, nothing deleted). State names
  *     stay v1 (`nowe`, `wziete`, `eskalowane`, `odrzucone`...): CDC translates
  *     them, CogniFly maps nothing. `usuniete` tasks are skipped (Q1);
  *  2. deletes the escalation schedules of THIS company's tasks that CDC
  *     confirmed (imported or already there). The schedule names carry no
  *     company and the group is shared, so a schedule is deleted only when
- *     its task id was confirmed AND its target input names this company;
+ *     its task id was confirmed AND its target input names this company
+ *     (and its name is the stage prefix plus the input's `zadanieId`);
  *     schedules of other companies and of tasks CDC refused stay. Their time
  *     was read first and travels as `escalateAt` of `nowe` tasks; a `nowe`
  *     task whose schedule is gone or past gets `escalateAt = now` and is
@@ -181,6 +183,40 @@ export function scheduleInput(input: string | undefined): { firma: string | null
   } catch {
     return { firma: null, zadanieId: null };
   }
+}
+
+/**
+ * Turns one listed schedule into an escalation entry of the script.
+ *
+ * Call: `escalationOf(name, 'cognifly-test-esk-', target.Input, expression)`.
+ * Expects: the schedule's name, the name prefix of the stage, its target
+ * input and schedule expression.
+ * Output: the entry, or null (the schedule is skipped and never deleted)
+ * unless the name is exactly the prefix plus the input's `zadanieId`.
+ */
+export function escalationOf(
+  name: string, prefix: string, input: string | undefined, expression: string | undefined,
+): EscalationSchedule | null {
+  const { firma, zadanieId } = scheduleInput(input);
+  if (zadanieId === null || name !== `${prefix}${zadanieId}`) return null;
+  return { name, taskId: zadanieId, firma, at: scheduleTime(expression) };
+}
+
+/**
+ * Checks CDC's answer to an import.
+ *
+ * Call: `parseImportResult(await res.json())`.
+ * Expects: anything.
+ * Output: the answer as `ImportResult` when `imported` and `skipped` are
+ * arrays. Throws a Polish error otherwise; the run then stops before any
+ * schedule or work is touched.
+ */
+export function parseImportResult(v: unknown): ImportResult {
+  const o = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+  if (!Array.isArray(o.imported) || !Array.isArray(o.skipped)) {
+    throw new Error('Nieoczekiwana odpowiedź CDC na import (brak list imported/skipped); nic nie usunięto, sprawdź CDC i uruchom ponownie.');
+  }
+  return o as unknown as ImportResult;
 }
 
 /**
@@ -552,11 +588,8 @@ async function realMigrateDeps(o: MigrateOptions): Promise<MigrateDeps> {
         for (const s of page.Schedules ?? []) {
           if (!s.Name) continue;
           const one = await scheduler.send(new sch.GetScheduleCommand({ Name: s.Name, GroupName: o.scheduleGroup }));
-          const input = scheduleInput(one.Target?.Input);
-          out.push({
-            name: s.Name, taskId: input.zadanieId ?? s.Name.slice(prefix.length), firma: input.firma,
-            at: scheduleTime(one.ScheduleExpression),
-          });
+          const entry = escalationOf(s.Name, prefix, one.Target?.Input, one.ScheduleExpression);
+          if (entry) out.push(entry);
         }
         token = page.NextToken;
       } while (token);
@@ -574,7 +607,7 @@ async function realMigrateDeps(o: MigrateOptions): Promise<MigrateDeps> {
       if (!base.startsWith('https://')) throw new Error('Brak adresu CDC /int (https): --cdc-int-url albo CDC_INT_URL.');
       const res = await send('POST', `${base}/int/orgs/${encodeURIComponent(firma)}/tasks/import`, JSON.stringify({ tasks }));
       if (!res.ok) throw new Error(`Import: HTTP ${res.status}`);
-      return (await res.json()) as ImportResult;
+      return parseImportResult(await res.json());
     },
     work: intClient({ url: o.heartwoodIntUrl, region: o.region }),
     now: () => new Date(),
