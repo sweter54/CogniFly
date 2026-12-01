@@ -832,7 +832,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(r.json.autozapis.starszy).toBe(false);
   });
 
-  it('starszy_uses_state_or_owner_change_events_not_updated_at', async () => {
+  it('starszy_uses_state_change_events_not_updated_at', async () => {
     const pozniej = '2026-12-01T11:00:00Z';
     const historia = [
       { kind: 'state_changed', at: '2026-12-01T09:00:00Z', data: { from: 'wolne', to: 'w_trakcie' } },
@@ -842,7 +842,10 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     ];
     zadanie({ t: task({ updatedAt: '2026-12-01T12:00:00Z' }), historia, pakiet: kontekstOk('p', '2026-12-01T10:00:00Z') });
     expect((await cli(['zadanie', ID])).json.pakiet.starszy).toBe(false);
+    // CDC never reports an owner change as `updated` (take/release are `state_changed`).
     zadanie({ historia: [...historia, { kind: 'updated', at: pozniej, data: { fields: ['owner'] } }], pakiet: kontekstOk('p', '2026-12-01T10:00:00Z') });
+    expect((await cli(['zadanie', ID])).json.pakiet.starszy).toBe(false);
+    zadanie({ historia: [...historia, { kind: 'state_changed', at: pozniej, data: { from: 'w_trakcie', to: 'wolne' } }], pakiet: kontekstOk('p', '2026-12-01T10:00:00Z') });
     expect((await cli(['zadanie', ID])).json.pakiet.starszy).toBe(true);
   });
 

@@ -172,19 +172,16 @@ async function eventSummary(deps, id) {
  * Call: `changedSince(events, '2026-12-01T10:00:00Z')`.
  * Expects: history records of CDC (`{kind, at, data}`) and the
  * context's `zapisano`.
- * Output: true when a `state_changed` record, or an `updated` record
- * naming `owner`/`ownerSub`, is newer than `zapisano` (comments and
- * other updates do not count; `updatedAt` is not used).
+ * Output: true when a `state_changed` record is newer than `zapisano`
+ * (CDC reports owner changes, take and release, only as state changes;
+ * comments and updates do not count; `updatedAt` is not used).
  */
 export function changedSince(events, zapisano) {
   const saved = Date.parse(zapisano);
   if (Number.isNaN(saved)) return false;
   return events.some((e) => {
     const at = Date.parse(e?.at);
-    if (Number.isNaN(at) || at <= saved) return false;
-    if (e.kind === 'state_changed') return true;
-    const fields = Array.isArray(e.data?.fields) ? e.data.fields : [];
-    return e.kind === 'updated' && fields.some((f) => f === 'owner' || f === 'ownerSub');
+    return e?.kind === 'state_changed' && !Number.isNaN(at) && at > saved;
   });
 }
 

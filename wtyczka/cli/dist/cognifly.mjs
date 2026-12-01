@@ -793,10 +793,7 @@ function changedSince(events, zapisano) {
   if (Number.isNaN(saved)) return false;
   return events.some((e) => {
     const at2 = Date.parse(e?.at);
-    if (Number.isNaN(at2) || at2 <= saved) return false;
-    if (e.kind === "state_changed") return true;
-    const fields = Array.isArray(e.data?.fields) ? e.data.fields : [];
-    return e.kind === "updated" && fields.some((f) => f === "owner" || f === "ownerSub");
+    return e?.kind === "state_changed" && !Number.isNaN(at2) && at2 > saved;
   });
 }
 async function contextOf(client, id, slot, events, missing, name) {
