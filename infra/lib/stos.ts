@@ -42,28 +42,41 @@ export function ssm(scope: Construct, nazwa: string): string {
   return StringParameter.valueForStringParameter(scope, `/platforma/${ETAP}/${nazwa}`);
 }
 
-/**
- * Reads the CDC API address of this stage at synth time.
- *
- * Call: `adresCdc(this)`.
- * Expects: a stack with explicit account and region.
- * Output: the value of SSM `/cdc/<ETAP>/api-url`; '' when the
- *   parameter does not exist (clients then see no CDC address).
- */
-function adresCdc(scope: Construct): string {
-  return StringParameter.valueFromLookup(scope, `/cdc/${ETAP}/api-url`, '');
-}
+/** Expected shapes of looked-up values; anything else counts as "not there". */
+const KSZTALT = {
+  https: /^https:\/\/\S+$/,
+  szynaArn: /^arn:aws[a-z-]*:events:[a-z0-9-]+:\d{12}:event-bus\/\S+$/,
+  apiArn: /^arn:aws[a-z-]*:execute-api:[a-z0-9-]+:\d{12}:[A-Za-z0-9]+(\/\S*)?$/,
+};
 
 /**
  * Reads an SSM parameter of the CDC or Platforma at synth time.
  *
- * Call: `odczytaj(this, '/cdc/test/int-url')`.
- * Expects: a stack with explicit account and region.
- * Output: the parameter value; '' when it does not exist (the wiring that
- *   depends on it is then left out and the server fails closed).
+ * Call: `odczytaj(this, '/cdc/test/api-url', KSZTALT.https)`.
+ * Expects: a stack with explicit account and region, and the shape the
+ *   value must have.
+ * Output: the parameter value, or '' when it is missing. A missing
+ *   parameter does NOT come back as '': CDK substitutes
+ *   `dummy-value-for-<name>` until the lookup is resolved, so only a value
+ *   of the expected shape counts. The wiring that depends on it (env value,
+ *   IAM statement) is then left out, never built from junk.
  */
-function odczytaj(scope: Construct, nazwa: string): string {
-  return StringParameter.valueFromLookup(scope, nazwa, '');
+function odczytaj(scope: Construct, nazwa: string, ksztalt: RegExp): string {
+  const wartosc = StringParameter.valueFromLookup(scope, nazwa, '');
+  return ksztalt.test(wartosc) ? wartosc : '';
+}
+
+/**
+ * Reads the CDC API address of this stage at synth time.
+ *
+ * Call: `adresCdc(this)`.
+ * Output: the value of SSM `/cdc/<ETAP>/api-url`; '' when the parameter
+ *   is missing (clients then see no CDC address). The `/int` routes live
+ *   on the same HTTP API (stage `$default`, IAM authorizer), so this is
+ *   also the `/int` base: CDC publishes no separate `int-url`.
+ */
+function adresCdc(scope: Construct): string {
+  return odczytaj(scope, `/cdc/${ETAP}/api-url`, KSZTALT.https);
 }
 
 /**
@@ -230,13 +243,16 @@ export class StosCogniFly extends Stack {
     };
 
     // Addresses of CDC: `CDC_URL` (the person's API, also returned by `GET /ja`)
-    // and `CDC_INT_URL` (the system `/int` API of the connector). '' while CDC
-    // publishes none; the server then fails closed (serwer/src/cdc/system.ts).
-    const srodowiskoCdc = { CDC_URL: adresCdc(this), CDC_INT_URL: odczytaj(this, `/cdc/${ETAP}/int-url`) };
+    // and `CDC_INT_URL` (the system `/int` routes of the connector): the same
+    // HTTP API, so the same address. '' while the parameter is missing; the
+    // server then fails closed (serwer/src/cdc/system.ts).
+    const adresApiCdc = adresCdc(this);
+    const srodowiskoCdc = { CDC_URL: adresApiCdc, CDC_INT_URL: adresApiCdc };
     // ARN of the Platforma hub: the webhook publishes GitHub events there (spec 3.8).
-    const szynaPlatformy = odczytaj(this, `/platforma/${ETAP}/hub/arn`);
+    const szynaPlatformy = odczytaj(this, `/platforma/${ETAP}/hub/arn`, KSZTALT.szynaArn);
     // ARN of the CDC `/int` API, to scope `execute-api:Invoke` to the task routes.
-    const bazaCdcInt = bazaArnApi(odczytaj(this, `/cdc/${ETAP}/int-invoke-arn`));
+    // '' when missing: then NO statement is added (see `odczytaj`).
+    const bazaCdcInt = bazaArnApi(odczytaj(this, `/cdc/${ETAP}/int-invoke-arn`, KSZTALT.apiArn));
 
     /**
      * Gives a Lambda the task mode: env and IAM together, never one of them.

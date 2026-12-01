@@ -4,7 +4,7 @@ import { CdcError, type CdcClient } from '@cognifly/wspolne/cdc';
 import { SCENARIOS, readSmokeOptions, smoke, type SmokeDeps, type SmokeOptions, type Who } from '../skrypty/test-dymny.js';
 
 const OPTS: SmokeOptions = {
-  firma: 'pilot', apply: true, cdcUrl: 'https://cdc.example.test', cdcIntUrl: 'https://int.example.test', apiUrl: 'https://api.example.test',
+  firma: 'pilot', etap: 'test', apply: true, cdcUrl: 'https://cdc.example.test', cdcIntUrl: 'https://int.example.test', apiUrl: 'https://api.example.test',
   region: 'eu-central-1', s7Task: '', tokens: { A: 'tok-a', B: 'tok-b', maszyna: 'tok-m' }, subA: 'sub-a', subB: 'sub-b',
 };
 const GATE_OK = { ok: true, brak: [], ostrzezenia: [] };
@@ -191,6 +191,20 @@ describe('readSmokeOptions', () => {
   test('reads tokens and addresses from the environment only', () => {
     const o = readSmokeOptions(['--firma', 'pilot', '--wykonaj'], { ...env, CDC_TOKEN_MASZYNA: 'm', COGNIFLY_API_URL: 'https://api.example.test' });
     expect(o).toMatchObject({ apply: true, cdcUrl: env.CDC_URL, tokens: { A: 'a', B: 'b', maszyna: 'm' }, subA: 'sa', subB: 'sb', apiUrl: 'https://api.example.test' });
+  });
+
+  test('rejects_an_unknown_stage_and_a_non_https_cdc_address', () => {
+    expect(() => readSmokeOptions(['--firma', 'pilot', '--etap', 'prod'], env)).toThrow(/Nieznany etap/);
+    expect(() => readSmokeOptions(['--firma', 'pilot'], { ...env, COGNIFLY_ETAP: 'prod' })).toThrow(/Nieznany etap/);
+    expect(() => readSmokeOptions(['--firma', 'pilot', '--cdc-url', 'http://cdc.example.test'], {})).toThrow(/https/);
+    expect(readSmokeOptions(['--firma', 'pilot'], env).etap).toBe('test');
+  });
+
+  test('execute_run_starts_by_printing_the_target', async () => {
+    const { deps } = fakeCdc();
+    const r = await run(OPTS, deps);
+    expect(r.lines[0]).toContain('"pilot"');
+    expect(r.lines[0]).toContain('https://cdc.example.test');
   });
 
   test('wykonaj_needs_tokens_subs_and_an_https_address', () => {

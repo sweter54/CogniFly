@@ -8,7 +8,6 @@ import { StosCogniFly, bazaArnApi, zasobyTrasZadan } from '../lib/stos.js';
 const ssmKlucz = (nazwa: string) => `ssm:account=167702900577:parameterName=${nazwa}:region=eu-central-1`;
 
 const CDC_URL = 'https://cdc.example.test';
-const CDC_INT_URL = 'https://cdc-int.example.test/prod';
 const CDC_INT_ARN = 'arn:aws:execute-api:eu-central-1:111122223333:cdcint123/*/*/int/*';
 const SZYNA_PLATFORMY = 'arn:aws:events:eu-central-1:111122223333:event-bus/platforma-hub';
 const HW = JSON.stringify({ intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' });
@@ -16,12 +15,12 @@ const HW = JSON.stringify({ intUrl: 'https://hw.example.com/prod', intApiArn: 'a
 const BAZA: Record<string, string> = {
   nadawca: 'nadawca@example.com', emailAlarmow: 'alarmy@example.com',
   [ssmKlucz('/cdc/test/api-url')]: CDC_URL,
-  [ssmKlucz('/cdc/test/int-url')]: CDC_INT_URL,
   [ssmKlucz('/cdc/test/int-invoke-arn')]: CDC_INT_ARN,
   [ssmKlucz('/platforma/test/hub/arn')]: SZYNA_PLATFORMY,
 };
-const zbuduj = (kontekst: Record<string, string> = {}) =>
-  Template.fromStack(new StosCogniFly(new App({ context: { ...BAZA, ...kontekst } }), 'cognifly-test', {
+/** Builds the stack; `bez` removes lookup keys, as when the SSM parameter does not exist. */
+const zbuduj = (kontekst: Record<string, string> = {}, bez: string[] = []) =>
+  Template.fromStack(new StosCogniFly(new App({ context: Object.fromEntries(Object.entries({ ...BAZA, ...kontekst }).filter(([k]) => !bez.includes(k))) }), 'cognifly-test', {
     env: { account: '167702900577', region: 'eu-central-1' },
   })).toJSON() as Record<string, any>;
 
@@ -109,7 +108,7 @@ describe('flaga trybu zadań', () => {
 describe('adresy CDC i uprawnienia /int', () => {
   test('cdc_addresses_on_api_and_dostarczenia_only', () => {
     for (const n of ['Api', 'Dostarczenia']) {
-      expect(lambda(j, n)[1].Properties.Environment.Variables, n).toMatchObject({ CDC_URL, CDC_INT_URL });
+      expect(lambda(j, n)[1].Properties.Environment.Variables, n).toMatchObject({ CDC_URL, CDC_INT_URL: CDC_URL });
     }
     for (const n of ['Webhook', 'Przetwarzanie', 'Eskalacja']) {
       const env = lambda(j, n)[1].Properties.Environment.Variables;
@@ -131,10 +130,29 @@ describe('adresy CDC i uprawnienia /int', () => {
   });
 
   test('webhook_without_platform_bus_has_no_env_and_no_grant', () => {
-    const j2 = zbuduj({ [ssmKlucz('/platforma/test/hub/arn')]: '' });
+    // No context key at all: the real "parameter missing" case (CDK would give a dummy value).
+    const j2 = zbuduj({}, [ssmKlucz('/platforma/test/hub/arn')]);
     const [, w] = lambda(j2, 'Webhook');
     expect(w.Properties.Environment.Variables).not.toHaveProperty('PLATFORMA_SZYNA');
-    expect(wyciagi(j2, w).filter((s) => maAkcje(s, 'events:PutEvents')).every((s) => !JSON.stringify(s.Resource).includes('platforma-hub'))).toBe(true);
+    expect(JSON.stringify(j2)).not.toContain('dummy-value-for');
+    for (const [, f] of lambdy(j2)) expect(wyciagi(j2, f).filter((s) => maAkcje(s, 'events:PutEvents') && !JSON.stringify(s.Resource).includes('Szyna')), f.Properties.FunctionName).toHaveLength(0);
+  });
+
+  test('platform_bus_value_of_the_wrong_shape_counts_as_missing', () => {
+    const j2 = zbuduj({ [ssmKlucz('/platforma/test/hub/arn')]: 'not-an-arn' });
+    expect(lambda(j2, 'Webhook')[1].Properties.Environment.Variables).not.toHaveProperty('PLATFORMA_SZYNA');
+    expect(JSON.stringify(j2)).not.toContain('not-an-arn');
+  });
+
+  test('missing_cdc_parameters_give_empty_env_and_no_statements', () => {
+    const j2 = zbuduj({}, [ssmKlucz('/cdc/test/api-url'), ssmKlucz('/cdc/test/int-invoke-arn'), ssmKlucz('/platforma/test/hub/arn')]);
+    expect(JSON.stringify(j2)).not.toContain('dummy-value-for');
+    for (const n of ['Api', 'Dostarczenia']) expect(lambda(j2, n)[1].Properties.Environment.Variables, n).toMatchObject({ CDC_URL: '', CDC_INT_URL: '' });
+    for (const [, f] of lambdy(j2)) {
+      const n = f.Properties.FunctionName as string;
+      expect(wyciagi(j2, f).filter((s) => maAkcje(s, 'execute-api:Invoke') && JSON.stringify(s.Resource).includes('/int/orgs')), n).toHaveLength(0);
+      expect(f.Properties.Environment?.Variables ?? {}, n).not.toHaveProperty('PLATFORMA_SZYNA');
+    }
   });
 
   /** The `/int` statements of a Lambda that name the CDC `/int` API. */
@@ -145,6 +163,8 @@ describe('adresy CDC i uprawnienia /int', () => {
     for (const n of ['Api', 'Dostarczenia']) {
       const stm = invokeCdc(j, lambda(j, n)[1]);
       expect(stm, n).toHaveLength(1);
+      // Nothing else may be invokable from this role (no other `execute-api:Invoke` at all).
+      expect(wyciagi(j, lambda(j, n)[1]).filter((s) => maAkcje(s, 'execute-api:Invoke')), n).toEqual(stm);
       expect(stm[0].Action).toBe('execute-api:Invoke');
       expect(stm[0].Effect).toBe('Allow');
       const zasobyIam: string[] = zasobyWyciagu(stm[0]);
@@ -179,8 +199,13 @@ describe('adresy CDC i uprawnienia /int', () => {
   });
 
   test('without_cdc_int_arn_no_invoke_is_granted', () => {
-    const j2 = zbuduj({ [ssmKlucz('/cdc/test/int-invoke-arn')]: '' });
-    for (const [, f] of lambdy(j2)) expect(wyciagi(j2, f).filter((s) => maAkcje(s, 'execute-api:Invoke') && JSON.stringify(s.Resource).includes('/int/orgs')), f.Properties.FunctionName).toHaveLength(0);
+    const j2 = zbuduj({}, [ssmKlucz('/cdc/test/int-invoke-arn')]);
+    // The Identity reconcile Lambda keeps its own (CloudFormation-parameter) Invoke; no other role has one.
+    for (const [, f] of lambdy(j2)) {
+      const n = f.Properties.FunctionName as string;
+      expect(wyciagi(j2, f).filter((s) => maAkcje(s, 'execute-api:Invoke')), n).toHaveLength(n === 'cognifly-test-tozsamoscuzgodnij' ? 1 : 0);
+    }
+    expect(JSON.stringify(j2)).not.toContain('dummy-value-for');
   });
 
   test('bazaArnApi_takes_the_api_arn_from_a_pattern_or_a_plain_arn', () => {

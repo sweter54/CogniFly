@@ -14,13 +14,15 @@
  *
  * Tokens and addresses come from the environment, never from code:
  *   CDC_URL (or --cdc-url)            public CDC address (`/ja` gives the same)
- *   CDC_INT_URL (or --cdc-int-url)    `/int` address (gate, S12)
+ *   CDC_INT_URL (or --cdc-int-url)    `/int` address (gate, S12); the `/int` routes are
+ *                                     on the same HTTP API, so it defaults to CDC_URL
  *   CDC_TOKEN_A, CDC_SUB_A            person A: token and `sub`
  *   CDC_TOKEN_B, CDC_SUB_B            person B: token and `sub`
  *   CDC_TOKEN_MASZYNA                 machine token (S10; without it S10 is skipped)
  *   COGNIFLY_API_URL (or --api-url)   CogniFly API (S11; without it S11 is skipped)
  *
  *   --firma <id>           company id (required)
+ *   --etap <e>             stage; only `test` exists (default `COGNIFLY_ETAP` or `test`)
  *   --s7-zadanie <id>      task left by an earlier run's S7, at least 10
  *                          minutes old: S7 checks its alarm and S9 removes it
  *   --region <r>           SigV4 region of the gate (default eu-central-1)
@@ -33,13 +35,14 @@ import { pathToFileURL } from 'node:url';
 import { CdcError, CDC_TIMEOUT_MS, cdcClient, refusalOf, type CdcClient } from '@cognifly/wspolne/cdc';
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { checkGate, gateDeps, type GateResult } from './bramka-n1.js';
+import { knownStage } from './etap.js';
 
 /** Who a call is made as. */
 export type Who = 'A' | 'B' | 'maszyna';
 
 /** Parsed command line and environment. */
 export interface SmokeOptions {
-  firma: string; apply: boolean; cdcUrl: string; cdcIntUrl: string; apiUrl: string; region: string;
+  firma: string; etap: string; apply: boolean; cdcUrl: string; cdcIntUrl: string; apiUrl: string; region: string;
   /** Task of an earlier S7 (alarm already due), or ''. */
   s7Task: string;
   tokens: Record<Who, string>;
@@ -97,25 +100,25 @@ export function readSmokeOptions(argv: string[], env: NodeJS.ProcessEnv): SmokeO
   const { values } = parseArgs({
     args: argv,
     options: {
-      firma: { type: 'string' }, 'cdc-url': { type: 'string' }, 'cdc-int-url': { type: 'string' }, 'api-url': { type: 'string' },
+      firma: { type: 'string' }, etap: { type: 'string' }, 'cdc-url': { type: 'string' }, 'cdc-int-url': { type: 'string' }, 'api-url': { type: 'string' },
       's7-zadanie': { type: 'string' }, region: { type: 'string' }, wykonaj: { type: 'boolean', default: false },
     },
   });
   if (!values.firma) throw new Error('Brak wartości --firma.');
   const o: SmokeOptions = {
-    firma: values.firma, apply: values.wykonaj === true,
-    cdcUrl: values['cdc-url'] ?? env.CDC_URL ?? '', cdcIntUrl: values['cdc-int-url'] ?? env.CDC_INT_URL ?? '',
+    firma: values.firma, etap: knownStage(values.etap ?? env.COGNIFLY_ETAP ?? 'test'), apply: values.wykonaj === true,
+    cdcUrl: values['cdc-url'] ?? env.CDC_URL ?? '', cdcIntUrl: values['cdc-int-url'] ?? env.CDC_INT_URL ?? values['cdc-url'] ?? env.CDC_URL ?? '',
     apiUrl: values['api-url'] ?? env.COGNIFLY_API_URL ?? '', region: values.region ?? env.AWS_REGION ?? 'eu-central-1',
     s7Task: values['s7-zadanie'] ?? '',
     tokens: { A: env.CDC_TOKEN_A ?? '', B: env.CDC_TOKEN_B ?? '', maszyna: env.CDC_TOKEN_MASZYNA ?? '' },
     subA: env.CDC_SUB_A ?? '', subB: env.CDC_SUB_B ?? '',
   };
+  if (o.cdcUrl !== '' && !o.cdcUrl.startsWith('https://')) throw new Error('Adres CDC musi być https (--cdc-url albo CDC_URL).');
   if (o.apply) {
     const missing = [
       ['CDC_URL', o.cdcUrl], ['CDC_TOKEN_A', o.tokens.A], ['CDC_TOKEN_B', o.tokens.B], ['CDC_SUB_A', o.subA], ['CDC_SUB_B', o.subB],
     ].filter(([, v]) => v === '').map(([k]) => k);
     if (missing.length > 0) throw new Error(`--wykonaj wymaga zmiennych środowiska lub opcji: ${missing.join(', ')}.`);
-    if (!o.cdcUrl.startsWith('https://')) throw new Error('Adres CDC musi być https (CDC_URL).');
   }
   return o;
 }
@@ -410,7 +413,7 @@ export async function smoke(
     printPlan(o, log);
     return 0;
   }
-  log(`Test dymny firmy "${o.firma}" (przebieg ${run}): WYKONANIE`);
+  log(`Test dymny firmy "${o.firma}" (etap ${o.etap}, przebieg ${run}): WYKONANIE na CDC ${o.cdcUrl}`);
   const c: Ctx = { o, deps, run, made: [] };
   const results: SmokeResult[] = [];
   for (const s of SCENARIOS) {

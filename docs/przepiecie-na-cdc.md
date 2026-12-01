@@ -8,7 +8,8 @@ skrypt z `--zastosuj` i test dymny z `--wykonaj` to bramki, przy których
 zatrzymujesz się i czekasz na zgodę.
 
 Skrypty uruchamia się własną rolą operatora (poświadczenia AWS), nigdy z Lambdy.
-Wszystkie są domyślnie podglądem (nic nie zapisują) i znają tylko etap `test`.
+Wszystkie (także `test-dymny`) są domyślnie podglądem (nic nie zapisują) i znają
+tylko etap `test`; inny `--etap` kończy się błędem.
 
 ## Co się zmienia (w skrócie)
 
@@ -69,15 +70,22 @@ pozycje oznaczone „blokuje” nie są spełnione.
       `-c nadawca=... -c emailAlarmow=...` (oraz `-c heartwood=...`, jeśli
       Heartwood ma działać). `cdk synth` i `cdk deploy` robi Michał z poświadczeniami
       AWS; testy syntezują stos offline (`npx vitest run infra`).
-- [ ] Parametry SSM istnieją, bo stos czyta je przy syntezie (puste = brak
-      połączenia, serwer zawodzi bezpiecznie): `/cdc/test/api-url`,
-      `/cdc/test/int-url`, `/cdc/test/int-invoke-arn`, `/platforma/test/hub/arn`.
+- [ ] Parametry SSM CDC i Platformy istnieją, bo stos czyta je przy syntezie:
+      `/cdc/test/api-url`, `/cdc/test/int-invoke-arn`, `/platforma/test/hub/arn`.
+      CDC nie publikuje osobnego `int-url`: trasy `/int/{proxy+}` leżą na tym samym
+      HTTP API (stage `$default`, autoryzator IAM), więc adres `/int` to `api-url`.
+      Brakujący parametr albo wartość o złym kształcie (adres bez `https://`, ARN
+      szyny bez `arn:aws:events:`, ARN API bez `arn:aws:execute-api:`) daje pustą
+      zmienną środowiskową i **żadnego** uprawnienia IAM (nigdy wartość zastępczą
+      CDK `dummy-value-for-…`); serwer zawodzi wtedy bezpiecznie. Po wdrożeniu
+      sprawdź w konsoli, że `CDC_URL` i `PLATFORMA_SZYNA` nie są puste.
 - [ ] Wszystkie Lambdy dotykające zadań mają razem **env `COGNIFLY_ETAP` i
       `ssm:GetParameter`** na `/cognifly/test/zadania-w-cdc/*`: Webhook,
       Przetwarzanie, Eskalacja, Dostarczenia, Api oraz (z kontekstem `heartwood`)
       HeartwoodPraca i HeartwoodZdarzenia. Env bez uprawnienia psuje Lambdę nawet
       w `stare`. Pilnuje tego test `every_lambda_with_cogniflyetap_can_read_the_mode_parameter`.
-- [ ] `CDC_URL` i `CDC_INT_URL` ustawione na Lambdach Api i Dostarczenia.
+- [ ] `CDC_URL` i `CDC_INT_URL` ustawione na Lambdach Api i Dostarczenia (obie to
+      `api-url` CDC).
 - [ ] Webhook ma `PLATFORMA_SZYNA` i `events:PutEvents` wyłącznie na szynie Platformy.
 - [ ] `execute-api:Invoke` na CDC `/int` tylko dla Api i Dostarczenia i tylko na
       `POST|GET /int/orgs/*/tasks` oraz `GET|PATCH /int/orgs/*/tasks/*`. Brak
@@ -101,8 +109,8 @@ pozycje oznaczone „blokuje” nie są spełnione.
 
 ### Skrypty gotowe do uruchomienia
 
-- [ ] Poświadczenia operatora AWS, adresy w środowisku:
-      `CDC_URL`, `CDC_INT_URL`, `HEARTWOOD_INT_URL`.
+- [ ] Poświadczenia operatora AWS, adresy w środowisku: `CDC_URL` i `CDC_INT_URL`
+      (to ten sam adres, `api-url` CDC) oraz `HEARTWOOD_INT_URL`.
 - [ ] Krótkie okno ciszy przed `przerwa` (patrz krok 2): zdarzenia GitHub w drodze.
 
 ## Okno: kroki 1–8
@@ -207,6 +215,12 @@ osoba prowadząca okno.
 
 ## Test dymny S1–S14
 
+**Pierwsze wywołanie `/int` (bramka w kroku 2 albo pierwszy przebieg testu) potwierdza
+też semantykę ścieżek IAM HTTP API** (klucz trasy `ANY /int/{proxy+}` a konkretna
+ścieżka w zasobie `…/*/POST/int/orgs/*/tasks`). Jeśli **każde** wywołanie `/int`
+jest odmawiane (403), to jest pierwsza rzecz do sprawdzenia: ARN-y zasobów w polityce
+Lambdy kontra to, co autoryzator IAM CDC faktycznie porównuje.
+
 Skrypt (domyślnie podgląd planu, wywołania tylko z `--wykonaj`; tokeny i `sub`
 z zmiennych środowiska, nigdy z kodu):
 
@@ -215,7 +229,7 @@ npx tsx infra/skrypty/test-dymny.ts --firma pilot
 ```
 
 ```bash
-CDC_URL=... CDC_INT_URL=... COGNIFLY_API_URL=... \
+CDC_URL=... CDC_INT_URL=$CDC_URL COGNIFLY_API_URL=... \
 CDC_TOKEN_A=... CDC_SUB_A=... CDC_TOKEN_B=... CDC_SUB_B=... CDC_TOKEN_MASZYNA=... \
 npx tsx infra/skrypty/test-dymny.ts --firma pilot --wykonaj
 ```
