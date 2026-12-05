@@ -127,28 +127,45 @@ function kontekst(scope: Construct, klucz: string): string {
 /** Detail types of Heartwood events handled by `HeartwoodZdarzenia`. */
 const TYPY_HEARTWOOD = ['lock.release_requested', 'change.rejected', 'lock.broken', 'quota.near', 'quota.exceeded'];
 
-/** Value of the optional `heartwood` CDK context. */
-export interface KontekstHeartwood { intUrl: string; intApiArn: string }
+/** One company's Heartwood in the `heartwood` CDK context. */
+export interface SerwerHeartwood { intUrl: string; intApiArn: string }
+
+/** Value of the optional `heartwood` CDK context: company id -> its Heartwood. */
+export type KontekstHeartwood = Record<string, SerwerHeartwood>;
 
 /**
  * Reads the optional `heartwood` context (a JSON string).
  *
  * Call: `kontekstHeartwood(scope)`.
  * Expects: absent/empty, or JSON
- *   `{"intUrl":"https://...","intApiArn":"arn:..."}`.
+ *   `{"<firma>":{"intUrl":"https://...","intApiArn":"arn:..."}, ...}`
+ *   with at least one company (each company has its own Heartwood).
  * Output: the parsed context, or `undefined` when absent; throws a
- *   Polish error on invalid JSON or missing fields.
+ *   Polish error on invalid JSON, an empty map, an unsafe company id
+ *   or missing fields.
  */
 export function kontekstHeartwood(scope: Construct): KontekstHeartwood | undefined {
   const w = scope.node.tryGetContext('heartwood');
   if (w === undefined || w === null || (typeof w === 'string' && w.trim() === '')) return undefined;
-  const blad = () => new Error('Zły kontekst CDK "heartwood": oczekiwano JSON {"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."} (np. -c heartwood=\'{...}\').');
+  const blad = () => new Error('Zły kontekst CDK "heartwood": oczekiwano JSON {"<firma>":{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."}, ...} z co najmniej jedną firmą (np. -c heartwood=\'{...}\').');
   let o: unknown;
   try { o = typeof w === 'string' ? JSON.parse(w) : w; } catch { throw blad(); }
-  const { intUrl, intApiArn } = (o ?? {}) as Record<string, unknown>;
-  if (typeof intUrl !== 'string' || intUrl.trim() === '' || typeof intApiArn !== 'string' || intApiArn.trim() === '') throw blad();
-  return { intUrl: intUrl.trim(), intApiArn: intApiArn.trim() };
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) throw blad();
+  const wpisy = Object.entries(o as Record<string, unknown>);
+  if (wpisy.length === 0) throw blad();
+  const wynik: KontekstHeartwood = {};
+  for (const [firma, v] of wpisy) {
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(firma) || typeof v !== 'object' || v === null) throw blad();
+    const { intUrl, intApiArn } = v as Record<string, unknown>;
+    if (typeof intUrl !== 'string' || !intUrl.trim().startsWith('https://') || typeof intApiArn !== 'string' || intApiArn.trim() === '') throw blad();
+    wynik[firma] = { intUrl: intUrl.trim(), intApiArn: intApiArn.trim() };
+  }
+  return wynik;
 }
+
+/** The env value `HEARTWOOD_INT`: JSON map company -> its `/int` address. */
+const adresyInt = (k: KontekstHeartwood): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(k).map(([firma, h]) => [firma, h.intUrl])));
 
 /** `Nazwa <adres@x>` -> `adres@x` (tożsamość SES to sam adres). */
 const adresNadawcy = (nadawca: string) => /<([^>]+)>/.exec(nadawca)?.[1] ?? nadawca;
@@ -292,7 +309,7 @@ export class StosCogniFly extends Stack {
     const api = zTrybem(wspolne('Api', 'api/index.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, TOZSAMOSC_URL: adresTozsamosci,
       ...srodowiskoCdc,
-      ...(heartwood ? { HEARTWOOD_INT_URL: heartwood.intUrl } : {}),
+      ...(heartwood ? { HEARTWOOD_INT: adresyInt(heartwood) } : {}),
     }));
     // `GET /ja` hands out each company's file server (Heartwood) from SSM
     // `/cognifly/<etap>/heartwood/<firma>` (serwer/src/heartwood/adres.ts). Read-only, and
@@ -409,7 +426,7 @@ export class StosCogniFly extends Stack {
     const kolejkiHeartwood: Record<string, Queue> = {};
     const regulyHeartwood: Rule[] = [];
     if (heartwood) {
-      const env = { HEARTWOOD_INT_URL: heartwood.intUrl, COGNIFLY_TABELA: NAZWA_TABELI };
+      const env = { HEARTWOOD_INT: adresyInt(heartwood), COGNIFLY_TABELA: NAZWA_TABELI };
       const praca = zTrybem(wspolne('HeartwoodPraca', 'heartwood/strumien.ts', env));
       const zdarzenia = zTrybem(wspolne('HeartwoodZdarzenia', 'heartwood/zdarzenia.ts', { ...env, COGNIFLY_NADAWCA: nadawca }));
       const dlqHeartwood = new Queue(this, 'DlqHeartwood', {
@@ -424,7 +441,7 @@ export class StosCogniFly extends Stack {
       zdarzenia.addToRolePolicy(odczytSekretow('discord'));
       zdarzenia.addToRolePolicy(wysylkaSes);
       const invokeInt = () => new PolicyStatement({
-        actions: ['execute-api:Invoke'], resources: [`${heartwood.intApiArn}/*/*/int/*`],
+        actions: ['execute-api:Invoke'], resources: Object.values(heartwood).map((h) => `${h.intApiArn}/*/*/int/*`),
       });
       praca.addToRolePolicy(invokeInt());
       api.addToRolePolicy(invokeInt()); // GET /zadania/{id}/pliki reads work files

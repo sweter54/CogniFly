@@ -42,7 +42,7 @@ Heartwood i pokazuje zakładkę „Pliki”.
 | D7 | mapowanie zdarzeń na zadania i powiadomienia (wyżej) |
 | D8 | `token_command` = `[<binarka CogniFly>, "heartwood-token"]`; token ≥ 60 s, odświeżanie przy ≤ 5 min |
 | D9 | wyszukiwanie binarki `heartwood` (niżej) |
-| D10 | adresy serwera wbudowane w aplikację; konfiguracja w Application Support; folder plików = `<folder pracy>/Pliki` (ustala CogniFly) |
+| D10 | adresy serwera wbudowane w aplikację; konfiguracja w Application Support; folder plików = `<folder pracy>/Pliki/<firma>` (ustala CogniFly, osobny na firmę) |
 | D11 | „Pliki zadania” z prawdy serwera (`work-files`), nie z lokalnej pamięci blokad |
 | D12 | licznik przy zegarze: `<zadania> ⚠<konflikty> ↑<niewysłane>` |
 
@@ -52,8 +52,15 @@ Bez kontekstu `heartwood` stos CDK nie tworzy strumienia ani reguły zdarzeń
 (`infra/lib/stos.ts`, `kontekstHeartwood`). Z kontekstem:
 
 ```
-cdk deploy -c heartwood='{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."}'
+cdk deploy -c heartwood='{"pilot":{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."},"druga":{...}}'
 ```
+
+Kontekst to mapa **firma → jej Heartwood** (każda firma ma własny serwer
+plików). Funkcje dostają `HEARTWOOD_INT` (firma → adres `/int`), a prawo
+`execute-api:Invoke` tylko na API wymienionych firm. Firma spoza mapy:
+`GET /zadania/{id}/pliki` odpowiada 503 `PLIKI_WYLACZONE`, a strumień pomija jej
+stan pracy (wpis w logu). Nowa firma = wpis w kontekście + wdrożenie serwera
+(prawo IAM jest statyczne) oraz parametr SSM dla aplikacji (niżej).
 
 Powstają: strumień tabeli (`NEW_AND_OLD_IMAGES`), Lambda `HeartwoodPraca`,
 Lambda `HeartwoodZdarzenia` i reguła `cognifly-test-heartwood-hub` na hubie
@@ -141,7 +148,9 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   (zdarzenia plików i „Pliki zadania” po stronie serwera działają tylko dla
   jego firmy). Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
 - **Folder plików ustala CogniFly** (Michał, 2026-11-19): `root` =
-  `<folder pracy z Ustawień>/Pliki`, np. `~/Documents/CogniFlyWorkspace/Pliki/
+  `<folder pracy z Ustawień>/Pliki/<firma>` (od 2026-12-05 osobny na firmę:
+  firmy nie dzielą plików ani stanu synchronizacji; Ustawienia → „Pliki firm”
+  pokazują serwer i folder każdej firmy), np. `~/Documents/CogniFlyWorkspace/Pliki/pilot/
   wspolne/…`. Bez folderu pracy demon nie startuje; zmiana folderu pracy
   restartuje demona z nowym `root`. Gdy folder pracy jest repozytorium git,
   `/Pliki/` trafia do `.git/info/exclude`. Ścieżka gniazda

@@ -78,8 +78,8 @@ pozycje oznaczone „blokuje” nie są spełnione.
 ### Infrastruktura CogniFly
 
 - [ ] Stos wdrożony (za zgodą Michała) z kontekstem
-      `-c nadawca=... -c emailAlarmow=...` (oraz `-c heartwood=...`, jeśli
-      Heartwood ma działać). `cdk synth` i `cdk deploy` robi Michał z poświadczeniami
+      `-c nadawca=... -c emailAlarmow=...` (oraz `-c heartwood='{"<firma>":{"intUrl":...,"intApiArn":...}}'`, jeśli
+      Heartwood ma działać; mapa firma → jej Heartwood). `cdk synth` i `cdk deploy` robi Michał z poświadczeniami
       AWS; testy syntezują stos offline (`npx vitest run infra`).
 - [ ] Parametry SSM CDC i Platformy istnieją, bo stos czyta je przy syntezie:
       `/cdc/test/api-url`, `/cdc/test/int-invoke-arn`, `/platforma/test/hub/arn`.

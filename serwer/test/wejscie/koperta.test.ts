@@ -245,7 +245,7 @@ describe('przerwa and cdc write nothing to ZAD', () => {
       dynamodb: { NewImage: marshall({ pk: `FIRMA#${firma}#ZAD`, sk: 'zad_0123456789ab', ...task(firma) }) },
     });
     const putWork = vi.fn().mockResolvedValue(undefined);
-    const sd = { client: { putWork } as never, subOf: async () => 'sub-m', log: () => {} };
+    const sd = { clientOf: () => ({ putWork }) as never, subOf: async () => 'sub-m', log: () => {} };
     const wynik = await handleStream({ Records: [rec('fp'), rec('fc')] } as unknown as DynamoDBStreamEvent, sd);
     expect(putWork).not.toHaveBeenCalled();
     expect(wynik.batchItemFailures).toEqual([]);

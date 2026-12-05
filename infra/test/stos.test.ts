@@ -450,7 +450,11 @@ describe('stos CogniFly', () => {
 });
 
 describe('stos z kontekstem heartwood', () => {
-  const HW = JSON.stringify({ intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' });
+  const HW = JSON.stringify({
+    pilot: { intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' },
+    druga: { intUrl: 'https://hw2.example.com', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:def456' },
+  });
+  const MAPA_INT = JSON.stringify({ pilot: 'https://hw.example.com/prod', druga: 'https://hw2.example.com' });
 
   test('bez kontekstu heartwood brak strumienia i funkcji Heartwood', () => {
     t.resourceCountIs('AWS::Lambda::EventSourceMapping', 0);
@@ -473,18 +477,19 @@ describe('stos z kontekstem heartwood', () => {
     });
     t2.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({
-        Action: 'execute-api:Invoke', Resource: 'arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*',
+        Action: 'execute-api:Invoke',
+        Resource: ['arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*', 'arn:aws:execute-api:eu-west-1:111122223333:def456/*/*/int/*'],
       })]) },
     });
     for (const n of ['HeartwoodPraca', 'HeartwoodZdarzenia']) {
       t2.hasResourceProperties('AWS::Lambda::Function', {
         FunctionName: `cognifly-test-${n.toLowerCase()}`,
-        Environment: { Variables: Match.objectLike({ HEARTWOOD_INT_URL: 'https://hw.example.com/prod' }) },
+        Environment: { Variables: Match.objectLike({ HEARTWOOD_INT: MAPA_INT }) },
       });
     }
   });
 
-  test('Api: HEARTWOOD_INT_URL i Invoke tylko z kontekstem heartwood', () => {
+  test('Api: HEARTWOOD_INT (adres per firma) i Invoke tylko z kontekstem heartwood', () => {
     const zInvoke = (tpl: Template) => Object.values<any>(tpl.toJSON().Resources).filter((r) =>
       r.Type === 'AWS::IAM::Policy'
       && r.Properties.Roles.some((x: any) => /^ApiServiceRole/.test(x.Ref))
@@ -493,14 +498,16 @@ describe('stos z kontekstem heartwood', () => {
       r.Type === 'AWS::Lambda::Function' && r.Properties.FunctionName === 'cognifly-test-api')!
       .Properties.Environment.Variables;
     expect(zInvoke(t)).toHaveLength(0);
+    expect(apiEnv(t)).not.toHaveProperty('HEARTWOOD_INT');
     expect(apiEnv(t)).not.toHaveProperty('HEARTWOOD_INT_URL');
     const t2 = Template.fromStack(zbuduj({ ...KONTEKST, heartwood: HW }));
-    expect(apiEnv(t2)).toMatchObject({ HEARTWOOD_INT_URL: 'https://hw.example.com/prod' });
+    expect(apiEnv(t2)).toMatchObject({ HEARTWOOD_INT: MAPA_INT });
+    expect(apiEnv(t2)).not.toHaveProperty('HEARTWOOD_INT_URL');
     const [p] = zInvoke(t2);
     expect(p.Properties.PolicyDocument.Statement.filter((st: any) => st.Action === 'execute-api:Invoke'))
       .toEqual([{
         Action: 'execute-api:Invoke', Effect: 'Allow',
-        Resource: 'arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*',
+        Resource: ['arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*', 'arn:aws:execute-api:eu-west-1:111122223333:def456/*/*/int/*'],
       }]);
   });
 
@@ -561,6 +568,9 @@ describe('stos z kontekstem heartwood', () => {
 
   test('zły kontekst heartwood -> czytelny błąd', () => {
     expect(() => zbuduj({ ...KONTEKST, heartwood: '{nie json' })).toThrow(/"heartwood"/);
-    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"intUrl":"https://x"}' })).toThrow(/intApiArn/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"pilot":{"intUrl":"https://x"}}' })).toThrow(/intApiArn/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"intUrl":"https://x","intApiArn":"arn:x"}' })).toThrow(/"heartwood"/); // the old single-address shape
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{}' })).toThrow(/"heartwood"/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"../x":{"intUrl":"https://x","intApiArn":"arn:x"}}' })).toThrow(/"heartwood"/);
   });
 });

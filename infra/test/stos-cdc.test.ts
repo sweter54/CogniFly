@@ -10,7 +10,7 @@ const ssmKlucz = (nazwa: string) => `ssm:account=167702900577:parameterName=${na
 const CDC_URL = 'https://cdc.example.test';
 const CDC_INT_ARN = 'arn:aws:execute-api:eu-central-1:111122223333:cdcint123/*/*/int/*';
 const SZYNA_PLATFORMY = 'arn:aws:events:eu-central-1:111122223333:event-bus/platforma-hub';
-const HW = JSON.stringify({ intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' });
+const HW = JSON.stringify({ pilot: { intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' } });
 
 const BAZA: Record<string, string> = {
   nadawca: 'nadawca@example.com', emailAlarmow: 'alarmy@example.com',

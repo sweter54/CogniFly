@@ -5,14 +5,15 @@ import type { AttributeValue } from '@aws-sdk/client-dynamodb';
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { taskMode } from '../cdc/mode.js';
-import { intClient, type IntClient } from './klient.js';
+import { intClient, intUrlOf, type IntClient } from './klient.js';
 import { workIdOf, workStateOf, type WorkState } from './praca.js';
 
 const TASK_PK = /^FIRMA#(.+)#ZAD$/;
 
 /** Dependencies of the stream handler. */
 export type StreamDeps = {
-  client: IntClient;
+  /** The Heartwood client of a company; null when it has none. */
+  clientOf: (firma: string) => IntClient | null;
   subOf: (firma: string, osoba: string) => Promise<string | null>;
   log: (msg: string, ctx?: object) => void;
 };
@@ -86,8 +87,13 @@ async function sendRecord(r: DynamoDBRecord, firma: string, d: StreamDeps): Prom
   const task = taskImage(r.dynamodb?.NewImage);
   const work = changedWork(taskImage(r.dynamodb?.OldImage), task);
   if (!task || !work) return;
+  const client = d.clientOf(firma);
+  if (!client) {
+    d.log('company has no Heartwood, work state skipped', { firma });
+    return;
+  }
   const state = await resolveWriter(firma, work, d);
-  await d.client.putWork(firma, workIdOf(task.id), state);
+  await client.putWork(firma, workIdOf(task.id), state);
 }
 
 /**
@@ -120,14 +126,18 @@ export async function handleStream(event: DynamoDBStreamEvent, d: StreamDeps): P
 /**
  * Lambda entry point (DynamoDB stream event source).
  *
- * Call: configured as handler; reads `HEARTWOOD_INT_URL`, `AWS_REGION`.
+ * Call: configured as handler; reads `HEARTWOOD_INT` (company -> address), `AWS_REGION`.
  * Expects: stream view with old and new images.
  * Output: partial batch response (see `handleStream`).
  */
 export async function handler(event: DynamoDBStreamEvent): Promise<StreamResult> {
   const { subOsoby } = await import('../dane/konfiguracja.js');
-  const client = intClient({ url: process.env.HEARTWOOD_INT_URL!, region: process.env.AWS_REGION! });
+  const region = process.env.AWS_REGION!;
+  const clientOf = (firma: string) => {
+    const url = intUrlOf(firma, process.env.HEARTWOOD_INT);
+    return url ? intClient({ url, region }) : null;
+  };
   return handleStream(event, {
-    client, subOf: subOsoby, log: (m, c) => console.warn(m, c),
+    clientOf, subOf: subOsoby, log: (m, c) => console.warn(m, c),
   });
 }

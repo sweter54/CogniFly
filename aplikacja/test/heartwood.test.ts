@@ -169,10 +169,14 @@ describe('parseBrowse', () => {
 });
 
 describe('heartwoodRoot', () => {
-  it('puts Heartwood in Pliki inside the work folder', () => {
-    expect(heartwoodRoot('/Users/m/Praca')).toBe('/Users/m/Praca/Pliki');
-    expect(heartwoodRoot('/Users/m/Praca/')).toBe('/Users/m/Praca/Pliki');
-    expect(heartwoodRoot('')).toBe('');
+  it('gives every company its own folder in Pliki inside the work folder', () => {
+    expect(heartwoodRoot('/Users/m/Praca', 'pilot')).toBe('/Users/m/Praca/Pliki/pilot');
+    expect(heartwoodRoot('/Users/m/Praca/', 'pilot-bearly')).toBe('/Users/m/Praca/Pliki/pilot-bearly');
+  });
+
+  it('has no root without a work folder or without a company', () => {
+    expect(heartwoodRoot('', 'pilot')).toBe('');
+    expect(heartwoodRoot('/Users/m/Praca', '')).toBe('');
   });
 });
 

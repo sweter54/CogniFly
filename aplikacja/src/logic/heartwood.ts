@@ -628,16 +628,18 @@ export function checkReply(reply: HwReply): void {
 export const FILES_FOLDER = 'Pliki';
 
 /**
- * Sync root of Heartwood chosen by CogniFly.
+ * Sync root of Heartwood chosen by CogniFly, one per company.
  *
- * Call: `heartwoodRoot('/Users/m/Praca')`.
- * Expects: the work folder from the settings (`''` = not chosen).
- * Output: `<work folder>/Pliki` (trailing `/` dropped), or `''`
- * when no work folder is set yet.
+ * Call: `heartwoodRoot('/Users/m/Praca', 'pilot')`.
+ * Expects: the work folder from the settings (`''` = not chosen) and the
+ * company id (`''` = none yet).
+ * Output: `<work folder>/Pliki/<company>` (trailing `/` dropped), or `''`
+ * without a work folder or a company. Companies never share a root:
+ * the daemon keeps its state and the spaces of one company in it.
  */
-export function heartwoodRoot(workFolder: string): string {
+export function heartwoodRoot(workFolder: string, company: string): string {
   const base = workFolder.replace(/\/+$/, '');
-  return base ? `${base}/${FILES_FOLDER}` : '';
+  return base && company ? `${base}/${FILES_FOLDER}/${company}` : '';
 }
 
 /**

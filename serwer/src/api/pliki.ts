@@ -4,7 +4,7 @@ import { asHttpError, readTask } from '../cdc/system.js';
 import { tozsamosc } from '../dane/konfiguracja.js';
 import { pobierzZadanie } from '../dane/kolejka.js';
 import {
-  intClient, IntError, type CallOptions, type IntClient, type WorkFilesResponse, type WorkRefTarget,
+  intClient, intUrlOf, IntError, type CallOptions, type IntClient, type WorkFilesResponse, type WorkRefTarget,
 } from '../heartwood/klient.js';
 import { workIdOf } from '../heartwood/praca.js';
 import { HttpBlad, obiektJson, type Kontekst, type Odpowiedz } from './kontekst.js';
@@ -33,15 +33,16 @@ const MAX_PATH = 1024;
 type Resolver = (sub: string | null) => Promise<string | null>;
 
 /**
- * Builds the Heartwood client from the environment.
+ * Builds the Heartwood client of one company from the environment.
  *
- * Call: `klientHeartwood()`.
- * Expects: `HEARTWOOD_INT_URL` (set only with the `heartwood` context)
- * and `AWS_REGION`.
- * Output: an `IntClient`, or null when the URL is not configured.
+ * Call: `klientHeartwood('pilot')`.
+ * Expects: `HEARTWOOD_INT` (JSON map company -> address, set only with
+ * the `heartwood` context) and `AWS_REGION`.
+ * Output: an `IntClient` of that company's own Heartwood, or null when
+ * the company has none configured.
  */
-export function klientHeartwood(): IntClient | null {
-  const url = process.env.HEARTWOOD_INT_URL;
+export function klientHeartwood(firma: string): IntClient | null {
+  const url = intUrlOf(firma, process.env.HEARTWOOD_INT);
   if (!url) return null;
   return intClient({ url, region: process.env.AWS_REGION ?? 'eu-central-1' });
 }

@@ -133,6 +133,25 @@ async function errorOf(res: Response): Promise<IntError> {
 }
 
 /**
+ * Integration address of a company's Heartwood.
+ *
+ * Call: `intUrlOf('pilot', process.env.HEARTWOOD_INT)`.
+ * Expects: a company id and the JSON map `{ "<firma>": "<https url>" }`
+ * (set by the stack from its `heartwood` context).
+ * Output: the company's own address, or `null` when the map is missing,
+ * not an object, has no entry of that company (never another company's)
+ * or the entry is not an `https://` address.
+ */
+export function intUrlOf(firma: string, raw: string | undefined): string | null {
+  if (!raw) return null;
+  let map: unknown;
+  try { map = JSON.parse(raw); } catch { return null; }
+  if (typeof map !== 'object' || map === null || Array.isArray(map) || !Object.hasOwn(map, firma)) return null;
+  const url = (map as Record<string, unknown>)[firma];
+  return typeof url === 'string' && url.startsWith('https://') && url.length > 8 ? url : null;
+}
+
+/**
  * Creates the integration client.
  *
  * Call: `intClient({ url, region })`; `fetch` and `sign` are for tests.

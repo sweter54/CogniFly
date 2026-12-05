@@ -2,6 +2,8 @@
 // The access token goes to this address, so it is trusted only on the
 // API Gateway of the build's region — never on any host the service names.
 import type { FileServer } from '@cognifly/wspolne/api';
+import type { Membership } from './api.js';
+import { heartwoodRoot } from './heartwood.js';
 
 /** Host pattern of one API Gateway in a region (no port, no extra labels). */
 function gatewayHost(region: string): RegExp {
@@ -41,4 +43,33 @@ export function fileServerFor(heartwood: unknown, region: string): FileServer | 
   const url = cleanAddress((heartwood as Record<string, unknown>).url, 'https:', host);
   const wsUrl = cleanAddress((heartwood as Record<string, unknown>).wsUrl, 'wss:', host);
   return url !== null && wsUrl !== null ? { url, wsUrl } : null;
+}
+
+/** One company's files, as the Settings screen shows them. */
+export interface FileRow {
+  firma: string;
+  /** Host of the company's file server, `null` when it has none the app trusts. */
+  server: string | null;
+  /** The company's own local folder, `null` until a work folder is chosen. */
+  folder: string | null;
+}
+
+/**
+ * What each company's files are: its server and its local folder.
+ *
+ * Call: `fileRows(me.companies, config.region, config.workFolder)`.
+ * Expects: the person's companies from `GET /ja`, the build region and
+ * the work folder (`''` = none).
+ * Output: one row per company sorted by name; the server is the host
+ * of the trusted address (`fileServerFor`), the folder is the company's
+ * root (`heartwoodRoot`).
+ */
+export function fileRows(companies: readonly Membership[], region: string, workFolder: string): FileRow[] {
+  return [...companies]
+    .sort((a, b) => a.firma.localeCompare(b.firma))
+    .map((m) => ({
+      firma: m.firma,
+      server: ((s) => (s ? new URL(s.url).host : null))(fileServerFor(m.heartwood, region)),
+      folder: heartwoodRoot(workFolder, m.firma) || null,
+    }));
 }

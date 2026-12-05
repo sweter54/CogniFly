@@ -73,7 +73,11 @@ export interface InboxView {
 export interface Methods {
   'account.get': {
     params: Record<string, never>;
-    result: { email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[] };
+    result: {
+      email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
+      /** Per company: its file server (host) and its own local folder. */
+      files: { firma: string; server: string | null; folder: string | null }[];
+    };
   };
   'config.setCompany': { params: { company: string }; result: { ok: true } };
   /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */

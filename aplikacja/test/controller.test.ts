@@ -621,7 +621,19 @@ describe('Controller', () => {
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
       email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', heartwood: hwOf('acme') }],
+      files: [{ firma: 'acme', server: 'acme.execute-api.eu-central-1.amazonaws.com', folder: null }],
     });
+  });
+
+  it('account.get tells every company its file server and its own local folder', async () => {
+    const { c, state } = setup({ tasks: [], workFolder: '/Users/m/Praca' });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+    state.noFileServer.add('acme');
+    await c.start();
+    expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([
+      { firma: 'acme', server: null, folder: '/Users/m/Praca/Pliki/acme' },
+      { firma: 'pilot', server: 'pilot.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/pilot' },
+    ]);
   });
 
   describe('a fresh install knows no company', () => {
@@ -818,7 +830,7 @@ describe('Controller', () => {
       hw.state = 'disabled';
       hw.startError = 'DISABLED';
       const v = await c.start();
-      expect(ports.heartwood.start).toHaveBeenCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
       expect(v.tasks).toHaveLength(1);
       expect(v.files.info.state).toBe('disabled');
       expect(v.files.status).toBeNull();
@@ -831,14 +843,14 @@ describe('Controller', () => {
       const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       state.noFileServer.add('pilot');
       await c.start();
-      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
     it('an address outside the API Gateway of the build region is never used', async () => {
       const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://evil.example.com', wsUrl: hwOf('pilot').wsUrl } }];
       await c.start();
-      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
     it('a changed address of the same company restarts the daemon', async () => {
@@ -846,7 +858,7 @@ describe('Controller', () => {
       await c.start();
       state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://new1.execute-api.eu-central-1.amazonaws.com', wsUrl: hwOf('pilot').wsUrl } }];
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith('https://new1.execute-api.eu-central-1.amazonaws.com', hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith('https://new1.execute-api.eu-central-1.amazonaws.com', hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
     it('without a work folder the daemon is not started', async () => {
@@ -860,7 +872,7 @@ describe('Controller', () => {
       await c.start();
       await c.handlers()['config.setWorkFolder']!({ path: '/Users/m/inne' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki/pilot');
       expect(ports.heartwood.start).toHaveBeenCalledTimes(2);
     });
 
@@ -878,7 +890,7 @@ describe('Controller', () => {
       await c.start();
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
     });
 
     it('lock refuses paths outside root without calling the daemon', async () => {
@@ -1151,7 +1163,7 @@ describe('Controller', () => {
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
       expect(c.current().files).toMatchObject({ status: null, counts: { conflicts: 0, unsent: 0 } });
       hw.startError = null;
       await c.poll();
@@ -1440,7 +1452,7 @@ describe('Controller', () => {
       state.now += ACCESS_EVERY_MS;
       const v = await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
       expect(v).toMatchObject({ osoba: 'mr', tasks: [task(2)] });
       // seen memory was cleared: the new company's tasks are counted, not announced
       expect(vi.mocked(ports.notify).mock.calls.map(([t]) => t)).toEqual(['CogniFly — zmiana firmy']);

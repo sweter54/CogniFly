@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileServerFor } from '../src/logic/file-server.js';
+import { fileRows, fileServerFor } from '../src/logic/file-server.js';
 
 const OK = { url: 'https://abc123.execute-api.eu-central-1.amazonaws.com', wsUrl: 'wss://def456.execute-api.eu-central-1.amazonaws.com/prod' };
 
@@ -34,5 +34,24 @@ describe('fileServerFor', () => {
 
   it('trailing_slashes_are_stripped_from_the_rest_address', () => {
     expect(fileServerFor({ ...OK, url: `${OK.url}/` }, 'eu-central-1')).toEqual(OK);
+  });
+});
+
+describe('fileRows', () => {
+  const m = (firma: string, heartwood?: unknown) => ({ firma, osoba: 'x', tryb: 'cdc' as const, ...(heartwood ? { heartwood: heartwood as never } : {}) });
+
+  it('lists_every_company_with_its_server_host_and_its_own_local_folder_sorted_by_name', () => {
+    expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1', '/Users/m/Praca')).toEqual([
+      { firma: 'alfa', server: null, folder: '/Users/m/Praca/Pliki/alfa' },
+      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/zeta' },
+    ]);
+  });
+
+  it('an_untrusted_address_shows_no_server', () => {
+    expect(fileRows([m('a', { ...OK, url: 'https://evil.example.com' })], 'eu-central-1', '/w')[0]!.server).toBeNull();
+  });
+
+  it('without_a_work_folder_there_is_no_folder', () => {
+    expect(fileRows([m('a', OK)], 'eu-central-1', '')[0]!.folder).toBeNull();
   });
 });

@@ -14,7 +14,7 @@ import { ApiClient, type Me, type Membership } from './api.js';
 import type { Licence } from './company-rows.js';
 import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
-import { fileServerFor } from './file-server.js';
+import { fileRows, fileServerFor } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
 import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
@@ -273,6 +273,7 @@ export class Controller {
     return {
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
+        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.workFolder),
       }),
       'config.setCompany': (p) => this.setCompany(text(p, 'company')),
       'company.status': async (p) => {
@@ -878,7 +879,7 @@ export class Controller {
     let code: string | null = null;
     try {
       const server = this.fileServer();
-      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, heartwoodRoot(this.config.workFolder));
+      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, heartwoodRoot(this.config.workFolder, this.config.company));
     } catch (e) {
       code = errorCode(hwError(e));
       this.ports.log?.(`heartwood start: ${code}`);
@@ -910,11 +911,11 @@ export class Controller {
    *
    * Call: `this.filesKey()` in `syncFiles` / `startFiles`.
    * Expects: nothing.
-   * Output: `<company>`, `<url>` and `<work folder>/Pliki`, one per
+   * Output: `<company>`, `<url>` and `<work folder>/Pliki/<company>`, one per
    * line; a changed address restarts the daemon.
    */
   private filesKey(): string {
-    return `${this.config.company}\n${this.fileServer()?.url ?? ''}\n${heartwoodRoot(this.config.workFolder)}`;
+    return `${this.config.company}\n${this.fileServer()?.url ?? ''}\n${heartwoodRoot(this.config.workFolder, this.config.company)}`;
   }
 
   /**

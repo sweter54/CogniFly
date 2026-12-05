@@ -25,7 +25,7 @@ użytkownika z serwisu; szukaj takich wpisanych na sztywno wartości i luk”.
 | `config.ts` `apiUrl`, `clientId`, `region` | wejście do CogniFly i logowanie (Cognito) | zostaje: trzeba je znać, zanim serwis cokolwiek powie |
 | `config.ts` `identityUrl` | Platforma Identity (licencje) | zostaje: jeden adres na środowisko, potrzebny przed `GET /ja` |
 | `config.ts` `cdcHost` | jedyny host, do którego idzie token jako do CDC | zostaje: to granica bezpieczeństwa (spec §3.2), nie wygoda |
-| `serwer`: `HEARTWOOD_INT_URL` | jeden serwer plików dla wszystkich firm | luka po stronie serwera (zdarzenia plików, „Pliki zadania”), poza tym zakresem |
+| `serwer`: `HEARTWOOD_INT_URL` | jeden serwer plików dla wszystkich firm | luka: trasa `GET /zadania/{id}/pliki` i strumień stanu pracy; naprawiona w 5b (powiadomienia o plikach nigdy od niej nie zależały) |
 | `wtyczka`: region `eu-central-1` jako domyślny | brak flagi `--region` | drobne, zostaje |
 
 ## 3. Wymagania (tylko to, co wynika z celów)
@@ -119,6 +119,24 @@ bierze adres z wpisu aktywnej firmy. Dodawanie firmy = jedno
 - **403 mimo poprawnego adresu:** obsługa istniejąca (kod błędu demona
   pokazany jako tekst w zakładce); nie dokładamy nic nowego.
 
+## 5b. Rozszerzenie (decyzja Michała: „od razu per organizacja”)
+
+Zamiast zostawiać serwerowy `HEARTWOOD_INT_URL` jako lukę, robimy też:
+
+- Serwer: kontekst CDK `heartwood` to mapa firma → `{intUrl, intApiArn}`;
+  env `HEARTWOOD_INT` (firma → adres); `GET /zadania/{id}/pliki` i strumień
+  stanu pracy wybierają Heartwood firmy. Firma spoza mapy: 503
+  `PLIKI_WYLACZONE` / pominięcie z logiem; nigdy cudzy serwer. Prawo Invoke
+  tylko na API firm z mapy.
+- Aplikacja: katalog synchronizacji jest per firma:
+  `<folder pracy>/Pliki/<firma>` (wcześniej jeden wspólny `Pliki`, co mieszałoby
+  pliki i stan demona przy zmianie firmy). Ustawienia → „Pliki firm” pokazują
+  dla każdej firmy host serwera plików i jej folder.
+- Skutek dla istniejących danych: pliki `pilot` zsynchronizowane wcześniej do
+  `<folder pracy>/Pliki` zostają tam (stary stan), a nowy folder
+  `Pliki/pilot` synchronizuje się od nowa z serwera. Niewysłane zmiany ze
+  starego folderu trzeba wysłać przed aktualizacją aplikacji.
+
 ## 6. Zostaje wbudowane (i dlaczego)
 
 `apiUrl`, `clientId`, `region`, `identityUrl` (wejście, bez którego nie da
@@ -127,5 +145,5 @@ token). Zmiana któregokolwiek = nowe wydanie aplikacji.
 
 ## 7. Poza zakresem
 
-Serwerowe `HEARTWOOD_INT_URL` per firma, przeniesienie `identityUrl` i
+Przeniesienie `identityUrl` i
 `cdcHost` do serwisu, wtyczka.
