@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeRow, LockRow, TaskFilesModel } from '../src/logic/files-view.js';
-import { MANY_FILES, startCollapsed, taskFilesTree, treeSummary } from '../src/logic/task-files-tree.js';
+import { displayTree, MANY_FILES, nodeTitle, startCollapsed, taskFilesTree, treeSummary, treeWriter } from '../src/logic/task-files-tree.js';
 
 const lock = (path: string, over: Partial<LockRow> = {}): LockRow => ({ label: `w1/${path}`, who: 'michal', when: 'teraz', space: 'ws:w1', path, folder: false, ...over });
 const change = (path: string, over: Partial<ChangeRow> = {}): ChangeRow => ({
@@ -83,5 +83,65 @@ describe('startCollapsed', () => {
     const closed = startCollapsed(t);
     expect([...closed].sort()).toEqual([t[0]!.children[0]!.key, t[0]!.children[1]!.key].sort());
     expect(closed.has(t[0]!.key)).toBe(false);
+  });
+});
+
+describe('displayTree', () => {
+  it('one_space_has_no_header_and_its_folders_sit_at_the_top', () => {
+    const t = displayTree(model([], [change('Oferty/a.docx'), change('b.txt')]));
+    expect(shape(t)).toEqual([['folder', 'Oferty', [['file', 'a.docx']]], ['file', 'b.txt']]);
+  });
+
+  it('several_spaces_keep_their_headers', () => {
+    const t = displayTree(model([], [change('a.txt'), change('a.txt', { space: 'user:u1' })]));
+    expect(t.map((n) => [n.kind, n.name])).toEqual([['space', 'Prywatne'], ['space', 'w1']]);
+  });
+
+  it('a_locked_space_root_keeps_its_header', () => {
+    const t = displayTree(model([lock('', { folder: true })], [change('a.txt')]));
+    expect(t.map((n) => [n.kind, n.name])).toEqual([['space', 'w1']]);
+  });
+
+  it('a_chain_of_single_folders_is_one_line_named_with_slashes', () => {
+    const t = displayTree(model([], [change('Oferty/2026/Q4/a.docx'), change('Oferty/2026/Q4/b.docx')]));
+    expect(shape(t)).toEqual([['folder', 'Oferty/2026/Q4', [['file', 'a.docx'], ['file', 'b.docx']]]]);
+    expect(t[0]!.path).toBe('Oferty/2026/Q4');
+  });
+
+  it('a_folder_with_its_own_lock_or_with_two_children_is_not_merged', () => {
+    const locked = displayTree(model([lock('Oferty', { folder: true })], [change('Oferty/2026/a.docx')]));
+    expect(shape(locked)).toEqual([['folder', 'Oferty', [['folder', '2026', [['file', 'a.docx']]]]]]);
+    const forked = displayTree(model([], [change('Oferty/2026/a.docx'), change('Oferty/b.docx')]));
+    expect(shape(forked)).toEqual([['folder', 'Oferty', [['folder', '2026', [['file', 'a.docx']]], ['file', 'b.docx']]]]);
+  });
+
+  it('a_merged_folder_keeps_the_lock_of_its_deepest_folder', () => {
+    const t = displayTree(model([lock('Oferty/2026', { folder: true })], [change('Oferty/2026/a.docx')]));
+    expect(t[0]).toMatchObject({ name: 'Oferty/2026' });
+    expect(t[0]!.lock?.folder).toBe(true);
+  });
+});
+
+describe('treeWriter', () => {
+  it('names_the_one_person_who_holds_all_the_locks', () => {
+    expect(treeWriter(model([lock('a', { who: 'michal' }), lock('b', { who: 'michal' })]))).toBe('Pisze: michal');
+  });
+
+  it('says_nothing_without_locks_or_with_different_holders', () => {
+    expect(treeWriter(model([], [change('a')]))).toBe('');
+    expect(treeWriter(model([lock('a', { who: 'michal' }), lock('b', { who: 'ania' })]))).toBe('');
+  });
+});
+
+describe('nodeTitle', () => {
+  it('tells_who_and_when_for_the_lock_and_the_change_on_separate_lines', () => {
+    const t = taskFilesTree(model([lock('a.txt', { who: 'michal', when: '5.12.2026, 11:00' })], [change('a.txt', { kindText: 'zmiana', who: 'ania', when: '4.12.2026, 10:00', count: 2 })]));
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('Zablokował michal, 5.12.2026, 11:00\nzmiana: ania, 4.12.2026, 10:00 (2 zapisy)');
+  });
+
+  it('a_folder_lock_says_the_whole_folder_and_a_plain_node_has_no_title', () => {
+    const t = taskFilesTree(model([lock('Umowy', { folder: true, who: 'michal', when: 'wczoraj' })]));
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('Zablokował michal, wczoraj (cały folder)');
+    expect(nodeTitle(t[0]!)).toBe('');
   });
 });

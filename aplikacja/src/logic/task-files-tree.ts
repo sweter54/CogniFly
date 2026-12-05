@@ -1,7 +1,7 @@
 // Files of a task as one tree: space → folders → files. A file that is both
 // locked and changed is one node. Pure rules, no DOM.
 import type { ChangeRow, LockRow, TaskFilesModel } from './files-view.js';
-import { spaceName } from './files-view.js';
+import { spaceName, versionsLabel } from './files-view.js';
 import { plural } from './text.js';
 
 /** More files than this start with their folders closed. */
@@ -130,4 +130,65 @@ export function startCollapsed(tree: readonly FileNode[]): Set<string> {
   };
   walk(tree);
   return files >= MANY_FILES ? new Set(folders) : new Set();
+}
+
+/**
+ * Merges a chain of single folders into one line.
+ *
+ * Call: `compactFolders(nodes)`.
+ * Expects: sibling nodes of `taskFilesTree`.
+ * Output: new nodes where a folder with no lock and no change whose only
+ * child is a folder becomes that child, named `a/b` (path, key, lock and
+ * children are the child's); the rest is as it was.
+ */
+function compactFolders(nodes: readonly FileNode[]): FileNode[] {
+  return nodes.map((n) => {
+    let node = n;
+    while (node.kind === 'folder' && !node.lock && !node.change && node.children.length === 1 && node.children[0]!.kind === 'folder') {
+      const only = node.children[0]!;
+      node = { ...only, name: `${node.name}/${only.name}` };
+    }
+    return { ...node, children: compactFolders(node.children) };
+  });
+}
+
+/**
+ * The tree as the card shows it.
+ *
+ * Call: `displayTree(model)`.
+ * Expects: the model's locks and changes.
+ * Output: `taskFilesTree` with single folders merged (`compactFolders`);
+ * when there is exactly one space and it has no lock of its own, its
+ * header is dropped and its children are the top level.
+ */
+export function displayTree(m: TaskFilesModel): FileNode[] {
+  const roots = taskFilesTree(m);
+  const only = roots.length === 1 && roots[0]!.kind === 'space' && !roots[0]!.lock ? roots[0]!.children : roots;
+  return compactFolders(only);
+}
+
+/**
+ * Who writes in the task, for the section header.
+ *
+ * Call: `treeWriter(model)`.
+ * Expects: the model.
+ * Output: `Pisze: <who>` when every lock is held by the same person, else `''`.
+ */
+export function treeWriter(m: TaskFilesModel): string {
+  const who = new Set(m.locks.map((l) => l.who));
+  return who.size === 1 ? `Pisze: ${[...who][0]}` : '';
+}
+
+/**
+ * Tooltip of a node: who locked it and who changed it, when.
+ *
+ * Call: `nodeTitle(node)`.
+ * Expects: a node.
+ * Output: lines joined by `\n`; `''` for a node with neither lock nor change.
+ */
+export function nodeTitle(n: FileNode): string {
+  return [
+    n.lock ? `Zablokował ${n.lock.who}, ${n.lock.when}${n.lock.folder ? ' (cały folder)' : ''}` : '',
+    n.change ? `${n.change.kindText}: ${n.change.who}, ${n.change.when} (${versionsLabel(n.change.count)})` : '',
+  ].filter((t) => t !== '').join('\n');
 }

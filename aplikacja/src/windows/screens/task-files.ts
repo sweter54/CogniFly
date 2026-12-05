@@ -1,9 +1,9 @@
 // "Pliki" of a task card: locks and changed files of the task's Heartwood
 // work as one tree (space → folders → files). Paths and names come from the
 // daemon: they are data and go into the page via textContent only.
-import { fileErrorText, taskFilesModel, versionLine, versionsLabel, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
+import { fileErrorText, taskFilesModel, versionLine, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
-import { startCollapsed, taskFilesTree, treeSummary, type FileNode } from '../../logic/task-files-tree.js';
+import { displayTree, nodeTitle, startCollapsed, treeSummary, treeWriter, type FileNode } from '../../logic/task-files-tree.js';
 import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
 
 /** How often an open section reads the task's files again. */
@@ -148,40 +148,26 @@ function downloadButton(call: Call, n: FileNode): HTMLButtonElement {
 /**
  * Marker of a node's state.
  * Call: `marker(node)`. Expects: a node.
- * Output: a span with 🔒 (locked), ✎ (changed) or both, and a tooltip.
+ * Output: a span with 🔒 (locked), ✎ (changed) or both; the row's tooltip
+ * says who and when.
  */
 function marker(n: FileNode): HTMLElement {
   const names = [n.lock ? 'zablokowany' : '', n.change ? 'zmieniony' : ''].filter((t) => t !== '');
   const m = el('span', `${n.lock ? '🔒' : ''}${n.change ? '✎' : ''}`, 'node-mark');
-  m.title = names.join(', ');
   m.setAttribute('aria-label', names.join(', '));
   return m;
-}
-
-/**
- * Facts of a node: who locked it, who changed it and when.
- * Call: `facts(node, versionsToggle)`. Expects: a node.
- * Output: the muted line; a folder lock says "cały folder".
- */
-function facts(n: FileNode, toggle: HTMLElement | null): HTMLElement {
-  const line = el('span', '', 'node-meta');
-  const parts = [
-    n.lock ? `${n.lock.who} · ${n.lock.when}${n.lock.folder ? ' · cały folder' : ''}` : '',
-    n.change ? `${n.change.kindText} · ${n.change.who} · ${n.change.when}` : '',
-  ].filter((t) => t !== '');
-  line.append(parts.join(' — '));
-  if (toggle) line.append(toggle);
-  return line;
 }
 
 /**
  * One node of the tree with its children.
  *
  * Call: `nodeItem(call, id, node, depth, canEdit, redraw)`.
- * Expects: a node of `taskFilesTree`; `redraw` draws the tree again.
- * Output: the `<li role="treeitem">`: a space or folder is a toggle button
- * (name, lock facts, "Zwolnij"), a file is name + marker + facts + "Pobierz"
- * and "Zwolnij" and its version list; children are drawn unless closed.
+ * Expects: a node of `displayTree`; `redraw` draws the tree again.
+ * Output: the `<li role="treeitem">`. A file: marker, name, "×N" (when it
+ * has several versions: opens the list); a space or folder: a toggle button
+ * with its name, a marker when locked. Who and when are the row's tooltip.
+ * "Pobierz" and "Zwolnij" show on hover or focus; children are drawn unless
+ * closed.
  */
 function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdit: boolean, redraw: () => void): HTMLLIElement {
   const li = el('li', '', 'node');
@@ -189,29 +175,31 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
   li.dataset.kind = n.kind;
   const rowEl = el('div', '', 'node-row');
   rowEl.dataset.depth = String(Math.min(depth, 6));
+  rowEl.title = nodeTitle(n);
   const actions = el('span', '', 'row-actions');
   if (n.kind === 'file') {
     const key = JSON.stringify([taskId, n.space, n.path]);
     const list = el('ul', '', 'versions');
-    let toggle: HTMLElement | null = null;
-    if (n.change) {
+    const count = n.change?.count ?? 0;
+    const name = el('strong', n.name, 'file-name');
+    rowEl.append(marker(n), name);
+    if (n.change && count > 1) {
       list.append(...n.change.versions.map((v) => el('li', versionLine(v))));
       list.hidden = !openVersions.has(key);
-      toggle = button(versionsLabel(n.change.count), 'link');
+      const toggle = button(`×${count}`, 'link versions-toggle');
+      toggle.title = 'Pokaż wersje';
       toggle.addEventListener('click', () => {
         list.hidden = !list.hidden;
         if (list.hidden) openVersions.delete(key);
         else openVersions.add(key);
       });
+      rowEl.append(toggle);
     } else {
       list.hidden = true;
     }
-    const name = el('strong', n.name, 'file-name');
-    name.title = n.path;
-    rowEl.append(marker(n), name);
     if (n.change) actions.append(downloadButton(call, n));
     if (n.lock && canEdit) actions.append(releaseButton(call, taskId, n.lock));
-    rowEl.append(actions, facts(n, toggle));
+    rowEl.append(actions);
     li.append(rowEl, list);
     return li;
   }
@@ -231,10 +219,10 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
   rowEl.append(toggle);
   if (n.lock) {
     rowEl.append(marker(n));
+    if (n.lock.folder) rowEl.append(el('span', 'cały folder', 'node-note'));
     if (canEdit) actions.append(releaseButton(call, taskId, n.lock));
   }
   rowEl.append(actions);
-  if (n.lock) rowEl.append(facts(n, null));
   li.append(rowEl);
   if (!isClosed && n.children.length) {
     const sub = el('ul', '', 'node-children');
@@ -256,7 +244,8 @@ function draw(li: HTMLElement, call: Call, taskId: string, m: TaskFilesModel): v
   part(li, '.files-lock').hidden = !m.canEdit;
   part(li, '.release-all').hidden = !m.canEdit || m.locks.length === 0;
   part(li, '.files-summary').textContent = treeSummary(m);
-  const tree = taskFilesTree(m);
+  part(li, '.files-writer').textContent = treeWriter(m);
+  const tree = displayTree(m);
   if (tree.length && !closed.has(taskId)) closed.set(taskId, startCollapsed(tree));
   const redraw = (): void => draw(li, call, taskId, m);
   part(li, '.file-tree').replaceChildren(...tree.map((n) => nodeItem(call, taskId, n, 0, m.canEdit, redraw)));

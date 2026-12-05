@@ -267,31 +267,35 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .task-files .actions.start button { padding: 4px 12px; font-size: 13px; }
 .task-files h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 6px; }
 
-/* Files of a task card as a tree: one line per node, indentation by depth. */
+/* Files of a task card as a tree: one line per node, details in the tooltip, actions on hover. */
 .task-files { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; min-width: 0; }
 .files-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; }
 .files-head h3 { margin: 0; }
-.files-summary { white-space: nowrap; }
+.files-summary, .files-writer { white-space: nowrap; }
 .files-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .files-actions button { padding: 3px 10px; font-size: 12px; }
 .file-tree, .node-children { list-style: none; margin: 0; padding: 0; }
-.node-row { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 8px; padding: 2px 4px; border-radius: 6px; min-width: 0; font-size: 13px; }
-.node-row .file-name { font-weight: 500; }
+.node-row { position: relative; display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 8px; padding: 2px 4px; min-width: 0; font-size: 13px; }
+.node-row > * { flex: none; }
+.node-row > .file-name, .node-row > .node-toggle { flex: 0 1 auto; min-width: 0; }
+.node-row .file-name { font-weight: 400; overflow-wrap: anywhere; }
 .node[data-kind="folder"] > .node-row .file-name, .node[data-kind="space"] > .node-row .file-name { font-weight: 600; }
-.node-row:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
 .node-row[data-depth="1"] { padding-left: 18px; }
 .node-row[data-depth="2"] { padding-left: 32px; }
 .node-row[data-depth="3"] { padding-left: 46px; }
 .node-row[data-depth="4"] { padding-left: 60px; }
 .node-row[data-depth="5"] { padding-left: 74px; }
 .node-row[data-depth="6"] { padding-left: 88px; }
-.node-toggle { background: none; border: 0; padding: 0; display: inline-flex; gap: 6px; align-items: baseline; color: inherit; text-align: left; font: inherit; }
+.node-toggle { flex: 0 1 auto; background: none; border: 0; padding: 0; display: inline-flex; gap: 6px; align-items: baseline; color: inherit; text-align: left; font: inherit; }
 .node-toggle .caret { color: var(--muted); width: 1em; }
-.node-mark { font-size: 12px; }
-.node-row .row-actions { display: flex; gap: 6px; margin-left: auto; }
+.node-mark { font-size: 11px; opacity: .85; }
+.node-note { color: var(--muted); font-size: 12px; }
+.versions-toggle { font-size: 12px; padding: 0; }
+.node-row .row-actions { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); display: flex; gap: 6px; padding: 1px 2px 1px 10px; background: Canvas; opacity: 0; pointer-events: none; }
+.node-row:hover .row-actions, .node-row:focus-within .row-actions { opacity: 1; pointer-events: auto; }
 .node-row .row-actions:empty { display: none; }
 .node-row .row-actions button { padding: 2px 8px; font-size: 12px; }
-.node-meta { flex: 1 1 auto; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
-.node-meta button.link { margin-left: 8px; font-size: 12px; padding: 0; }
-.node-meta:empty { display: none; }
+@media (hover: none) {
+  .node-row .row-actions { position: static; transform: none; margin-left: auto; opacity: 1; pointer-events: auto; padding: 0; background: none; }
+}
 .node .versions { margin: 2px 0 4px 2.2em; padding-left: 16px; font-size: 12px; color: var(--muted); }
