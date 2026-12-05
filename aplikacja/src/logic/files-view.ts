@@ -445,6 +445,26 @@ function spacePath(space: string, path: string): string {
 }
 
 /**
+ * Splits a file label into what to read first and where it lives.
+ *
+ * Call: `splitLabel('w1/Oferty/umowa.docx')`.
+ * Expects: a label `<space>/<path>`, optionally ending in the folder
+ * lock text (`FOLDER_LOCK`).
+ * Output: `name` (the last segment; a folder ends in `/`), `dir` (the
+ * rest, `''` when none) and `note` (`cały folder (…)` for a folder lock,
+ * else `''`). A label whose last segment is empty names the space.
+ */
+export function splitLabel(label: string): { name: string; dir: string; note: string } {
+  const folder = label.endsWith(FOLDER_LOCK);
+  const base = folder ? label.slice(0, -FOLDER_LOCK.length) : label;
+  const cut = base.lastIndexOf('/');
+  const last = cut < 0 ? base : base.slice(cut + 1);
+  const rest = cut < 0 ? '' : base.slice(0, cut);
+  const [name, dir] = last === '' ? [rest, ''] : [last, rest];
+  return { name: folder ? `${name}/` : name, dir, note: folder ? FOLDER_LOCK.replace(/^\/ — /, '') : '' };
+}
+
+/**
  * Folder name of a space id.
  *
  * Call: `spaceName('ws:w1')`.

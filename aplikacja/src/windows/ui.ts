@@ -4,7 +4,7 @@
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { licenceMessage } from '../logic/access.js';
 import { ACTION_ICONS, type IconName } from '../logic/action-icons.js';
-import { fileErrorText } from '../logic/files-view.js';
+import { fileErrorText, splitLabel } from '../logic/files-view.js';
 import { onRender, requestHighlight, type Highlight } from '../logic/highlight.js';
 import { rpcClient, RpcError } from '../logic/rpc.js';
 import { shortPath } from '../logic/text.js';
@@ -293,6 +293,25 @@ export function pathEl<K extends keyof HTMLElementTagNameMap>(tag: K, path: stri
   const node = el(tag, '', cls);
   setPath(node, path);
   return node;
+}
+
+/**
+ * Builds the cell that names a file: the name first, its folder below.
+ *
+ * Call: `fileCell('w1/Oferty/umowa.docx')`.
+ * Expects: a file label (data from the daemon: shown via `textContent`).
+ * Output: `<span class="file">` with the name (wraps, never cut), the
+ * folder and a note such as "cały folder" in a muted line; the full
+ * label is the tooltip.
+ */
+export function fileCell(label: string): HTMLSpanElement {
+  const { name, dir, note } = splitLabel(label);
+  const cell = el('span', '', 'file');
+  cell.title = label;
+  cell.append(el('strong', name, 'file-name'));
+  const where = [dir, note].filter((t) => t !== '').join(' · ');
+  if (where) cell.append(el('span', where, 'file-dir'));
+  return cell;
 }
 
 /**

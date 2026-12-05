@@ -2,7 +2,7 @@ import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
   adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
-  taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
+  splitLabel, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
   DISABLED_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
@@ -394,4 +394,22 @@ describe('copiesLabel', () => {
   it.each([[1, '1 kopia'], [2, '2 kopie'], [4, '4 kopie'], [5, '5 kopii'], [12, '12 kopii'], [22, '22 kopie']])(
     '%i → %s', (n, text) => expect(copiesLabel(n)).toBe(text),
   );
+});
+
+describe('splitLabel', () => {
+  it('puts_the_file_name_first_and_its_folder_apart', () => {
+    expect(splitLabel('wspolne/Oferty/2026/umowa.docx')).toEqual({ name: 'umowa.docx', dir: 'wspolne/Oferty/2026', note: '' });
+    expect(splitLabel('w1/a.txt')).toEqual({ name: 'a.txt', dir: 'w1', note: '' });
+  });
+
+  it('a_folder_lock_names_the_folder_and_says_it_covers_all_files', () => {
+    expect(splitLabel('w1/Oferty/2026/ — cały folder (wszystkie pliki w środku)')).toEqual({
+      name: '2026/', dir: 'w1/Oferty', note: 'cały folder (wszystkie pliki w środku)',
+    });
+  });
+
+  it('a_label_without_a_path_shows_the_space_as_the_name', () => {
+    expect(splitLabel('w1/')).toEqual({ name: 'w1', dir: '', note: '' });
+    expect(splitLabel('luzem.txt')).toEqual({ name: 'luzem.txt', dir: '', note: '' });
+  });
 });

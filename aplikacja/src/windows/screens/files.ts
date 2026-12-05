@@ -10,7 +10,7 @@ import type { FilesView, HwIssue, HwSkipped, HwVersion } from '../../logic/heart
 import { RpcError } from '../../logic/rpc.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
+  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
   type Call, type Said,
 } from '../ui.js';
 import { mountTree } from './files-tree.js';
@@ -90,7 +90,7 @@ function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
  * Output: path, reason and "Przenieś do zadania…".
  */
 function untrackedRow(ctx: ListContext, u: UntrackedRow): HTMLLIElement {
-  return row(pathEl('strong', u.label), el('span', u.reasonText, 'muted'), adoptButton(ctx, u));
+  return row(fileCell(u.label), el('span', u.reasonText, 'muted'), adoptButton(ctx, u));
 }
 
 /**
@@ -155,7 +155,7 @@ async function adopt(ctx: ListContext, pick: HTMLSelectElement, move: HTMLButton
  * `data-key` holds its `conflictKey` (tray highlight).
  */
 function conflictRow(ctx: ListContext, c: ConflictRow): HTMLLIElement {
-  const li = row(pathEl('strong', c.label), el('span', c.countText, 'state'));
+  const li = row(fileCell(c.label), el('span', c.countText, 'state'));
   li.dataset.key = conflictKey(c.space, c.path);
   if (c.copyPath) li.append(showCopyButton(ctx.call, c.copyPath));
   const done = button('Oznacz jako rozwiązane', 'secondary');
