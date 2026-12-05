@@ -178,6 +178,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   TIMEOUT: 'Heartwood nie odpowiada.',
   OUTSIDE: 'Można wybrać tylko pliki z folderu Heartwood.',
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',
+  NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.',
   OPEN_FAILED: 'Nie udało się pokazać folderu w Finderze.',
   TASK_NOT_LOCKABLE: 'Do tego zadania nie można teraz dołączyć plików.',
   NOT_COPY: 'To nie jest kopia konfliktu.',

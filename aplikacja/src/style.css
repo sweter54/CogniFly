@@ -299,3 +299,16 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
   .node-row .row-actions { position: static; transform: none; margin-left: auto; opacity: 1; pointer-events: auto; padding: 0; background: none; }
 }
 .node .versions { margin: 2px 0 4px 2.2em; padding-left: 16px; font-size: 12px; color: var(--muted); }
+
+/* Pliki screen: status strip and the marker of a thing that needs attention. */
+.status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.status-strip #files-state { font-weight: 500; overflow-wrap: anywhere; }
+.status-strip #files-root { flex: 1 1 12rem; min-width: 0; font-size: 12px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot[data-state="ok"] { background: var(--ok); }
+.dot[data-state="busy"] { background: #d97706; }
+.dot[data-state="off"] { background: var(--error); }
+.marked { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.marked .node-mark { font-size: 13px; }
+#files-attention { margin-bottom: 8px; }
+#history { margin-top: 12px; }

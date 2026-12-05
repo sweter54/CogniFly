@@ -56,6 +56,7 @@ describe('hwMessage', () => {
     ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze.'],
     ['DISABLED', undefined, 'Pliki tej firmy nie są jeszcze włączone.'],
     ['TIMEOUT', undefined, 'Heartwood nie odpowiada.'],
+    ['NO_ROOT', undefined, 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.'],
     ['LOCKED', 'Plik blokuje Ania.', 'Plik blokuje Ania.'],
     ['LOCKED', undefined, 'Nie udało się (LOCKED).'],
   ])('%s', (code, message, text) => expect(hwMessage(code, message)).toBe(text));

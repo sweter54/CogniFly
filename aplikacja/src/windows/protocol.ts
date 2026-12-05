@@ -130,6 +130,8 @@ export interface Methods {
   /** Locks a path in a space for a task (`folder` = a folder lock). */
   'files.lockFor': { params: { taskId: string; space: string; path: string; folder?: boolean }; result: { ok: true } };
   'files.requestRelease': { params: { space: string; path: string }; result: { ok: true } };
+  /** Opens the active company's folder (`<work folder>/Pliki/<company>`) in Finder. */
+  'files.revealRoot': { params: Record<string, never>; result: { ok: true } };
   /** Opens a folder of a selected space in Finder (`''` = its root). */
   'files.reveal': { params: { space: string; folder: string }; result: { ok: true } };
   /** Moves untracked local files (one `ws:` space) into a task's folder. */

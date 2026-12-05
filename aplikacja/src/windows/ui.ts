@@ -335,7 +335,7 @@ export function fileRow(name: Node, meta: (Node | string)[] = [], actions: Node[
   }
   if (meta.length) {
     const facts = el('span', '', 'file-meta');
-    facts.append(...meta);
+    facts.append(...meta.map((m) => (typeof m === 'string' ? el('span', m) : m)));
     li.append(facts);
   }
   li.append(...extra);

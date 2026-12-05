@@ -869,6 +869,27 @@ describe('Controller', () => {
       expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
+    it('files.revealRoot opens the folder of the active company in Finder', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      expect(await c.handlers()['files.revealRoot']!({})).toEqual({ ok: true });
+      expect(ports.revealFolder).toHaveBeenCalledWith('/Users/m/repo/Pliki/pilot');
+    });
+
+    it('files.revealRoot without a work folder says there is no folder and opens nothing', async () => {
+      const { c, ports } = setup({ tasks: [] });
+      await c.start();
+      await expect(c.handlers()['files.revealRoot']!({})).rejects.toMatchObject({ code: 'NO_ROOT' });
+      expect(ports.revealFolder).not.toHaveBeenCalled();
+    });
+
+    it('files.revealRoot reports a refusal of the OS as OPEN_FAILED', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      vi.mocked(ports.revealFolder).mockRejectedValueOnce(new Error('no such folder'));
+      await expect(c.handlers()['files.revealRoot']!({})).rejects.toMatchObject({ code: 'OPEN_FAILED' });
+    });
+
     it('without a work folder the daemon is not started', async () => {
       const { c, ports } = setup({ tasks: [] });
       await c.start();

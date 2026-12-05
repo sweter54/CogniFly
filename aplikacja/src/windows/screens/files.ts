@@ -1,16 +1,17 @@
-// "Pliki" screen: the space browser, Heartwood spaces, untracked
-// files, conflicts, skipped files and the version history of one
-// file. Paths, names and reasons come from the daemon: they are data
-// and go into the page via textContent only.
+// "Pliki" screen: a status strip, what needs attention (conflicts, files
+// outside a task, rejected names) and the browser of the company's files on
+// the server with the version history of one file. Paths, names and reasons
+// come from the daemon: they are data and go into the page via textContent only.
 import {
-  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, parseTopics, spaceStatusText, versionLine, type ConflictRow, type FilesModel,
-  type SpaceRow, type TaskRef, type UntrackedRow,
+  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, versionLine, type ConflictRow, type FilesModel, type TaskRef,
+  type UntrackedRow,
 } from '../../logic/files-view.js';
 import type { FilesView, HwIssue, HwSkipped, HwVersion } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
+import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, fileRow, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
+  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, fileRow, flasher, row, runFileAction, setPath, setStatus,
   type Call, type Said,
 } from '../ui.js';
 import { mountTree } from './files-tree.js';
@@ -47,50 +48,36 @@ const REFRESH_MS = 15_000;
 const NO_ADOPT_TASKS = 'Nie masz zadania, do którego można dołączyć plik.';
 /** Question asked before the copies of a conflict are deleted. */
 const RESOLVE_QUESTION = 'Usunąć kopie konfliktu? Upewnij się, że przepisałeś zmiany.';
-/** Question asked when unselecting would delete the local folder. */
-const UNSELECT_QUESTION = 'Usunąć folder z dysku? Pliki zostają na serwerze.';
+/** Marker and meaning of the three kinds of things that need attention. */
+const MARKS = {
+  conflict: { mark: '⚠', title: 'konflikt' },
+  outside: { mark: '?', title: 'poza zadaniem' },
+  rejected: { mark: '⊘', title: 'odrzucona nazwa' },
+} as const;
 
 /**
- * Unselects a space; asks before the daemon deletes the folder.
+ * The name cell of an attention row: a marker for the kind, then the file.
  *
- * Call: `await unselect(call, button, space)` on "Odznacz".
- * Expects: a space id.
- * Output: the outcome; on `CONFIRM` the button asks the question and
- * a second click within 5 s sends `yes: true`. `UNSENT` and other
- * refusals throw (shown as the daemon's text).
+ * Call: `markedName('conflict', fileCell(label))`.
+ * Expects: a kind of `MARKS` and the cell naming the file.
+ * Output: a span with the marker (its meaning is the tooltip) and the cell.
  */
-async function unselect(call: Call, button: HTMLButtonElement, space: string): Promise<Said> {
-  const yes = takePrimed(button);
-  try {
-    await call('files.unselect', { space, yes }, DAEMON_WAIT_MS);
-    return { text: 'Odznaczono przestrzeń.', kind: 'ok' };
-  } catch (e) {
-    if (yes || !(e instanceof RpcError) || e.code !== 'CONFIRM') throw e;
-    prime(button, UNSELECT_QUESTION);
-    return { text: UNSELECT_QUESTION, kind: 'info' };
-  }
+function markedName(kind: keyof typeof MARKS, cell: HTMLElement): HTMLElement {
+  const wrap = el('span', '', 'marked');
+  const mark = el('span', MARKS[kind].mark, 'node-mark');
+  mark.title = MARKS[kind].title;
+  mark.setAttribute('aria-label', MARKS[kind].title);
+  wrap.append(mark, cell);
+  return wrap;
 }
 
 /**
- * Row of one selected space.
- *
- * Call: `spaceRow(call, space)`.
- * Expects: a row of the view model.
- * Output: folder, space id, sync state and "Odznacz".
- */
-function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
-  const unsel = button('Odznacz', 'secondary');
-  unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
-  return fileRow(el('strong', space.folder, 'file-name'), [`${space.label} · ${spaceStatusText(space)}`], [unsel]);
-}
-
-/**
- * Row of one untracked file.
+ * Row of one file outside any task.
  * Call: `untrackedRow(ctx, u)`. Expects: a row of the model.
- * Output: path, reason and "Przenieś do zadania…".
+ * Output: marker, file, the daemon's reason and "Przenieś do zadania…".
  */
 function untrackedRow(ctx: ListContext, u: UntrackedRow): HTMLLIElement {
-  return fileRow(fileCell(u.label), [u.reasonText], [adoptButton(ctx, u)]);
+  return fileRow(markedName('outside', fileCell(u.label)), [u.reasonText], [adoptButton(ctx, u)]);
 }
 
 /**
@@ -161,7 +148,7 @@ function conflictRow(ctx: ListContext, c: ConflictRow): HTMLLIElement {
     ctx.changed();
     return { text: 'Oznaczono jako rozwiązane.', kind: 'ok' };
   }));
-  const li = fileRow(fileCell(c.label), [c.countText], [...(c.copyPath ? [showCopyButton(ctx.call, c.copyPath)] : []), done]);
+  const li = fileRow(markedName('conflict', fileCell(c.label)), [`Dwie osoby zmieniły ten plik · ${c.countText}`], [...(c.copyPath ? [showCopyButton(ctx.call, c.copyPath)] : []), done]);
   li.dataset.key = conflictKey(c.space, c.path);
   return li;
 }
@@ -187,7 +174,7 @@ function showCopyButton(call: Call, copyPath: string): HTMLButtonElement {
  */
 function skippedRow(s: HwSkipped): HTMLLIElement {
   const tip = s.suggestion ? `Propozycja: ${s.suggestion}` : s.hint;
-  return fileRow(fileCell(s.path), [s.reasonText, ...(tip ? [tip] : [])]);
+  return fileRow(markedName('rejected', fileCell(s.path)), [s.reasonText, ...(tip ? [tip] : [])]);
 }
 
 /**
@@ -215,56 +202,28 @@ function fillList(listId: string, titleId: string | null, rows: HTMLLIElement[])
 /**
  * Draws the model (everything except the history).
  *
- * Call: `draw(ctx, model)`.
- * Expects: main.html files markup.
- * Output: none.
+ * Call: `draw(ctx, model, root)`.
+ * Expects: main.html files markup; the company's local folder (`''` = none).
+ * Output: none; the status strip (dot, sentence, folder), the problems of
+ * the daemon and the "Wymaga uwagi" lists, hidden together when empty.
  */
-function draw(ctx: ListContext, model: FilesModel): void {
-  const banner = byId('files-banner');
-  banner.hidden = model.banner === null;
-  banner.textContent = model.banner ?? '';
+function draw(ctx: ListContext, model: FilesModel, root: string): void {
+  const sum = syncSummary(model);
+  byId('files-dot').dataset.state = sum.state;
+  byId('files-state').textContent = sum.text;
+  setPath(byId('files-root'), root);
+  byId('files-reveal-root').hidden = root === '';
   byId('files-body').hidden = !model.ready;
   fillList('files-issues', null, model.issues.map(issueRow));
-  byId('files-spaces').replaceChildren(...model.spaces.map((s) => spaceRow(ctx.call, s)));
   // An open task picker keeps its list; the others redraw anyway.
   if (!document.querySelector('#files-untracked select')) {
-    fillList('files-untracked', 'untracked-title', model.untracked.map((u) => untrackedRow(ctx, u)));
+    fillList('files-untracked', null, model.untracked.map((u) => untrackedRow(ctx, u)));
   }
-  fillList('files-conflicts', 'conflicts-title', model.conflicts.map((c) => conflictRow(ctx, c)));
-  fillList('files-skipped', 'skipped-title', model.skipped.map(skippedRow));
-}
-
-/**
- * Wires the "Wybierz przestrzeń…" form.
- *
- * Call: `wireSelect(call)` once.
- * Expects: `#space-open`, `#space-form`, `#space-cancel`.
- * Output: none; sending selects the space with optional topics.
- */
-function wireSelect(call: Call): void {
-  const form = byId<HTMLFormElement>('space-form');
-  const open = byId<HTMLButtonElement>('space-open');
-  const toggle = (show: boolean) => {
-    form.hidden = !show;
-    open.hidden = show;
-    if (show) form.querySelector<HTMLInputElement>('[name=space]')?.focus();
-    else form.reset();
-  };
-  open.addEventListener('click', () => toggle(true));
-  byId('space-cancel').addEventListener('click', () => toggle(false));
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const { space = '', topics = '' } = formValues(form);
-    if (!space.trim()) return;
-    setBusy(form, true);
-    call('files.select', { space: space.trim(), topics: parseTopics(topics) }, DAEMON_WAIT_MS)
-      .then(() => {
-        toggle(false);
-        setStatus('Wybrano przestrzeń.', 'ok');
-      })
-      .catch((err) => setStatus(fileErrorText(err), 'error'))
-      .finally(() => setBusy(form, false));
-  });
+  fillList('files-conflicts', null, model.conflicts.map((c) => conflictRow(ctx, c)));
+  fillList('files-skipped', null, model.skipped.map(skippedRow));
+  const count = model.untracked.length + model.conflicts.length + model.skipped.length;
+  byId('files-attention').hidden = count === 0;
+  byId('attention-title').textContent = count ? `Wymaga uwagi (${count})` : 'Wymaga uwagi';
 }
 
 /**
@@ -294,39 +253,38 @@ function versionRow(call: Call, target: HistoryTarget, v: HwVersion, reload: () 
 }
 
 /**
- * Loads and draws the history of one file.
+ * Loads and draws the history of one file, and shows its panel.
  *
  * Call: `await showHistory(call, { path })` or
  * `showHistory(call, { space, path })`.
  * Expects: a path under the Heartwood root, or a path in a space.
- * Output: none; the newest version first; the title names the
- * space for a space path.
+ * Output: none; the panel opens under the browser with the newest version
+ * first; the title names the file (shortened, in full as the tooltip).
  * Throws: `RpcError` from `files.history`.
  */
 async function showHistory(call: Call, target: HistoryTarget): Promise<void> {
   const { versions } = await call('files.history', target);
   const reload = () => showHistory(call, target).catch((e) => setStatus(fileErrorText(e), 'error'));
   const name = target.space === undefined ? target.path : `${target.space}: ${target.path}`;
-  byId('history-path').replaceChildren(pathEl('strong', name), ...(versions.length ? [] : [el('span', '— brak wersji.')]));
+  const title = byId('history-title');
+  title.textContent = `Historia: ${shortName(target.path.split('/').pop() || target.path, NAME_CHARS)}`;
+  title.title = name;
+  byId('history-path').replaceChildren(el('span', name, 'muted'), ...(versions.length ? [] : [el('span', ' — brak wersji.')]));
   const newest = [...versions].sort((a, b) => b.seq - a.seq);
   byId('files-versions').replaceChildren(...newest.map((v) => versionRow(call, target, v, reload)));
-  byId('history-path').scrollIntoView({ block: 'nearest' });
+  byId('history').hidden = false;
+  byId('history').scrollIntoView({ block: 'nearest' });
 }
 
 /**
- * Wires "Wybierz plik…" of the history.
- *
- * Call: `wireHistory(call)` once.
- * Expects: `#history-pick`.
- * Output: none; the file dialog waits up to 10 minutes.
+ * Closes the history panel.
+ * Call: `closeHistory()`. Expects: main.html files markup.
+ * Output: none; the panel is hidden and emptied.
  */
-function wireHistory(call: Call): void {
-  const pick = byId<HTMLButtonElement>('history-pick');
-  pick.addEventListener('click', () => void runFileAction(pick, async () => {
-    const { path } = await call('files.pickPath', {}, PICKER_WAIT_MS);
-    if (path !== null) await showHistory(call, { path });
-    return { text: '', kind: 'info' };
-  }));
+function closeHistory(): void {
+  byId('history').hidden = true;
+  byId('files-versions').replaceChildren();
+  byId('history-path').replaceChildren();
 }
 
 /**
@@ -340,6 +298,7 @@ export function mountFiles(call: Call): FilesScreen {
   let drawn = '';
   let timer: ReturnType<typeof setInterval> | undefined;
   let view: InboxView | null = null;
+  let company: string | null = null;
   const ctx: ListContext = {
     call,
     tasks: () => (view ? lockableTasks(view.tasks, view.sub, view.files.info.state) : []),
@@ -363,10 +322,10 @@ export function mountFiles(call: Call): FilesScreen {
   function renderFiles(files: FilesView): void {
     if (view) view = { ...view, files };
     const model = filesViewModel(files);
-    const key = JSON.stringify(model);
+    const key = JSON.stringify([model, files.info.root]);
     if (key !== drawn) {
       drawn = key;
-      draw(ctx, model);
+      draw(ctx, model, files.info.root);
     }
     flash.apply();
   }
@@ -378,6 +337,9 @@ export function mountFiles(call: Call): FilesScreen {
    */
   function render(next: InboxView): void {
     view = next;
+    byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
+    if (company !== null && company !== next.company) closeHistory();
+    company = next.company;
     renderFiles(next.files);
     tree.render(next);
   }
@@ -401,9 +363,11 @@ export function mountFiles(call: Call): FilesScreen {
     tree.reload(manual);
   }
 
-  wireSelect(call);
-  wireHistory(call);
   byId('files-refresh').addEventListener('click', () => refresh(true));
+  byId('history-close').addEventListener('click', closeHistory);
+  byId('files-reveal-root').addEventListener('click', () => {
+    call('files.revealRoot', {}).catch((e) => setStatus(fileErrorText(e), 'error'));
+  });
   return {
     render,
     show(view) {

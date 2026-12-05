@@ -2,7 +2,9 @@
 // "change account" (the company list is drawn by the main window).
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
+import type { FilesView } from '../../logic/heartwood.js';
 import { byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
 type Account = Methods['account.get']['result'];
@@ -13,6 +15,8 @@ export interface SettingsScreen {
   load(): Promise<void>;
   /** Shows the current folder (after it changed elsewhere). */
   showFolder(path: string): void;
+  /** Draws the spaces copied to this computer (from a view's files part). */
+  showSpaces(files: FilesView, company: string): void;
 }
 
 /**
@@ -89,6 +93,7 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
  */
 export function mountSettings(call: Call, changeAccount: () => void): SettingsScreen {
   const folder = byId('work-folder');
+  const spaces = mountSyncSpaces(call);
   const screen: SettingsScreen = {
     async load() {
       const account = await call('account.get', {});
@@ -97,6 +102,9 @@ export function mountSettings(call: Call, changeAccount: () => void): SettingsSc
     },
     showFolder(path) {
       setPath(folder, path);
+    },
+    showSpaces(files, company) {
+      spaces.render(files, company);
     },
   };
   // The company folders hang under the work folder: redraw them after it changed.

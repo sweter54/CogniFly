@@ -175,6 +175,7 @@ async function main(): Promise<void> {
     if (current === 'inbox') inbox.render(view);
     if (current === 'settings') {
       settings.showFolder(view.workFolder);
+      settings.showSpaces(view.files, view.company);
       settings.load().catch((e) => setStatus(messageFor(e), 'error'));
     }
     if (current === 'login' && !view.loggedIn) {
@@ -199,7 +200,10 @@ async function main(): Promise<void> {
     else if (current === 'login' && newReason) showLogoutReason(view);
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);
-    else if (current === 'settings') settings.showFolder(view.workFolder);
+    else if (current === 'settings') {
+      settings.showFolder(view.workFolder);
+      settings.showSpaces(view.files, view.company);
+    }
     renderChrome();
   }
 

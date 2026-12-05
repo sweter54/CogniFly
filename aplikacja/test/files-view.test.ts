@@ -2,7 +2,7 @@ import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
   adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
-  splitLabel, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
+  splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
   DISABLED_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
@@ -411,5 +411,33 @@ describe('splitLabel', () => {
   it('a_label_without_a_path_shows_the_space_as_the_name', () => {
     expect(splitLabel('w1/')).toEqual({ name: 'w1', dir: '', note: '' });
     expect(splitLabel('luzem.txt')).toEqual({ name: 'luzem.txt', dir: '', note: '' });
+  });
+});
+
+describe('syncSummary', () => {
+  const model = (over: Partial<ReturnType<typeof filesViewModel>>): ReturnType<typeof filesViewModel> => ({
+    banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over,
+  });
+  const sp = (over: Record<string, unknown> = {}) => ({ label: 'ws:w1', folder: 'wspolne', synced: true, unsent: 0, ...over });
+
+  it('a_reason_for_files_not_working_wins', () => {
+    expect(syncSummary(model({ banner: 'Brak połączenia z serwerem plików.' }))).toEqual({ state: 'off', text: 'Brak połączenia z serwerem plików.' });
+  });
+
+  it('no_status_yet_means_starting', () => {
+    expect(syncSummary(model({ ready: false }))).toEqual({ state: 'busy', text: 'Uruchamianie plików…' });
+  });
+
+  it('unsent_changes_are_counted_over_all_spaces', () => {
+    expect(syncSummary(model({ spaces: [sp({ unsent: 2 }), sp({ label: 'user:u', unsent: 3 })] }))).toEqual({ state: 'busy', text: 'Wysyłanie: 5' });
+  });
+
+  it('a_space_that_is_behind_the_server_means_fetching', () => {
+    expect(syncSummary(model({ spaces: [sp({ synced: false })] }))).toEqual({ state: 'busy', text: 'Pobieranie zmian…' });
+  });
+
+  it('everything_in_sync_is_ok_even_with_no_space_selected', () => {
+    expect(syncSummary(model({ spaces: [sp()] }))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
+    expect(syncSummary(model({}))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
   });
 });

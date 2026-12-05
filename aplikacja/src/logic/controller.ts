@@ -387,6 +387,7 @@ export class Controller {
         await this.fileAction({ cmd: 'request-release', ...spacePathParams(p) });
         return { ok: true };
       },
+      'files.revealRoot': async () => this.revealRoot(),
       'files.reveal': async (p) => this.reveal(treeParams(p)),
       'files.adopt': async (p) => this.adopt(taskIdParam(p, 'taskId'), field(p, 'paths')),
       'files.resolve': async (p) => {
@@ -1078,6 +1079,25 @@ export class Controller {
     const level = parseBrowse(await this.hwCall({ cmd: 'files', ...params }));
     if (!level) throw new AppError('BAD_RESPONSE');
     return level;
+  }
+
+  /**
+   * Shows the active company's files folder in Finder.
+   *
+   * Call: rpc `files.revealRoot`.
+   * Expects: nothing (the folder is built here from the work folder and
+   * the company, never from the window).
+   * Output: `{ ok: true }`.
+   * Throws: `NO_ROOT` without a work folder or company, `OPEN_FAILED`
+   * when the OS refuses (e.g. the folder does not exist yet).
+   */
+  private async revealRoot(): Promise<{ ok: true }> {
+    const root = heartwoodRoot(this.config.workFolder, this.config.company);
+    if (root === '') throw new AppError('NO_ROOT');
+    await this.ports.revealFolder(root).catch(() => {
+      throw new AppError('OPEN_FAILED');
+    });
+    return { ok: true };
   }
 
   /**

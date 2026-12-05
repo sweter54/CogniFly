@@ -162,13 +162,26 @@
 
       <section id="screen-files" hidden>
         <div class="bar">
-          <h1>Pliki</h1>
+          <h1 id="files-title">Pliki</h1>
           <div class="actions"><button type="button" id="files-refresh" class="secondary">Odśwież</button></div>
         </div>
-        <p id="files-banner" class="banner" hidden></p>
+        <div class="status-strip">
+          <span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span>
+          <span id="files-state">Uruchamianie plików…</span>
+          <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
+          <button type="button" id="files-reveal-root" class="secondary" hidden>Otwórz w Finderze</button>
+        </div>
         <ul id="files-issues" class="rows"></ul>
         <div id="files-body" hidden>
-          <h2>Przeglądaj przestrzeń</h2>
+          <section id="files-attention" hidden>
+            <h2 id="attention-title">Wymaga uwagi</h2>
+            <p class="hint">Te pliki nie wysłały się same albo ktoś zmienił je równolegle.</p>
+            <ul id="files-conflicts" class="rows"></ul>
+            <ul id="files-untracked" class="rows"></ul>
+            <ul id="files-skipped" class="rows"></ul>
+          </section>
+          <h2>Pliki na serwerze</h2>
+          <p class="hint">Przestrzeń to dział plików firmy (np. wspólne albo prywatne); wybierz, którą przeglądasz.</p>
           <div class="actions start tree-bar">
             <select id="tree-space" aria-label="Przestrzeń"></select>
             <label class="check"><input type="checkbox" id="tree-locked" /> Tylko zablokowane</label>
@@ -182,27 +195,11 @@
           <nav id="tree-crumbs" class="crumbs" aria-label="Folder"></nav>
           <ul id="tree-rows" class="rows"></ul>
           <p id="tree-note" class="muted" hidden></p>
-          <h2>Przestrzenie</h2>
-          <ul id="files-spaces" class="rows"></ul>
-          <div class="actions start"><button type="button" id="space-open" class="secondary">Wybierz przestrzeń…</button></div>
-          <form id="space-form" class="card" novalidate hidden>
-            <label>Przestrzeń <input name="space" spellcheck="false" required /></label>
-            <label>Tematy (opcjonalnie, po przecinku) <input name="topics" spellcheck="false" /></label>
-            <div class="actions">
-              <button type="button" id="space-cancel" class="secondary">Anuluj</button>
-              <button type="submit">Wybierz</button>
-            </div>
-          </form>
-          <h2 id="untracked-title">Nieśledzone</h2>
-          <ul id="files-untracked" class="rows"></ul>
-          <h2 id="conflicts-title">Konflikty</h2>
-          <ul id="files-conflicts" class="rows"></ul>
-          <h2 id="skipped-title">Pominięte pliki</h2>
-          <ul id="files-skipped" class="rows"></ul>
-          <h2>Historia wersji</h2>
-          <div class="actions start"><button type="button" id="history-pick" class="secondary">Wybierz plik…</button></div>
-          <p id="history-path"></p>
-          <ul id="files-versions" class="rows"></ul>
+          <section id="history" hidden>
+            <div class="bar section-bar"><h2 id="history-title">Historia</h2><button type="button" id="history-close" class="secondary">Zamknij</button></div>
+            <p id="history-path"></p>
+            <ul id="files-versions" class="rows"></ul>
+          </section>
         </div>
       </section>
 
@@ -225,6 +222,19 @@
         <h2>Pliki firm</h2>
         <p class="hint">Każda firma ma własny serwer plików i własny folder w folderze pracy; firmy nie dzielą plików ani stanu synchronizacji.</p>
         <ul id="files-companies" class="files-companies"></ul>
+        <div class="bar section-bar"><h2 id="sync-title">Kopie plików na tym komputerze</h2></div>
+        <p class="hint" id="sync-hint">Wybierz, które działy (przestrzenie) plików firmy kopiować do folderu na dysku. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
+        <p id="sync-note" class="muted" hidden></p>
+        <ul id="sync-spaces" class="rows"></ul>
+        <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
+        <form id="space-form" class="card" novalidate hidden>
+          <label>Przestrzeń (np. ws:nazwa) <input name="space" spellcheck="false" required /></label>
+          <label>Tematy (opcjonalnie, po przecinku) <input name="topics" spellcheck="false" /></label>
+          <div class="actions">
+            <button type="button" id="space-cancel" class="secondary">Anuluj</button>
+            <button type="submit">Dodaj</button>
+          </div>
+        </form>
       </section>
     </main>
     </div>

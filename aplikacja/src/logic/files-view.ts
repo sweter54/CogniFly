@@ -191,6 +191,28 @@ export function filesViewModel(files: FilesView): FilesModel {
   };
 }
 
+/** State of the status strip of the "Pliki" screen. */
+export interface SyncSummary { state: 'ok' | 'busy' | 'off'; text: string }
+
+/**
+ * One sentence on whether files work and are in sync.
+ *
+ * Call: `syncSummary(filesViewModel(files))`.
+ * Expects: the model of the files screen.
+ * Output: in order of priority: the reason files do not work (`off`),
+ * "Uruchamianie plików…" while there is no status, "Wysyłanie: N" (sum of
+ * unsent changes of all spaces), "Pobieranie zmian…" when a space is behind
+ * the server, else "Połączono, wszystko zsynchronizowane" (`ok`).
+ */
+export function syncSummary(m: FilesModel): SyncSummary {
+  if (m.banner !== null) return { state: 'off', text: m.banner };
+  if (!m.ready) return { state: 'busy', text: 'Uruchamianie plików…' };
+  const unsent = m.spaces.reduce((sum, s) => sum + s.unsent, 0);
+  if (unsent > 0) return { state: 'busy', text: `Wysyłanie: ${unsent}` };
+  if (m.spaces.some((s) => !s.synced)) return { state: 'busy', text: 'Pobieranie zmian…' };
+  return { state: 'ok', text: 'Połączono, wszystko zsynchronizowane' };
+}
+
 /**
  * Banner text for the supervisor state and connection.
  *
