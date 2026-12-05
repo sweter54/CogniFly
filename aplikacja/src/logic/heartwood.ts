@@ -644,6 +644,22 @@ export function heartwoodRoot(workFolder: string, company: string): string {
 }
 
 /**
+ * Folder of a company's files on this computer.
+ *
+ * Call: `companyRoot(config.workFolder, 'pilot', config.filesFolders)`.
+ * Expects: the work folder (`''` = not chosen), the company id (`''` = none)
+ * and the folders the person chose per company.
+ * Output: the folder chosen for the company (trailing `/` dropped), else
+ * `heartwoodRoot` (`<work folder>/Pliki/<company>`); `''` without a company,
+ * or without a work folder when nothing was chosen for the company.
+ */
+export function companyRoot(workFolder: string, company: string, folders: Readonly<Record<string, string>>): string {
+  if (company === '') return '';
+  const own = Object.hasOwn(folders, company) ? folders[company]! : '';
+  return own !== '' ? own.replace(/(.)\/+$/, '$1') : heartwoodRoot(workFolder, company);
+}
+
+/**
  * Local path inside a space folder.
  *
  * Call: `inSpaceFolder(space.folder, path)`; `path` `''` gives the

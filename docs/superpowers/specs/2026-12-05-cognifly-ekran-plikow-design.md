@@ -110,6 +110,20 @@ folderu firmy) i czysta funkcja `syncSummary` dla paska stanu.
 - **Wyjątek od „wszystko nadal się da”:** wybór pliku do historii spoza drzewa (patrz
   4.8); w celach to jedyny wyjątek.
 
+## 4b. Korekta po uwadze Michała („małe, oczywiste, czytelne konfiguracje”)
+
+Konfiguracja plików ma być jedną rzeczą per organizacja: **jaki jest serwer i gdzie
+na dysku leży repozytorium plików tej organizacji**. Dlatego:
+
+- Ustawienia → „Pliki firm”: wiersz firmy to nazwa, serwer, folder (z „Zmień
+  folder…” i, gdy wybrany, „Domyślny”). Domyślnie `<folder pracy>/Pliki/<firma>`.
+  Wybór zapisuje się per firma (`filesFolders`) i dotyczy też demona (zmiana folderu
+  aktywnej firmy restartuje go).
+- Lista przestrzeni (które działy kopiować) nie jest już osobną sekcją na wierzchu:
+  to zwinięte „Wybrane przestrzenie” (zaawansowane) pod listą firm.
+- Wykluczanie z gita dotyczy tylko układu aplikacji (`<folder pracy>/Pliki/…`); folder
+  wskazany przez osobę jest jej własnością.
+
 ## 5. Poza zakresem
 
 Zmiany demona plików, stronicowanie, edycja tematów istniejącej przestrzeni.

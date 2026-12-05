@@ -230,8 +230,8 @@ pub fn check_root(root: &Path) -> Result<(), String> {
 /// Keeps the files of every company out of the work folder's git repository.
 ///
 /// Call: `exclude_from_git(&root)` before starting the daemon.
-/// Expects: the sync root `<work folder>/Pliki/<company>`; the work
-/// folder may be a git work tree.
+/// Expects: the sync root; when it is `<work folder>/Pliki/<company>` the
+/// work folder may be a git work tree (any other root is left alone).
 /// Output: none; when `<work folder>/.git` is a directory, the line
 /// `/Pliki/` (the folder holding all companies' roots) is appended to
 /// `.git/info/exclude` once. Best effort: errors are ignored.
@@ -242,6 +242,11 @@ pub fn exclude_from_git(root: &Path) {
     let (Some(work), Some(name)) = (files_dir.parent(), files_dir.file_name()) else {
         return;
     };
+    // Only the app's own layout is excluded; a folder the person picked
+    // elsewhere is theirs (and may sit in an unrelated repository).
+    if name != "Pliki" {
+        return;
+    }
     let git = work.join(".git");
     if !git.is_dir() {
         return;
@@ -522,6 +527,20 @@ mod tests {
         exclude_from_git(&dir.join("Pliki").join("pilot-bearly"));
         let text = std::fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
         assert_eq!(text, "*.log\n/Pliki/\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_root_chosen_elsewhere_is_not_excluded_from_an_unrelated_repo() {
+        // A company folder picked by the person (not `<work folder>/Pliki/<company>`)
+        // must not write into the exclude file of whatever repo is two levels up.
+        let dir = std::env::temp_dir().join(format!("hw-git-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
+        std::fs::write(dir.join(".git/info/exclude"), "*.log").unwrap();
+        exclude_from_git(&dir.join("Inne").join("pilot"));
+        let text = std::fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
+        assert_eq!(text, "*.log");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

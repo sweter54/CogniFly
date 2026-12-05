@@ -3,7 +3,7 @@
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
-import { byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { button, byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -38,14 +38,34 @@ const NO_SERVER_TEXT = 'nie skonfigurowany';
 const NO_FOLDER_TEXT = 'wybierz folder pracy';
 
 /**
- * Renders the files of every company: its server and its own folder.
+ * Saves the folder chosen for a company's files and redraws the list.
  *
- * Call: `renderFiles(account.files)`.
- * Expects: settings markup (`#files-companies`).
- * Output: one row per company with the server host and the local
- * folder (full path in the tooltip); all text via `textContent`.
+ * Call: `await saveFilesFolder(call, 'pilot', '/Volumes/Dane/pilot', reload)`;
+ * `null` goes back to the default folder.
+ * Expects: a company of the list and an absolute path or `null`.
+ * Output: none; the outcome goes to the status line.
  */
-function renderFiles(rows: Account['files']): void {
+async function saveFilesFolder(call: Call, company: string, path: string | null, reload: () => Promise<void>): Promise<void> {
+  try {
+    await call('config.setFilesFolder', { company, path });
+    setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${company}.` : `Zapisano folder plików firmy ${company}.`, 'ok');
+    await reload();
+  } catch (e) {
+    setStatus(messageFor(e), 'error');
+  }
+}
+
+/**
+ * Renders the files of every company: its server and its folder.
+ *
+ * Call: `renderFiles(account.files, call, reload)`.
+ * Expects: settings markup (`#files-companies`); `reload` draws the screen
+ * again after a change.
+ * Output: one row per company with the server host, the local folder (full
+ * path in the tooltip), "Zmień folder…" and, for a chosen folder, "Domyślny";
+ * all text via `textContent`.
+ */
+function renderFiles(rows: Account['files'], call: Call, reload: () => Promise<void>): void {
   const list = byId('files-companies');
   list.replaceChildren(...rows.map((r) => {
     const li = el('li', '');
@@ -54,7 +74,24 @@ function renderFiles(rows: Account['files']): void {
     server.append('Serwer: ', el('code', r.server ?? NO_SERVER_TEXT, r.server ? '' : 'muted'));
     const folder = el('span', '', 'files-line');
     folder.append('Folder: ', r.folder ? pathEl('code', r.folder) : el('code', NO_FOLDER_TEXT, 'muted'));
-    li.append(server, folder);
+    if (r.custom) folder.append(el('span', ' · wybrany przez Ciebie', 'muted'));
+    const actions = el('span', '', 'files-row-actions');
+    const change = button('Zmień folder…', 'secondary');
+    change.addEventListener('click', () => void (async () => {
+      try {
+        const path = await pickFolder(call, r.folder ?? '');
+        if (path !== null) await saveFilesFolder(call, r.firma, path, reload);
+      } catch (e) {
+        setStatus(messageFor(e), 'error');
+      }
+    })());
+    actions.append(change);
+    if (r.custom) {
+      const reset = button('Domyślny', 'secondary');
+      reset.addEventListener('click', () => void saveFilesFolder(call, r.firma, null, reload));
+      actions.append(reset);
+    }
+    li.append(server, folder, actions);
     return li;
   }));
 }
@@ -98,7 +135,7 @@ export function mountSettings(call: Call, changeAccount: () => void): SettingsSc
     async load() {
       const account = await call('account.get', {});
       renderAccount(account);
-      renderFiles(account.files);
+      renderFiles(account.files, call, () => screen.load());
     },
     showFolder(path) {
       setPath(folder, path);

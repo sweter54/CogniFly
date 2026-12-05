@@ -14,6 +14,11 @@ export interface AppConfig {
   company: string;
   /** Optional absolute folder for Claude Code sessions (`''` = none). */
   workFolder: string;
+  /**
+   * Folder of the files of a company, chosen by the person (company id →
+   * absolute path). A company not listed uses `<work folder>/Pliki/<company>`.
+   */
+  filesFolders: Record<string, string>;
   /** Platforma Identity API for the access check (https; `''` = off). */
   identityUrl: string;
   /**
@@ -33,6 +38,7 @@ export const DEFAULT_CONFIG: Readonly<AppConfig> = Object.freeze({
   region: 'eu-central-1',
   company: '',
   workFolder: '',
+  filesFolders: {},
   // Platforma Identity API (test stage): the daemon checks access there.
   identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
   // CDC test API (SSM `/cdc/test/api-url`, the value the server returns
@@ -86,7 +92,14 @@ export function validateConfig(input: unknown): ConfigCheck {
     workFolder: trimmedField(input, 'workFolder').replace(/(.)\/+$/, '$1'),
     identityUrl: trimmedField(input, 'identityUrl').replace(/\/+$/, ''),
     cdcHost: trimmedField(input, 'cdcHost').toLowerCase(),
+    filesFolders: {},
   };
+  const folders = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).filesFolders : undefined;
+  if (folders !== undefined) {
+    const clean = cleanFolders(folders);
+    if (clean === null) return { ok: false, field: 'filesFolders' };
+    config.filesFolders = clean;
+  }
   if (!isSafeHttpsUrl(config.apiUrl)) return { ok: false, field: 'apiUrl' };
   if (!CLIENT_ID.test(config.clientId)) return { ok: false, field: 'clientId' };
   if (!REGION.test(config.region)) return { ok: false, field: 'region' };
@@ -95,6 +108,27 @@ export function validateConfig(input: unknown): ConfigCheck {
   if (config.identityUrl && !isSafeHttpsUrl(config.identityUrl)) return { ok: false, field: 'identityUrl' };
   if (config.cdcHost && !CDC_HOST.test(config.cdcHost)) return { ok: false, field: 'cdcHost' };
   return { ok: true, config };
+}
+
+/**
+ * Checks and cleans a map company id → folder.
+ *
+ * Call: `cleanFolders(value)`.
+ * Expects: anything.
+ * Output: the map with trimmed paths without trailing slashes, or `null`
+ * when it is not a plain object, a key is not a company id or a value is
+ * not a safe absolute folder (`isSafeFolder`).
+ */
+function cleanFolders(value: unknown): Record<string, string> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const out: Record<string, string> = {};
+  for (const [id, path] of Object.entries(value)) {
+    if (!isCompanyId(id) || typeof path !== 'string') return null;
+    const folder = path.trim().replace(/(.)\/+$/, '$1');
+    if (!isSafeFolder(folder)) return null;
+    out[id] = folder;
+  }
+  return out;
 }
 
 /**
@@ -155,7 +189,7 @@ export function isSafeFolder(path: string): boolean {
 }
 
 /** The user's own choices (the only stored part of the config). */
-export type UserChoices = Pick<AppConfig, 'company' | 'workFolder'>;
+export type UserChoices = Pick<AppConfig, 'company' | 'workFolder' | 'filesFolders'>;
 
 /**
  * Loads the config: built-in connection + stored user choices.
@@ -171,21 +205,38 @@ export function loadConfig(store: KeyValueStore, builtIn: Readonly<AppConfig> = 
     ...builtIn,
     company: trimmedField(saved, 'company'),
     workFolder: trimmedField(saved, 'workFolder'),
+    filesFolders: savedFolders(saved),
   };
   const check = validateConfig(merged);
   return check.ok ? check.config : { ...builtIn };
 }
 
 /**
+ * Reads the stored folders of companies, dropping bad entries one by one.
+ *
+ * Call: `savedFolders(saved)`.
+ * Expects: the stored JSON (anything).
+ * Output: the valid entries (see `cleanFolders`); `{}` for anything else.
+ */
+function savedFolders(saved: unknown): Record<string, string> {
+  const folders = typeof saved === 'object' && saved !== null ? (saved as Record<string, unknown>).filesFolders : undefined;
+  if (typeof folders !== 'object' || folders === null || Array.isArray(folders)) return {};
+  return Object.fromEntries(Object.entries(folders).flatMap(([id, path]) => {
+    const one = cleanFolders({ [id]: path });
+    return one ? Object.entries(one) : [];
+  }));
+}
+
+/**
  * Validates and stores the user's choices.
  *
- * Call: `saveChoices(store, { company, workFolder }, builtIn?)`.
+ * Call: `saveChoices(store, { company, workFolder, filesFolders }, builtIn?)`.
  * Expects: values chosen in the app; the built-in connection.
  * Output: the full config (built-in connection + choices), or the
  * first invalid field; only valid choices are stored.
  */
 export function saveChoices(store: KeyValueStore, choices: UserChoices, builtIn: Readonly<AppConfig> = DEFAULT_CONFIG): ConfigCheck {
   const check = validateConfig({ ...builtIn, ...choices });
-  if (check.ok) writeJson(store, STORE_KEY, { company: check.config.company, workFolder: check.config.workFolder });
+  if (check.ok) writeJson(store, STORE_KEY, { company: check.config.company, workFolder: check.config.workFolder, filesFolders: check.config.filesFolders });
   return check;
 }

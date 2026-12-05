@@ -10,6 +10,7 @@ describe('config', () => {
       region: 'eu-central-1',
       company: '',
       workFolder: '',
+      filesFolders: {},
       identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
       cdcHost: 'a2hjmzbju3.execute-api.eu-central-1.amazonaws.com',
     });
@@ -27,7 +28,7 @@ describe('config', () => {
     const builtIn = { ...DEFAULT_CONFIG, cdcHost: 'cdc.example.test' };
     expect(loadConfig(memoryStore(), builtIn).cdcHost).toBe('cdc.example.test');
     const store = memoryStore();
-    expect(saveChoices(store, { company: 'acme', workFolder: '' }, builtIn)).toMatchObject({ ok: true, config: { cdcHost: 'cdc.example.test', company: 'acme' } });
+    expect(saveChoices(store, { company: 'acme', workFolder: '', filesFolders: {} }, builtIn)).toMatchObject({ ok: true, config: { cdcHost: 'cdc.example.test', company: 'acme' } });
   });
 
   it('default_client_is_platforma_cognifly', () => {
@@ -66,10 +67,10 @@ describe('config', () => {
 
   it('stores only the user choices; connection always comes from the build', () => {
     const store = memoryStore();
-    expect(saveChoices(store, { company: 'Zla!', workFolder: '' }).ok).toBe(false);
+    expect(saveChoices(store, { company: 'Zla!', workFolder: '', filesFolders: {} }).ok).toBe(false);
     expect(loadConfig(store)).toEqual(DEFAULT_CONFIG);
-    saveChoices(store, { company: 'inna', workFolder: '/Users/m/repo' });
-    expect(JSON.parse(store.getItem('cognifly.config')!)).toEqual({ company: 'inna', workFolder: '/Users/m/repo' });
+    saveChoices(store, { company: 'inna', workFolder: '/Users/m/repo', filesFolders: {} });
+    expect(JSON.parse(store.getItem('cognifly.config')!)).toEqual({ company: 'inna', workFolder: '/Users/m/repo', filesFolders: {} });
     expect(loadConfig(store)).toEqual({ ...DEFAULT_CONFIG, company: 'inna', workFolder: '/Users/m/repo' });
   });
 
@@ -83,5 +84,30 @@ describe('config', () => {
     const store = memoryStore();
     store.setItem('cognifly.config', '{not json');
     expect(loadConfig(store)).toEqual(DEFAULT_CONFIG);
+  });
+
+  describe('filesFolders: a folder of its own for the files of a company', () => {
+    it('is_stored_with_the_other_choices_and_loaded_back', () => {
+      const store = memoryStore();
+      expect(saveChoices(store, { company: 'pilot', workFolder: '/Users/m/Praca', filesFolders: { 'pilot-bearly': '/Volumes/Dane/bearly' } }).ok).toBe(true);
+      expect(JSON.parse(store.getItem('cognifly.config')!).filesFolders).toEqual({ 'pilot-bearly': '/Volumes/Dane/bearly' });
+      expect(loadConfig(store).filesFolders).toEqual({ 'pilot-bearly': '/Volumes/Dane/bearly' });
+    });
+
+    it('a_bad_folder_or_company_id_refuses_the_whole_save', () => {
+      for (const bad of [{ pilot: 'wzgledny' }, { pilot: '/a/../b' }, { 'Zla Firma': '/ok' }, { pilot: '' }] as Record<string, string>[]) {
+        expect(saveChoices(memoryStore(), { company: 'pilot', workFolder: '', filesFolders: bad })).toEqual({ ok: false, field: 'filesFolders' });
+      }
+    });
+
+    it('bad_stored_entries_are_dropped_one_by_one_and_garbage_gives_none', () => {
+      const store = memoryStore();
+      store.setItem('cognifly.config', JSON.stringify({ company: 'pilot', workFolder: '/w', filesFolders: { pilot: '/ok/a', inna: 'zle', 'X!': '/ok/b' } }));
+      expect(loadConfig(store).filesFolders).toEqual({ pilot: '/ok/a' });
+      store.setItem('cognifly.config', JSON.stringify({ company: 'pilot', filesFolders: ['/a'] }));
+      expect(loadConfig(store).filesFolders).toEqual({});
+      store.setItem('cognifly.config', JSON.stringify({ company: 'pilot', filesFolders: 'x' }));
+      expect(loadConfig(store).filesFolders).toEqual({});
+    });
   });
 });

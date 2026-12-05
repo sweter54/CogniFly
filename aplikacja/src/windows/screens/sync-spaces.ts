@@ -107,7 +107,7 @@ export function mountSyncSpaces(call: Call): SyncSpaces {
       const key = JSON.stringify([company, model.ready, model.banner, model.spaces]);
       if (key === drawn) return;
       drawn = key;
-      byId('sync-title').textContent = company ? `Kopie plików firmy ${company} na tym komputerze` : 'Kopie plików na tym komputerze';
+      byId('sync-title').textContent = company ? `Wybrane przestrzenie firmy ${company}` : 'Wybrane przestrzenie';
       const note = byId('sync-note');
       const text = !company ? NO_COMPANY_TEXT : !model.ready ? (model.banner ?? NOT_READY_TEXT) : model.spaces.length === 0 ? NONE_TEXT : '';
       note.textContent = text;

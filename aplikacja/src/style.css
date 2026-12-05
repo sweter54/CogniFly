@@ -243,7 +243,12 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 #screen-settings h1 + .section-bar { margin-top: 0; }
 
 .files-companies { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
-.files-companies li { display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.files-companies li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.files-companies li > .company-name, .files-companies li > .files-line { grid-column: 1; }
+.files-companies .files-row-actions { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.files-companies .files-row-actions button { padding: 4px 12px; font-size: 12px; }
+.sync-details { margin-top: 12px; }
+.sync-details > summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .files-companies .company-name { overflow-wrap: anywhere; }
 .files-companies .files-line { font-size: .85rem; overflow-wrap: anywhere; min-width: 0; }
 .files-companies .files-line code { font-size: inherit; }

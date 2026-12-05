@@ -20,7 +20,7 @@ import { claudeLink, threadLink } from './claude-link.js';
 import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
-  checkReply, DISABLED_INFO, existingTaskFolder, heartwoodRoot, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isConflictCopy, isSpacePath, isUnderRoot,
+  checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isConflictCopy, isSpacePath, isUnderRoot,
   locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
@@ -273,7 +273,7 @@ export class Controller {
     return {
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
-        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.workFolder),
+        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.workFolder, this.config.filesFolders),
       }),
       'config.setCompany': (p) => this.setCompany(text(p, 'company')),
       'company.status': async (p) => {
@@ -288,6 +288,7 @@ export class Controller {
       'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
+      'config.setFilesFolder': (p) => this.setFilesFolder(text(p, 'company'), field(p, 'path')),
       'people.list': async () => ({ people: await this.api().people() }),
       'session.logout': async () => {
         await this.logout();
@@ -880,7 +881,7 @@ export class Controller {
     let code: string | null = null;
     try {
       const server = this.fileServer();
-      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, heartwoodRoot(this.config.workFolder, this.config.company));
+      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, this.rootOfActive());
     } catch (e) {
       code = errorCode(hwError(e));
       this.ports.log?.(`heartwood start: ${code}`);
@@ -917,7 +918,7 @@ export class Controller {
    */
   private filesKey(): string {
     const server = this.fileServer();
-    return `${this.config.company}\n${server?.url ?? ''}\n${server?.wsUrl ?? ''}\n${heartwoodRoot(this.config.workFolder, this.config.company)}`;
+    return `${this.config.company}\n${server?.url ?? ''}\n${server?.wsUrl ?? ''}\n${this.rootOfActive()}`;
   }
 
   /**
@@ -1092,7 +1093,7 @@ export class Controller {
    * when the OS refuses (e.g. the folder does not exist yet).
    */
   private async revealRoot(): Promise<{ ok: true }> {
-    const root = heartwoodRoot(this.config.workFolder, this.config.company);
+    const root = this.rootOfActive();
     if (root === '') throw new AppError('NO_ROOT');
     await this.ports.revealFolder(root).catch(() => {
       throw new AppError('OPEN_FAILED');
@@ -1722,6 +1723,41 @@ export class Controller {
   }
 
   /**
+   * Folder of the active company's files on this computer.
+   *
+   * Call: `this.rootOfActive()`.
+   * Expects: nothing.
+   * Output: the folder the person chose for the company, else
+   * `<work folder>/Pliki/<company>`; `''` when neither exists yet.
+   */
+  private rootOfActive(): string {
+    return companyRoot(this.config.workFolder, this.config.company, this.config.filesFolders);
+  }
+
+  /**
+   * Chooses where the files of a company live on this computer.
+   *
+   * Call: rpc `config.setFilesFolder`.
+   * Expects: one of the person's companies and an absolute path from the
+   * folder picker, or `null` for the default under the work folder.
+   * Output: `{ ok: true }`; stored. The active company's daemon is
+   * stopped and the next poll starts it in the new folder; another
+   * company only gets the setting.
+   * Throws: `AppError('BAD_COMPANY')` for a company the person is not in,
+   * `AppError('BAD_FOLDER')` for an unsafe path.
+   */
+  private async setFilesFolder(company: string, path: unknown): Promise<{ ok: true }> {
+    if (!this.me?.companies.some((m) => m.firma === company)) throw new AppError('BAD_COMPANY');
+    const folders = { ...this.config.filesFolders };
+    if (path === null || path === undefined) delete folders[company];
+    else if (typeof path === 'string' && isSafeFolder(path.trim())) folders[company] = path.trim();
+    else throw new AppError('BAD_FOLDER');
+    this.applyChoices({ filesFolders: folders });
+    if (company === this.config.company) await this.stopFiles();
+    return { ok: true };
+  }
+
+  /**
    * Stores changed user choices and reflects them in the view.
    *
    * Call: `this.applyChoices({ workFolder })` or `({ company })`.
@@ -1730,7 +1766,7 @@ export class Controller {
    * Throws: `AppError('BAD_CHOICE')` if validation still fails.
    */
   private applyChoices(change: Partial<UserChoices>): void {
-    const check = saveChoices(this.ports.store, { company: this.config.company, workFolder: this.config.workFolder, ...change }, this.builtIn);
+    const check = saveChoices(this.ports.store, { company: this.config.company, workFolder: this.config.workFolder, filesFolders: this.config.filesFolders, ...change }, this.builtIn);
     if (!check.ok) throw new AppError('BAD_CHOICE');
     this.config = check.config;
     this.update({ workFolder: check.config.workFolder });

@@ -148,7 +148,7 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   złośliwą wartością na bramce innego konta AWS; prawdziwym punktem zaufania
   jest SSM i rola, która może go zapisać. Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
 - **Folder plików ustala CogniFly** (Michał, 2026-11-19): `root` =
-  `<folder pracy z Ustawień>/Pliki/<firma>` (od 2026-12-05 osobny na firmę:
+  `<folder pracy z Ustawień>/Pliki/<firma>` (od 2026-12-05 osobny na firmę, domyślnie w tym miejscu, a w Ustawieniach → „Pliki firm” można wskazać inny folder (zapis `filesFolders` w ustawieniach aplikacji; „Domyślny” wraca do `Pliki/<firma>`); osobny na firmę:
   firmy nie dzielą plików ani stanu synchronizacji; Ustawienia → „Pliki firm”
   pokazują serwer i folder każdej firmy), np. `~/Documents/CogniFlyWorkspace/Pliki/pilot/
   wspolne/…`. Bez folderu pracy demon nie startuje; zmiana folderu pracy

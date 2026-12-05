@@ -44,17 +44,22 @@ describe('fileRows', () => {
   const m = (firma: string, heartwood?: unknown) => ({ firma, osoba: 'x', tryb: 'cdc' as const, ...(heartwood ? { heartwood: heartwood as never } : {}) });
 
   it('lists_every_company_with_its_server_host_and_its_own_local_folder_sorted_by_name', () => {
-    expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1', '/Users/m/Praca')).toEqual([
-      { firma: 'alfa', server: null, folder: '/Users/m/Praca/Pliki/alfa' },
-      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/zeta' },
+    expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1', '/Users/m/Praca', {})).toEqual([
+      { firma: 'alfa', server: null, folder: '/Users/m/Praca/Pliki/alfa', custom: false },
+      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/zeta', custom: false },
     ]);
   });
 
   it('an_untrusted_address_shows_no_server', () => {
-    expect(fileRows([m('a', { ...OK, url: 'https://evil.example.com' })], 'eu-central-1', '/w')[0]!.server).toBeNull();
+    expect(fileRows([m('a', { ...OK, url: 'https://evil.example.com' })], 'eu-central-1', '/w', {})[0]!.server).toBeNull();
   });
 
   it('without_a_work_folder_there_is_no_folder', () => {
-    expect(fileRows([m('a', OK)], 'eu-central-1', '')[0]!.folder).toBeNull();
+    expect(fileRows([m('a', OK)], 'eu-central-1', '', {})[0]!.folder).toBeNull();
+  });
+
+  it('a_company_with_a_folder_of_its_own_shows_it_and_says_so', () => {
+    const rows = fileRows([m('a', OK), m('b', OK)], 'eu-central-1', '/w', { b: '/Volumes/Dane/b' });
+    expect(rows.map((r) => [r.firma, r.folder, r.custom])).toEqual([['a', '/w/Pliki/a', false], ['b', '/Volumes/Dane/b', true]]);
   });
 });

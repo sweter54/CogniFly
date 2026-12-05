@@ -76,10 +76,12 @@ export interface Methods {
     result: {
       email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
       /** Per company: its file server (host) and its own local folder. */
-      files: { firma: string; server: string | null; folder: string | null }[];
+      files: { firma: string; server: string | null; folder: string | null; custom: boolean }[];
     };
   };
   'config.setCompany': { params: { company: string }; result: { ok: true } };
+  /** Chooses the folder of a company's files (`path` null = back to the default under the work folder). */
+  'config.setFilesFolder': { params: { company: string; path: string | null }; result: { ok: true } };
   /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
   'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };

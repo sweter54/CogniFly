@@ -6,7 +6,7 @@
 // SSM parameter and the role that may write it).
 import type { FileServer } from '@cognifly/wspolne/api';
 import type { Membership } from './api.js';
-import { heartwoodRoot } from './heartwood.js';
+import { companyRoot } from './heartwood.js';
 
 /** Host pattern of one API Gateway in a region (no port, no extra labels). */
 function gatewayHost(region: string): RegExp {
@@ -55,26 +55,29 @@ export interface FileRow {
   firma: string;
   /** Host of the company's file server, `null` when it has none the app trusts. */
   server: string | null;
-  /** The company's own local folder, `null` until a work folder is chosen. */
+  /** The company's local folder, `null` until a work folder is chosen. */
   folder: string | null;
+  /** The person chose this folder (it is not the default under the work folder). */
+  custom: boolean;
 }
 
 /**
  * What each company's files are: its server and its local folder.
  *
- * Call: `fileRows(me.companies, config.region, config.workFolder)`.
- * Expects: the person's companies from `GET /ja`, the build region and
- * the work folder (`''` = none).
+ * Call: `fileRows(me.companies, config.region, config.workFolder, config.filesFolders)`.
+ * Expects: the person's companies from `GET /ja`, the build region, the
+ * work folder (`''` = none) and the folders chosen per company.
  * Output: one row per company sorted by name; the server is the host
  * of the trusted address (`fileServerFor`), the folder is the company's
- * root (`heartwoodRoot`).
+ * root (`companyRoot`) and `custom` tells it was chosen by the person.
  */
-export function fileRows(companies: readonly Membership[], region: string, workFolder: string): FileRow[] {
+export function fileRows(companies: readonly Membership[], region: string, workFolder: string, folders: Readonly<Record<string, string>>): FileRow[] {
   return [...companies]
     .sort((a, b) => a.firma.localeCompare(b.firma))
     .map((m) => ({
       firma: m.firma,
       server: ((s) => (s ? new URL(s.url).host : null))(fileServerFor(m.heartwood, region)),
-      folder: heartwoodRoot(workFolder, m.firma) || null,
+      folder: companyRoot(workFolder, m.firma, folders) || null,
+      custom: Object.hasOwn(folders, m.firma),
     }));
 }

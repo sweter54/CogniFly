@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, companyRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -178,6 +178,24 @@ describe('heartwoodRoot', () => {
   it('has no root without a work folder or without a company', () => {
     expect(heartwoodRoot('', 'pilot')).toBe('');
     expect(heartwoodRoot('/Users/m/Praca', '')).toBe('');
+  });
+});
+
+describe('companyRoot', () => {
+  it('uses_the_folder_chosen_for_the_company_else_the_default_under_the_work_folder', () => {
+    const folders = { 'pilot-bearly': '/Volumes/Dane/bearly' };
+    expect(companyRoot('/Users/m/Praca', 'pilot-bearly', folders)).toBe('/Volumes/Dane/bearly');
+    expect(companyRoot('/Users/m/Praca', 'pilot', folders)).toBe('/Users/m/Praca/Pliki/pilot');
+  });
+
+  it('a_chosen_folder_loses_its_trailing_slash_and_nothing_chosen_without_a_company_is_empty', () => {
+    expect(companyRoot('/w', 'a', { a: '/x/y/' })).toBe('/x/y');
+    expect(companyRoot('/w', '', { '': '/x' })).toBe('');
+    expect(companyRoot('', 'a', {})).toBe('');
+  });
+
+  it('a_company_with_its_own_folder_needs_no_work_folder_for_the_path_itself', () => {
+    expect(companyRoot('', 'a', { a: '/x' })).toBe('/x');
   });
 });
 

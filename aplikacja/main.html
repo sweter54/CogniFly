@@ -220,14 +220,15 @@
           <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
         </div>
         <h2>Pliki firm</h2>
-        <p class="hint">Każda firma ma własny serwer plików i własny folder w folderze pracy; firmy nie dzielą plików ani stanu synchronizacji.</p>
+        <p class="hint">Każda firma ma własny serwer plików i własny folder na tym komputerze. Domyślnie leży w folderze pracy, ale możesz wskazać inny.</p>
         <ul id="files-companies" class="files-companies"></ul>
-        <div class="bar section-bar"><h2 id="sync-title">Kopie plików na tym komputerze</h2></div>
-        <p class="hint" id="sync-hint">Wybierz, które działy (przestrzenie) plików firmy kopiować do folderu na dysku. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
-        <p id="sync-note" class="muted" hidden></p>
-        <ul id="sync-spaces" class="rows"></ul>
-        <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
-        <form id="space-form" class="card" novalidate hidden>
+        <details id="sync-details" class="sync-details">
+          <summary id="sync-title">Wybrane przestrzenie</summary>
+          <p class="hint" id="sync-hint">Zaawansowane. Które działy (przestrzenie) plików aktywnej firmy są kopiowane do jej folderu. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
+          <p id="sync-note" class="muted" hidden></p>
+          <ul id="sync-spaces" class="rows"></ul>
+          <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
+          <form id="space-form" class="card" novalidate hidden>
           <label>Przestrzeń (np. ws:nazwa) <input name="space" spellcheck="false" required /></label>
           <label>Tematy (opcjonalnie, po przecinku) <input name="topics" spellcheck="false" /></label>
           <div class="actions">
@@ -235,6 +236,7 @@
             <button type="submit">Dodaj</button>
           </div>
         </form>
+        </details>
       </section>
     </main>
     </div>

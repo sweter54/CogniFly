@@ -621,7 +621,7 @@ describe('Controller', () => {
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
       email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', heartwood: hwOf('acme') }],
-      files: [{ firma: 'acme', server: 'acme.execute-api.eu-central-1.amazonaws.com', folder: null }],
+      files: [{ firma: 'acme', server: 'acme.execute-api.eu-central-1.amazonaws.com', folder: null, custom: false }],
     });
   });
 
@@ -631,8 +631,8 @@ describe('Controller', () => {
     state.noFileServer.add('acme');
     await c.start();
     expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([
-      { firma: 'acme', server: null, folder: '/Users/m/Praca/Pliki/acme' },
-      { firma: 'pilot', server: 'pilot.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/pilot' },
+      { firma: 'acme', server: null, folder: '/Users/m/Praca/Pliki/acme', custom: false },
+      { firma: 'pilot', server: 'pilot.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/pilot', custom: false },
     ]);
   });
 
@@ -869,11 +869,63 @@ describe('Controller', () => {
       expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
+    it('config.setFilesFolder gives a company a folder of its own: stored, shown, used as the daemon root', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders).toEqual({ pilot: '/Volumes/Dane/pilot' });
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Volumes/Dane/pilot');
+      const account = await c.handlers()['account.get']!({}) as { files: { firma: string; folder: string | null; custom: boolean }[] };
+      expect(account.files.map((r) => [r.firma, r.folder, r.custom])).toEqual([
+        ['acme', '/Users/m/repo/Pliki/acme', false], ['pilot', '/Volumes/Dane/pilot', true],
+      ]);
+    });
+
+    it('config.setFilesFolder with no path goes back to the default folder', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: null });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders).toEqual({});
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('config.setFilesFolder refuses an unsafe path and a company the person is not in', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      const h = c.handlers();
+      await expect(h['config.setFilesFolder']!({ company: 'pilot', path: 'wzgledny' })).rejects.toMatchObject({ code: 'BAD_FOLDER' });
+      await expect(h['config.setFilesFolder']!({ company: 'pilot', path: '/a/../etc' })).rejects.toMatchObject({ code: 'BAD_FOLDER' });
+      await expect(h['config.setFilesFolder']!({ company: 'obca', path: '/Volumes/x' })).rejects.toMatchObject({ code: 'BAD_COMPANY' });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders ?? {}).toEqual({});
+    });
+
+    it('a folder chosen for another company does not restart the daemon of the active one', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      await c.start();
+      const before = vi.mocked(ports.heartwood.start).mock.calls.length;
+      await c.handlers()['config.setFilesFolder']!({ company: 'acme', path: '/Volumes/Dane/acme' });
+      await c.poll();
+      expect(vi.mocked(ports.heartwood.start).mock.calls.length).toBe(before);
+    });
+
     it('files.revealRoot opens the folder of the active company in Finder', async () => {
       const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       expect(await c.handlers()['files.revealRoot']!({})).toEqual({ ok: true });
       expect(ports.revealFolder).toHaveBeenCalledWith('/Users/m/repo/Pliki/pilot');
+    });
+
+    it('files.revealRoot opens the folder chosen for the company', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      await c.handlers()['files.revealRoot']!({});
+      expect(ports.revealFolder).toHaveBeenCalledWith('/Volumes/Dane/pilot');
     });
 
     it('files.revealRoot without a work folder says there is no folder and opens nothing', async () => {
