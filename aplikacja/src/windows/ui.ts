@@ -7,7 +7,7 @@ import { ACTION_ICONS, type IconName } from '../logic/action-icons.js';
 import { fileErrorText, splitLabel } from '../logic/files-view.js';
 import { onRender, requestHighlight, type Highlight } from '../logic/highlight.js';
 import { rpcClient, RpcError } from '../logic/rpc.js';
-import { shortPath } from '../logic/text.js';
+import { NAME_CHARS, shortName, shortPath } from '../logic/text.js';
 import type { Method, Methods } from './protocol.js';
 import { currentLabel, tauriBus } from './tauri-bus.js';
 
@@ -300,7 +300,8 @@ export function pathEl<K extends keyof HTMLElementTagNameMap>(tag: K, path: stri
  *
  * Call: `fileCell('w1/Oferty/umowa.docx')`.
  * Expects: a file label (data from the daemon: shown via `textContent`).
- * Output: `<span class="file">` with the name (wraps, never cut), the
+ * Output: `<span class="file">` with the name (cut in the middle past 50
+ * characters, the extension kept), the
  * folder and a note such as "cały folder" in a muted line; the full
  * label is the tooltip.
  */
@@ -308,7 +309,7 @@ export function fileCell(label: string): HTMLSpanElement {
   const { name, dir, note } = splitLabel(label);
   const cell = el('span', '', 'file');
   cell.title = label;
-  cell.append(el('strong', name, 'file-name'));
+  cell.append(el('strong', shortName(name, NAME_CHARS), 'file-name'));
   const where = [dir, note].filter((t) => t !== '').join(' · ');
   if (where) cell.append(el('span', where, 'file-dir'));
   return cell;

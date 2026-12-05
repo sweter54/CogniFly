@@ -136,12 +136,17 @@ describe('treeWriter', () => {
 describe('nodeTitle', () => {
   it('tells_who_and_when_for_the_lock_and_the_change_on_separate_lines', () => {
     const t = taskFilesTree(model([lock('a.txt', { who: 'michal', when: '5.12.2026, 11:00' })], [change('a.txt', { kindText: 'zmiana', who: 'ania', when: '4.12.2026, 10:00', count: 2 })]));
-    expect(nodeTitle(t[0]!.children[0]!)).toBe('Zablokował michal, 5.12.2026, 11:00\nzmiana: ania, 4.12.2026, 10:00 (2 zapisy)');
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('a.txt\nZablokował michal, 5.12.2026, 11:00\nzmiana: ania, 4.12.2026, 10:00 (2 zapisy)');
   });
 
-  it('a_folder_lock_says_the_whole_folder_and_a_plain_node_has_no_title', () => {
+  it('the_first_line_is_the_full_path_so_a_shortened_name_can_be_read_in_full', () => {
+    const t = taskFilesTree(model([], [change('Oferty/2026/Oferta_klient_ABC_wersja_koncowa_po_uwagach_dzialu_prawnego.docx')]));
+    expect(nodeTitle(t[0]!.children[0]!.children[0]!.children[0]!).split('\n')[0]).toBe('Oferty/2026/Oferta_klient_ABC_wersja_koncowa_po_uwagach_dzialu_prawnego.docx');
+  });
+
+  it('a_folder_lock_says_the_whole_folder_and_a_space_has_no_title', () => {
     const t = taskFilesTree(model([lock('Umowy', { folder: true, who: 'michal', when: 'wczoraj' })]));
-    expect(nodeTitle(t[0]!.children[0]!)).toBe('Zablokował michal, wczoraj (cały folder)');
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/\nZablokował michal, wczoraj (cały folder)');
     expect(nodeTitle(t[0]!)).toBe('');
   });
 });

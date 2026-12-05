@@ -250,8 +250,8 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 
 /* One layout for every file row (task Pliki tab, Pliki screen): name left, actions right, facts below. */
 .file { display: grid; gap: 1px; min-width: 0; }
-.file-name { overflow-wrap: anywhere; }
-.file-dir { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.file-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.file-dir { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rows li.file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: start; }
 .rows li.file-row > :first-child { grid-column: 1; grid-row: 1; }
 .rows li.file-row > .row-actions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
@@ -278,7 +278,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .node-row { position: relative; display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 8px; padding: 2px 4px; min-width: 0; font-size: 13px; }
 .node-row > * { flex: none; }
 .node-row > .file-name, .node-row > .node-toggle { flex: 0 1 auto; min-width: 0; }
-.node-row .file-name { font-weight: 400; overflow-wrap: anywhere; }
+.node-row .file-name { font-weight: 400; }
 .node[data-kind="folder"] > .node-row .file-name, .node[data-kind="space"] > .node-row .file-name { font-weight: 600; }
 .node-row[data-depth="1"] { padding-left: 18px; }
 .node-row[data-depth="2"] { padding-left: 32px; }
@@ -286,7 +286,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .node-row[data-depth="4"] { padding-left: 60px; }
 .node-row[data-depth="5"] { padding-left: 74px; }
 .node-row[data-depth="6"] { padding-left: 88px; }
-.node-toggle { flex: 0 1 auto; background: none; border: 0; padding: 0; display: inline-flex; gap: 6px; align-items: baseline; color: inherit; text-align: left; font: inherit; }
+.node-toggle { flex: 0 1 auto; min-width: 0; overflow: hidden; background: none; border: 0; padding: 0; display: inline-flex; gap: 6px; align-items: baseline; color: inherit; text-align: left; font: inherit; }
 .node-toggle .caret { color: var(--muted); width: 1em; }
 .node-mark { font-size: 11px; opacity: .85; }
 .node-note { color: var(--muted); font-size: 12px; }

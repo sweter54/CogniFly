@@ -184,10 +184,13 @@ export function treeWriter(m: TaskFilesModel): string {
  *
  * Call: `nodeTitle(node)`.
  * Expects: a node.
- * Output: lines joined by `\n`; `''` for a node with neither lock nor change.
+ * Output: lines joined by `\n`: the full path (a folder ends in `/`; the
+ * name on screen may be shortened), then who locked and who changed it;
+ * `''` for a space without a lock.
  */
 export function nodeTitle(n: FileNode): string {
   return [
+    n.path === '' ? '' : `${n.path}${n.kind === 'folder' ? '/' : ''}`,
     n.lock ? `Zablokował ${n.lock.who}, ${n.lock.when}${n.lock.folder ? ' (cały folder)' : ''}` : '',
     n.change ? `${n.change.kindText}: ${n.change.who}, ${n.change.when} (${versionsLabel(n.change.count)})` : '',
   ].filter((t) => t !== '').join('\n');

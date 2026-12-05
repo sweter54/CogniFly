@@ -3,6 +3,7 @@
 // daemon: they are data and go into the page via textContent only.
 import { fileErrorText, taskFilesModel, versionLine, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
+import { NAME_CHARS, shortName } from '../../logic/text.js';
 import { displayTree, nodeTitle, startCollapsed, treeSummary, treeWriter, type FileNode } from '../../logic/task-files-tree.js';
 import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
 
@@ -181,7 +182,7 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
     const key = JSON.stringify([taskId, n.space, n.path]);
     const list = el('ul', '', 'versions');
     const count = n.change?.count ?? 0;
-    const name = el('strong', n.name, 'file-name');
+    const name = el('strong', shortName(n.name, NAME_CHARS), 'file-name');
     rowEl.append(marker(n), name);
     if (n.change && count > 1) {
       list.append(...n.change.versions.map((v) => el('li', versionLine(v))));
@@ -208,7 +209,7 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
   li.setAttribute('aria-expanded', String(!isClosed));
   const toggle = button('', 'node-toggle');
   toggle.setAttribute('aria-expanded', String(!isClosed));
-  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', n.kind === 'folder' ? `${n.name}/` : n.name, 'file-name'));
+  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', shortName(n.kind === 'folder' ? `${n.name}/` : n.name, NAME_CHARS), 'file-name'));
   toggle.addEventListener('click', () => {
     const now = closed.get(taskId) ?? new Set<string>();
     if (now.has(n.key)) now.delete(n.key);
