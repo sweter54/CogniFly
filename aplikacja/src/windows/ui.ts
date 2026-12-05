@@ -315,6 +315,33 @@ export function fileCell(label: string): HTMLSpanElement {
 }
 
 /**
+ * Builds one row of a file list in the shared layout.
+ *
+ * Call: `fileRow(fileCell(label), ['2 kopie', 'michal · wczoraj'], [downloadButton])`.
+ * Expects: the node that names the item, muted facts (text or nodes)
+ * for the line below it, the action buttons, and optional extra
+ * nodes that take the full width (a version list).
+ * Output: the `<li class="file-row">`: the name at the left, the actions
+ * in one group at the right of the first line, the facts below.
+ */
+export function fileRow(name: Node, meta: (Node | string)[] = [], actions: Node[] = [], extra: Node[] = []): HTMLLIElement {
+  const li = row(name);
+  li.className = 'file-row';
+  if (actions.length) {
+    const group = el('span', '', 'row-actions');
+    group.append(...actions);
+    li.append(group);
+  }
+  if (meta.length) {
+    const facts = el('span', '', 'file-meta');
+    facts.append(...meta);
+    li.append(facts);
+  }
+  li.append(...extra);
+  return li;
+}
+
+/**
  * Builds a button that is not a form submit.
  *
  * Call: `button('Zwolnij', 'secondary')`.

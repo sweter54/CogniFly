@@ -3,7 +3,7 @@
 // they are data and go into the page via textContent only.
 import { fileErrorText, taskFilesModel, versionLine, versionsLabel, type ChangeRow, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
-import { button, DAEMON_WAIT_MS, el, fileCell, PICKER_WAIT_MS, row, runFileAction, type Call, type Said } from '../ui.js';
+import { button, DAEMON_WAIT_MS, el, fileCell, fileRow, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
 
 /** How often an open section reads the task's files again. */
 const REFRESH_MS = 15_000;
@@ -116,18 +116,16 @@ function act(b: HTMLButtonElement, call: Call, taskId: string, action: () => Pro
  * Output: the `<li>`.
  */
 function lockRow(call: Call, taskId: string, l: LockRow, canEdit: boolean): HTMLLIElement {
-  const li = row(fileCell(l.label));
-  li.className = 'file-row';
+  const actions: HTMLButtonElement[] = [];
   if (canEdit) {
     const release = button('Zwolnij', 'secondary');
     release.addEventListener('click', () => void act(release, call, taskId, async () => {
       const { paths } = await call('task.releaseFiles', { id: taskId, space: l.space, path: l.path }, DAEMON_WAIT_MS);
       return { text: `Zwolniono pliki: ${paths.length}.`, kind: 'ok' };
     }));
-    li.append(release);
+    actions.push(release);
   }
-  li.append(el('span', `${l.who} · ${l.when}`, 'file-meta'));
-  return li;
+  return fileRow(fileCell(l.label), [`${l.who} · ${l.when}`], actions);
 }
 
 /**
@@ -156,11 +154,7 @@ function changeRow(call: Call, taskId: string, c: ChangeRow): HTMLLIElement {
     if (list.hidden) openVersions.delete(key);
     else openVersions.add(key);
   });
-  const meta = el('span', '', 'file-meta');
-  meta.append(`${c.who} · ${c.when}`, toggle, el('span', '', 'spacer'), download);
-  const li = row(fileCell(c.label), el('span', c.kindText, 'state'), meta, list);
-  li.className = 'file-row';
-  return li;
+  return fileRow(fileCell(c.label), [`${c.kindText} · ${c.who} · ${c.when}`, toggle], [download], [list]);
 }
 
 /**

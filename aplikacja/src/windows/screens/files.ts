@@ -10,7 +10,7 @@ import type { FilesView, HwIssue, HwSkipped, HwVersion } from '../../logic/heart
 import { RpcError } from '../../logic/rpc.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
+  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, fileRow, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
   type Call, type Said,
 } from '../ui.js';
 import { mountTree } from './files-tree.js';
@@ -81,7 +81,7 @@ async function unselect(call: Call, button: HTMLButtonElement, space: string): P
 function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
   const unsel = button('Odznacz', 'secondary');
   unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
-  return row(pathEl('strong', space.folder), el('span', space.label, 'muted'), el('span', spaceStatusText(space), 'state'), unsel);
+  return fileRow(el('strong', space.folder, 'file-name'), [`${space.label} · ${spaceStatusText(space)}`], [unsel]);
 }
 
 /**
@@ -90,7 +90,7 @@ function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
  * Output: path, reason and "Przenieś do zadania…".
  */
 function untrackedRow(ctx: ListContext, u: UntrackedRow): HTMLLIElement {
-  return row(fileCell(u.label), el('span', u.reasonText, 'muted'), adoptButton(ctx, u));
+  return fileRow(fileCell(u.label), [u.reasonText], [adoptButton(ctx, u)]);
 }
 
 /**
@@ -155,16 +155,14 @@ async function adopt(ctx: ListContext, pick: HTMLSelectElement, move: HTMLButton
  * `data-key` holds its `conflictKey` (tray highlight).
  */
 function conflictRow(ctx: ListContext, c: ConflictRow): HTMLLIElement {
-  const li = row(fileCell(c.label), el('span', c.countText, 'state'));
-  li.dataset.key = conflictKey(c.space, c.path);
-  if (c.copyPath) li.append(showCopyButton(ctx.call, c.copyPath));
   const done = button('Oznacz jako rozwiązane', 'secondary');
   armed(done, RESOLVE_QUESTION, () => runFileAction(done, async () => {
     await ctx.call('files.resolve', { space: c.space, path: c.path }, DAEMON_WAIT_MS);
     ctx.changed();
     return { text: 'Oznaczono jako rozwiązane.', kind: 'ok' };
   }));
-  li.append(done);
+  const li = fileRow(fileCell(c.label), [c.countText], [...(c.copyPath ? [showCopyButton(ctx.call, c.copyPath)] : []), done]);
+  li.dataset.key = conflictKey(c.space, c.path);
   return li;
 }
 
@@ -188,10 +186,8 @@ function showCopyButton(call: Call, copyPath: string): HTMLButtonElement {
  * Output: path, reason and the suggested name (or the hint).
  */
 function skippedRow(s: HwSkipped): HTMLLIElement {
-  const li = row(pathEl('strong', s.path), el('span', s.reasonText));
   const tip = s.suggestion ? `Propozycja: ${s.suggestion}` : s.hint;
-  if (tip) li.append(el('span', tip, 'muted'));
-  return li;
+  return fileRow(fileCell(s.path), [s.reasonText, ...(tip ? [tip] : [])]);
 }
 
 /**

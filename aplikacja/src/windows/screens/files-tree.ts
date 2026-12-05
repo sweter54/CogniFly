@@ -6,7 +6,7 @@ import {
 } from '../../logic/files-view.js';
 import type { FilesView, HwBrowse } from '../../logic/heartwood.js';
 import type { InboxView, Methods } from '../protocol.js';
-import { button, byId, DAEMON_WAIT_MS, el, messageFor, pathEl, row, runFileAction, setPath, setStatus, type Call } from '../ui.js';
+import { button, byId, DAEMON_WAIT_MS, el, fileRow, messageFor, pathEl, runFileAction, setPath, setStatus, type Call } from '../ui.js';
 
 /** Handle returned by `mountTree`. */
 export interface SpaceTree {
@@ -149,21 +149,20 @@ export function mountTree(call: Call, showHistory: ShowHistory): SpaceTree {
    * Output: the `<li>`; a folder name opens the folder.
    */
   function treeRow(r: TreeRow, b: HwBrowse): HTMLLIElement {
-    const name = r.folder ? button('', 'link') : pathEl('strong', r.name);
+    const name = r.folder ? button('', 'link folder-link') : el('strong', r.name, 'file-name');
+    if (!r.folder) name.title = r.name;
     if (r.folder) {
       setPath(name, `${r.name}/`);
       name.addEventListener('click', () => open(b.space, r.path));
     }
-    const li = row(name, el('span', r.stateText, 'state'));
-    if (r.taskLink) li.append(taskLinkButton(r.taskLink));
-    li.append(el('span', '', 'spacer'));
+    const actions: HTMLButtonElement[] = [];
     for (const a of r.actions) {
-      if (a === 'lock') li.append(lockButton(r, b));
-      if (a === 'requestRelease') li.append(requestButton(r, b));
-      if (a === 'history') li.append(historyButton(r, b));
-      if (a === 'open' && r.folder) li.append(revealButton(b.space, r.path));
+      if (a === 'lock') actions.push(lockButton(r, b));
+      if (a === 'requestRelease') actions.push(requestButton(r, b));
+      if (a === 'history') actions.push(historyButton(r, b));
+      if (a === 'open' && r.folder) actions.push(revealButton(b.space, r.path));
     }
-    return li;
+    return fileRow(name, [r.stateText, ...(r.taskLink ? [taskLinkButton(r.taskLink)] : [])], actions);
   }
 
   /**

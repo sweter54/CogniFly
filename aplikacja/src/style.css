@@ -253,16 +253,21 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .files-companies .files-line { font-size: .85rem; overflow-wrap: anywhere; min-width: 0; }
 .files-companies .files-line code { font-size: inherit; }
 
-/* A file named by its name first, its folder below (task Pliki tab and Pliki screen). */
+/* One layout for every file row (task Pliki tab, Pliki screen): name left, actions right, facts below. */
 .file { display: grid; gap: 1px; min-width: 0; }
 .file-name { overflow-wrap: anywhere; }
 .file-dir { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.rows li > .file { flex: 1 1 12rem; }
 .rows li.file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: start; }
-.rows li.file-row > .state, .rows li.file-row > button { grid-column: 2; grid-row: 1; justify-self: end; }
+.rows li.file-row > :first-child { grid-column: 1; grid-row: 1; }
+.rows li.file-row > .row-actions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .rows li.file-row > .file-meta, .rows li.file-row > .versions { grid-column: 1 / -1; }
-.file-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); font-size: 12px; min-width: 0; }
-.file-meta button { margin-left: 0; }
+.file-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.row-actions button, .file-meta button { margin-left: 0 !important; }
+.file-row button.folder-link { font-size: 13px; font-weight: 600; text-align: left; }
+@media (max-width: 560px) {
+  .rows li.file-row { grid-template-columns: minmax(0, 1fr); }
+  .rows li.file-row > .row-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
+}
 .task-files .actions.start { margin: 0 0 6px; }
 .task-files .actions.start button { padding: 4px 12px; font-size: 13px; }
 .task-files h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 6px; }
