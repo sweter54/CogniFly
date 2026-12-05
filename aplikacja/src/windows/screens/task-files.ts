@@ -1,19 +1,22 @@
-// "Pliki zadania" under a task of the inbox: locks and changed files
-// of the task's Heartwood work. Paths and names come from the daemon:
-// they are data and go into the page via textContent only.
-import { fileErrorText, taskFilesModel, versionLine, versionsLabel, type ChangeRow, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
+// "Pliki" of a task card: locks and changed files of the task's Heartwood
+// work as one tree (space → folders → files). Paths and names come from the
+// daemon: they are data and go into the page via textContent only.
+import { fileErrorText, taskFilesModel, versionLine, versionsLabel, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
-import { button, DAEMON_WAIT_MS, el, fileCell, fileRow, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
+import { startCollapsed, taskFilesTree, treeSummary, type FileNode } from '../../logic/task-files-tree.js';
+import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
 
 /** How often an open section reads the task's files again. */
 const REFRESH_MS = 15_000;
 
-/** Tasks whose Pliki tab is shown (kept across redraws of the list). */
+/** Tasks whose card is shown (kept across redraws of the list). */
 const openTasks = new Set<string>();
 /** Last drawn model per task (a redraw shows it at once). */
 const shown = new Map<string, TaskFilesModel>();
 /** Files whose version list is open: `[task, space, path]` JSON. */
 const openVersions = new Set<string>();
+/** Folders the person closed (or that start closed): node keys per task. */
+const closed = new Map<string, Set<string>>();
 /** Number of the newest `task.files` request per task. */
 const requests = new Map<string, number>();
 /** Tasks whose newest `task.files` request has not answered yet. */
@@ -111,68 +114,156 @@ function act(b: HTMLButtonElement, call: Call, taskId: string, action: () => Pro
 }
 
 /**
- * One lock row; the writer gets "Zwolnij".
- * Call: `lockRow(call, id, lock, canEdit)`. Expects: a model row.
- * Output: the `<li>`.
+ * "Zwolnij" of a lock.
+ * Call: `releaseButton(call, id, lock)`. Expects: a lock row of the writer.
+ * Output: the button; it releases that lock and reads the files again.
  */
-function lockRow(call: Call, taskId: string, l: LockRow, canEdit: boolean): HTMLLIElement {
-  const actions: HTMLButtonElement[] = [];
-  if (canEdit) {
-    const release = button('Zwolnij', 'secondary');
-    release.addEventListener('click', () => void act(release, call, taskId, async () => {
-      const { paths } = await call('task.releaseFiles', { id: taskId, space: l.space, path: l.path }, DAEMON_WAIT_MS);
-      return { text: `Zwolniono pliki: ${paths.length}.`, kind: 'ok' };
-    }));
-    actions.push(release);
-  }
-  return fileRow(fileCell(l.label), [`${l.who} · ${l.when}`], actions);
+function releaseButton(call: Call, taskId: string, l: LockRow): HTMLButtonElement {
+  const release = button('Zwolnij', 'secondary');
+  release.addEventListener('click', () => void act(release, call, taskId, async () => {
+    const { paths } = await call('task.releaseFiles', { id: taskId, space: l.space, path: l.path }, DAEMON_WAIT_MS);
+    return { text: `Zwolniono pliki: ${paths.length}.`, kind: 'ok' };
+  }));
+  return release;
 }
 
 /**
- * One changed file with "Pobierz" and its version list.
- *
- * Call: `changeRow(call, id, change)`. Expects: a model row.
- * Output: the `<li>`; "Pobierz" saves a copy of the newest
- * version; "<n> zapisów" opens the list (kept across redraws).
+ * "Pobierz" of a changed file.
+ * Call: `downloadButton(call, node)`. Expects: a node with a change.
+ * Output: the button (hidden when no version has content); it saves a
+ * copy of the newest version.
  */
-function changeRow(call: Call, taskId: string, c: ChangeRow): HTMLLIElement {
-  const key = JSON.stringify([taskId, c.space, c.path]);
+function downloadButton(call: Call, n: FileNode): HTMLButtonElement {
+  const seq = n.change?.downloadSeq ?? null;
   const download = button('Pobierz', 'secondary');
-  const seq = c.downloadSeq;
   download.hidden = seq === null;
   download.addEventListener('click', () => void runFileAction(download, async () => {
     if (seq === null) return { text: '', kind: 'ok' };
-    const { copy } = await call('files.download', { space: c.space, path: c.path, version: seq }, DAEMON_WAIT_MS);
+    const { copy } = await call('files.download', { space: n.space, path: n.path, version: seq }, DAEMON_WAIT_MS);
     return { text: `Zapisano kopię: ${copy}`, kind: 'ok' };
   }));
-  const toggle = button(versionsLabel(c.count), 'link');
-  const list = el('ul', '', 'versions');
-  list.append(...c.versions.map((v) => el('li', versionLine(v))));
-  list.hidden = !openVersions.has(key);
+  return download;
+}
+
+/**
+ * Marker of a node's state.
+ * Call: `marker(node)`. Expects: a node.
+ * Output: a span with 🔒 (locked), ✎ (changed) or both, and a tooltip.
+ */
+function marker(n: FileNode): HTMLElement {
+  const names = [n.lock ? 'zablokowany' : '', n.change ? 'zmieniony' : ''].filter((t) => t !== '');
+  const m = el('span', `${n.lock ? '🔒' : ''}${n.change ? '✎' : ''}`, 'node-mark');
+  m.title = names.join(', ');
+  m.setAttribute('aria-label', names.join(', '));
+  return m;
+}
+
+/**
+ * Facts of a node: who locked it, who changed it and when.
+ * Call: `facts(node, versionsToggle)`. Expects: a node.
+ * Output: the muted line; a folder lock says "cały folder".
+ */
+function facts(n: FileNode, toggle: HTMLElement | null): HTMLElement {
+  const line = el('span', '', 'node-meta');
+  const parts = [
+    n.lock ? `${n.lock.who} · ${n.lock.when}${n.lock.folder ? ' · cały folder' : ''}` : '',
+    n.change ? `${n.change.kindText} · ${n.change.who} · ${n.change.when}` : '',
+  ].filter((t) => t !== '');
+  line.append(parts.join(' — '));
+  if (toggle) line.append(toggle);
+  return line;
+}
+
+/**
+ * One node of the tree with its children.
+ *
+ * Call: `nodeItem(call, id, node, depth, canEdit, redraw)`.
+ * Expects: a node of `taskFilesTree`; `redraw` draws the tree again.
+ * Output: the `<li role="treeitem">`: a space or folder is a toggle button
+ * (name, lock facts, "Zwolnij"), a file is name + marker + facts + "Pobierz"
+ * and "Zwolnij" and its version list; children are drawn unless closed.
+ */
+function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdit: boolean, redraw: () => void): HTMLLIElement {
+  const li = el('li', '', 'node');
+  li.setAttribute('role', 'treeitem');
+  li.dataset.kind = n.kind;
+  const rowEl = el('div', '', 'node-row');
+  rowEl.dataset.depth = String(Math.min(depth, 6));
+  const actions = el('span', '', 'row-actions');
+  if (n.kind === 'file') {
+    const key = JSON.stringify([taskId, n.space, n.path]);
+    const list = el('ul', '', 'versions');
+    let toggle: HTMLElement | null = null;
+    if (n.change) {
+      list.append(...n.change.versions.map((v) => el('li', versionLine(v))));
+      list.hidden = !openVersions.has(key);
+      toggle = button(versionsLabel(n.change.count), 'link');
+      toggle.addEventListener('click', () => {
+        list.hidden = !list.hidden;
+        if (list.hidden) openVersions.delete(key);
+        else openVersions.add(key);
+      });
+    } else {
+      list.hidden = true;
+    }
+    const name = el('strong', n.name, 'file-name');
+    name.title = n.path;
+    rowEl.append(marker(n), name);
+    if (n.change) actions.append(downloadButton(call, n));
+    if (n.lock && canEdit) actions.append(releaseButton(call, taskId, n.lock));
+    rowEl.append(actions, facts(n, toggle));
+    li.append(rowEl, list);
+    return li;
+  }
+  const set = closed.get(taskId) ?? new Set<string>();
+  const isClosed = set.has(n.key);
+  li.setAttribute('aria-expanded', String(!isClosed));
+  const toggle = button('', 'node-toggle');
+  toggle.setAttribute('aria-expanded', String(!isClosed));
+  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', n.kind === 'folder' ? `${n.name}/` : n.name, 'file-name'));
   toggle.addEventListener('click', () => {
-    list.hidden = !list.hidden;
-    if (list.hidden) openVersions.delete(key);
-    else openVersions.add(key);
+    const now = closed.get(taskId) ?? new Set<string>();
+    if (now.has(n.key)) now.delete(n.key);
+    else now.add(n.key);
+    closed.set(taskId, now);
+    redraw();
   });
-  return fileRow(fileCell(c.label), [`${c.kindText} · ${c.who} · ${c.when}`, toggle], [download], [list]);
+  rowEl.append(toggle);
+  if (n.lock) {
+    rowEl.append(marker(n));
+    if (canEdit) actions.append(releaseButton(call, taskId, n.lock));
+  }
+  rowEl.append(actions);
+  if (n.lock) rowEl.append(facts(n, null));
+  li.append(rowEl);
+  if (!isClosed && n.children.length) {
+    const sub = el('ul', '', 'node-children');
+    sub.setAttribute('role', 'group');
+    sub.append(...n.children.map((c) => nodeItem(call, taskId, c, depth + 1, canEdit, redraw)));
+    li.append(sub);
+  }
+  return li;
 }
 
 /**
  * Draws a model into the section of a task item.
  * Call: `draw(li, call, id, model)`. Expects: the task template.
- * Output: none.
+ * Output: none; the first non-empty model of a task decides which folders
+ * start closed (many files), later redraws keep the person's choices.
  */
 function draw(li: HTMLElement, call: Call, taskId: string, m: TaskFilesModel): void {
   part(li, '.files-error').hidden = true;
   part(li, '.files-lock').hidden = !m.canEdit;
   part(li, '.release-all').hidden = !m.canEdit || m.locks.length === 0;
-  part(li, '.file-locks').replaceChildren(...m.locks.map((l) => lockRow(call, taskId, l, m.canEdit)));
-  part(li, '.locks-empty').hidden = m.locks.length > 0;
+  part(li, '.files-summary').textContent = treeSummary(m);
+  const tree = taskFilesTree(m);
+  if (tree.length && !closed.has(taskId)) closed.set(taskId, startCollapsed(tree));
+  const redraw = (): void => draw(li, call, taskId, m);
+  part(li, '.file-tree').replaceChildren(...tree.map((n) => nodeItem(call, taskId, n, 0, m.canEdit, redraw)));
+  part(li, '.tree-empty').hidden = tree.length > 0;
   const note = part(li, '.hidden-note');
   note.hidden = m.hiddenNote === null;
   note.textContent = m.hiddenNote ?? '';
-  part(li, '.file-changes').replaceChildren(...m.changes.map((c) => changeRow(call, taskId, c)));
-  part(li, '.changes-empty').hidden = m.changes.length > 0;
   part(li, '.closed-note').hidden = !m.closed;
 }
 
@@ -195,16 +286,15 @@ function wireButtons(li: HTMLElement, call: Call, taskId: string): void {
 }
 
 /**
- * Sets up the "Pliki" tab of a task.
+ * Sets up the "Pliki" section of a task card.
  *
- * Call: `wireFiles(li, task.id, state, call, active)` for every task item.
- * Expects: the task template; the Heartwood supervisor state; whether
- * the Pliki tab is the one shown.
- * Output: none; without a running Heartwood the tab says so; while the
- * tab is shown the files are read once and again every 15 s; the last
- * data survives redraws.
+ * Call: `wireFiles(li, task.id, state, call)` for the shown task item.
+ * Expects: the task template and the Heartwood supervisor state.
+ * Output: none; without a running Heartwood the section says so; otherwise
+ * the files are read once and again every 15 s while the card is shown;
+ * the last data survives redraws.
  */
-export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call: Call, active: boolean): void {
+export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call: Call): void {
   const running = state === 'running';
   part(li, '.files-off').hidden = running;
   part(li, '.files-body').hidden = !running;
@@ -213,18 +303,17 @@ export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call:
   wireButtons(li, call, taskId);
   const last = shown.get(taskId);
   if (last) draw(li, call, taskId, last);
-  setFilesActive(call, taskId, active);
+  setFilesActive(call, taskId, true);
 }
 
 /**
- * Tells the module whether the Pliki tab of a task is shown.
+ * Tells the module whether the card of a task is shown.
  *
- * Call: `setFilesActive(call, id, true)` when the tab is opened (and
- * from `wireFiles`), `false` when another tab is.
+ * Call: `setFilesActive(call, id, true)` from `wireFiles`.
  * Expects: Heartwood running (the caller checks).
- * Output: none; showing the tab for the first time reads the files.
+ * Output: none; showing the card for the first time reads the files.
  */
-export function setFilesActive(call: Call, taskId: string, active: boolean): void {
+function setFilesActive(call: Call, taskId: string, active: boolean): void {
   if (!active) return void openTasks.delete(taskId);
   const was = openTasks.has(taskId);
   openTasks.add(taskId);

@@ -76,6 +76,8 @@ export interface LockRow {
   when: string;
   space: string;
   path: string;
+  /** The lock covers a whole folder. */
+  folder: boolean;
 }
 
 /** One changed file of "Pliki zadania" (its versions grouped). */
@@ -383,7 +385,7 @@ export function taskFilesModel(w: HwWorkFiles | null, me: string | null): TaskFi
  */
 function lockRow(l: HwWorkLock): LockRow {
   const label = `${spacePath(l.space, l.path)}${l.folder ? FOLDER_LOCK : ''}`;
-  return { label, who: l.by, when: whenText(l.at), space: l.space, path: l.path };
+  return { label, who: l.by, when: whenText(l.at), space: l.space, path: l.path, folder: l.folder };
 }
 
 /**

@@ -5,13 +5,13 @@ import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
 import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
-import { defaultTab, descriptionText, nextTab, type TaskTab } from '../../logic/task-tabs.js';
+import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
 import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
 import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
-import { setFilesActive, wireFiles } from './task-files.js';
+import { wireFiles } from './task-files.js';
 
 /** Handle returned by `mountInbox`. */
 export interface InboxScreen {
@@ -55,8 +55,8 @@ export function mountInbox(call: Call): InboxScreen {
   let selectedId: string | null = null;
   let lostId: string | null = null;
   let focus: { id: string; until: number } | null = null;
-  /** Tab the person chose in the task card; `null` = each task opens on its default tab. */
-  let chosenTab: TaskTab | null = null;
+  /** Tasks whose long description the person opened (kept across redraws). */
+  const openDescriptions = new Set<string>();
 
   /**
    * Company members (with `sub`), fetched once; names fill `names`.
@@ -150,30 +150,15 @@ export function mountInbox(call: Call): InboxScreen {
     (li.querySelector('.desc') as HTMLElement).textContent = task.title;
     const description = li.querySelector('.description') as HTMLElement;
     description.textContent = descriptionText(task); // free text from CDC: text only
-    description.classList.toggle('muted', defaultTab(task) === 'akcje'); // nothing of its own to read
+    description.classList.toggle('muted', !hasOwnDescription(task)); // nothing of its own to read
+    wireDescription(li, task);
     (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
     (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
     (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf);
     wireActions(li, task, {
       sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
-    const tab = chosenTab ?? defaultTab(task);
-    markTab(li, tab);
-    wireFiles(li, task.id, filesState, call, tab === 'pliki');
-    const pick = (t: TaskTab, focusIt = false): void => {
-      chosenTab = t;
-      markTab(li, t);
-      if (filesState === 'running') setFilesActive(call, task.id, t === 'pliki');
-      if (focusIt) li.querySelector<HTMLElement>(`.tabs [data-tab="${t}"]`)?.focus();
-    };
-    for (const b of Array.from(li.querySelectorAll<HTMLButtonElement>('.tabs [data-tab]'))) {
-      b.addEventListener('click', () => pick(b.dataset.tab as TaskTab));
-      b.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        pick(nextTab(b.dataset.tab as TaskTab, e.key), true);
-      });
-    }
+    wireFiles(li, task.id, filesState, call);
     li.addEventListener('click', (e) => {
       if (!(e.target as HTMLElement).closest('button, input, select, textarea, details')) opened(task.id);
     });
@@ -181,17 +166,27 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   /**
-   * Shows one tab of a task card.
-   * Call: `markTab(li, 'akcje')`. Expects: the task template.
-   * Output: none; the card's `data-tab` picks the panel, the buttons say which is selected.
+   * Folds a long description behind "Pokaż więcej".
+   * Call: `wireDescription(li, task)`. Expects: the task template.
+   * Output: none; a short description has no toggle; the choice is kept
+   * per task across redraws.
    */
-  function markTab(li: HTMLElement, tab: TaskTab): void {
-    li.dataset.tab = tab;
-    for (const b of Array.from(li.querySelectorAll<HTMLButtonElement>('.tabs [data-tab]'))) {
-      const on = b.dataset.tab === tab;
-      b.setAttribute('aria-selected', String(on));
-      b.tabIndex = on ? 0 : -1;
-    }
+  function wireDescription(li: HTMLElement, task: Task): void {
+    const description = li.querySelector('.description') as HTMLElement;
+    const toggle = li.querySelector('.description-toggle') as HTMLButtonElement;
+    const long = hasOwnDescription(task) && needsExpand(description.textContent ?? '');
+    const apply = (): void => {
+      const open = openDescriptions.has(task.id);
+      description.dataset.folded = String(long && !open);
+      toggle.textContent = open ? 'Pokaż mniej' : 'Pokaż więcej';
+    };
+    toggle.hidden = !long;
+    toggle.addEventListener('click', () => {
+      if (openDescriptions.has(task.id)) openDescriptions.delete(task.id);
+      else openDescriptions.add(task.id);
+      apply();
+    });
+    apply();
   }
 
   /**
