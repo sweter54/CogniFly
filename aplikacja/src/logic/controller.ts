@@ -20,8 +20,8 @@ import { claudeLink, threadLink } from './claude-link.js';
 import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
-  checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isConflictCopy, isSpacePath, isUnderRoot,
-  locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
+  checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
+  conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
 import type { FetchFn } from './http.js';
@@ -1216,16 +1216,31 @@ export class Controller {
    * `path` (every conflict of the file).
    * Output: `{ copyPath }` or `{ space, path }`.
    * Throws: `BAD_REQUEST` for none, both or a bad space path;
-   * `OUTSIDE` for a copy path that is not a conflict copy under
-   * the root.
+   * `OUTSIDE` for a copy path outside the root, `NOT_COPY` for one the
+   * daemon did not report as a conflict copy.
    */
   private async resolveTarget(params: unknown): Promise<{ copyPath: string } | { space: string; path: string }> {
     const copyPath = field(params, 'copyPath');
     const byFile = field(params, 'space') !== undefined || field(params, 'path') !== undefined;
     if ((copyPath === undefined) === !byFile) throw new AppError('BAD_REQUEST');
     if (byFile) return spacePathParams(params);
-    if (typeof copyPath !== 'string' || !isConflictCopy(copyPath, await this.filesRoot())) throw new AppError('OUTSIDE');
-    return { copyPath };
+    await this.requireReportedCopy(copyPath);
+    return { copyPath: copyPath as string };
+  }
+
+  /**
+   * Checks that a path is a conflict copy the daemon reported.
+   *
+   * Call: `await this.requireReportedCopy(copyPath)`.
+   * Expects: anything from a window.
+   * Output: none.
+   * Throws: `OUTSIDE` when it is not a path under the Heartwood root,
+   * `NOT_COPY` when a fresh `status` of the daemon does not list it.
+   */
+  private async requireReportedCopy(copyPath: unknown): Promise<void> {
+    const root = await this.filesRoot();
+    if (typeof copyPath !== 'string' || !isUnderRoot(copyPath, root)) throw new AppError('OUTSIDE');
+    if (!conflictCopyPaths(parseStatus(await this.hwCall({ cmd: 'status' }))).has(copyPath)) throw new AppError('NOT_COPY');
   }
 
   /**
@@ -1235,14 +1250,12 @@ export class Controller {
    * Expects: anything as the copy path.
    * Output: `{ ok: true }`; Finder only selects the file.
    * Throws: `OUTSIDE` for a path outside the root, `NOT_COPY` for
-   * one outside a `Kopie konfliktów` folder, `OPEN_FAILED` when
-   * the OS refuses.
+   * one the daemon did not report as a conflict copy, `OPEN_FAILED`
+   * when the OS refuses.
    */
   private async revealCopy(copyPath: unknown): Promise<{ ok: true }> {
-    const root = await this.filesRoot();
-    if (typeof copyPath !== 'string' || !isUnderRoot(copyPath, root)) throw new AppError('OUTSIDE');
-    if (!isConflictCopy(copyPath, root)) throw new AppError('NOT_COPY');
-    await this.ports.revealFolder(copyPath).catch(() => {
+    await this.requireReportedCopy(copyPath);
+    await this.ports.revealFolder(copyPath as string).catch(() => {
       throw new AppError('OPEN_FAILED');
     });
     return { ok: true };

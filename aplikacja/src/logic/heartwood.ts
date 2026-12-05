@@ -75,6 +75,8 @@ export interface HwStatus {
   skipped: HwSkipped[];
   untracked: HwUntracked[];
   issues: HwIssue[];
+  /** Why the daemon paused its sync (an access reason code), or `null` while it runs. */
+  paused: string | null;
 }
 
 /** One version of a file (`VersionRecord` of the Heartwood API). */
@@ -203,7 +205,8 @@ export function parseStatus(v: unknown): HwStatus | null {
   const untracked = o.untracked === undefined ? [] : Array.isArray(o.untracked) ? rows(o.untracked, parseUntracked) : null;
   const issues = list(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
   if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues) return null;
-  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues };
+  const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
+  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, paused };
 }
 
 /**
@@ -692,9 +695,6 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 /** Longest description part of a task folder name (code points). */
 const TASK_NAME_MAX = 60;
 
-/** Name folders reserved by the client for conflict copies. */
-const COPY_FOLDERS: readonly string[] = ['kopie konfliktów', '.heartwood-kopie'];
-
 /**
  * Folder name of a task inside `Zadania`.
  *
@@ -757,19 +757,21 @@ export function existingTaskFolder(level: HwBrowse, taskId: string): string | nu
 }
 
 /**
- * Checks a conflict copy path before it is revealed or resolved.
+ * The conflict copies the daemon reported.
  *
- * Call: `isConflictCopy(path, root)`.
- * Expects: any string; the Heartwood root.
- * Output: true for a path under the root (`isUnderRoot`) with a
- * `Kopie konfliktów` (case-insensitive, NFC) or `.heartwood-kopie`
- * folder above its last segment.
+ * Call: `conflictCopyPaths(status)`.
+ * Expects: the last `status` of the daemon or `null`.
+ * Output: the absolute paths of the newest copy and of every copy of each
+ * conflict, as the daemon gave them; nothing else counts as a conflict
+ * copy (the app has no rule of its own for their names or folders).
  */
-export function isConflictCopy(path: string, root: string): boolean {
-  if (!isUnderRoot(path, root)) return false;
-  const base = root.replace(/\/+$/, '');
-  const folders = path.slice(base.length + 1).split('/').slice(0, -1);
-  return folders.some((f) => COPY_FOLDERS.includes(f.normalize('NFC').toLocaleLowerCase('und')));
+export function conflictCopyPaths(status: HwStatus | null): Set<string> {
+  const paths = new Set<string>();
+  for (const c of status?.conflicts ?? []) {
+    if (c.copyPath !== '') paths.add(c.copyPath);
+    for (const k of c.copies) paths.add(k.copyPath);
+  }
+  return paths;
 }
 
 /** The `adopt` answer the windows get. */

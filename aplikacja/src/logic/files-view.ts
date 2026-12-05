@@ -7,6 +7,7 @@ import {
   hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
   type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,
 } from './heartwood.js';
+import { reasonText } from './access.js';
 import { RpcError } from './rpc.js';
 import { plural } from './text.js';
 
@@ -181,7 +182,7 @@ const TASK_WORK_PREFIX = 'cdc:';
 export function filesViewModel(files: FilesView): FilesModel {
   const s = files.status;
   return {
-    banner: bannerText(files.info, s !== null, s?.connected ?? false),
+    banner: bannerText(files.info, s !== null, s?.connected ?? false, s?.paused ?? null),
     ready: s !== null,
     spaces: (s?.spaces ?? []).map((sp) => ({
       label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: sp.unsent,
@@ -218,18 +219,20 @@ export function syncSummary(m: FilesModel): SyncSummary {
 /**
  * Banner text for the supervisor state and connection.
  *
- * Call: `bannerText(info, hasStatus, connected)`.
- * Expects: supervisor info; whether a status is known and online.
+ * Call: `bannerText(info, hasStatus, connected, paused)`.
+ * Expects: supervisor info; whether a status is known and online; the
+ * reason the daemon paused its sync (`null` = not paused).
  * Output: the folder refusal (`BAD_ROOT`, `ROOT_TOO_LONG`) or the
  * state's `hwMessage`, "no answer" for a running daemon
  * without status, the offline text, or `null` (also while starting).
  */
-function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean): string | null {
+function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null): string | null {
   if (info.state === 'disabled' && info.lastError && ROOT_CODES.includes(info.lastError)) return hwMessage(info.lastError);
   const code = STATE_CODES[info.state];
   if (code) return hwMessage(code);
   if (info.state !== 'running') return null;
   if (!hasStatus) return hwMessage('TIMEOUT');
+  if (paused !== null) return `Synchronizacja wstrzymana: ${reasonText(paused)}`;
   return connected ? null : OFFLINE;
 }
 

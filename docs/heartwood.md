@@ -157,6 +157,9 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   (`<root>/.heartwood/heartwood.sock`) musi mieć ≤ 103 znaki (`ROOT_TOO_LONG`).
   Zmienna `COGNIFLY_HEARTWOOD_CONFIG=<config.toml>`
   używa gotowego pliku bez zmian (testy lokalne).
+- **Wstrzymana synchronizacja:** gdy demon wstrzyma pracę (licencja, konto,
+  token), `status` niesie `paused` z kodem powodu; aplikacja pokazuje „Synchronizacja
+  wstrzymana: <powód po polsku>” w pasku stanu zamiast „zsynchronizowane”.
 - **Zakładka „Pliki”**: blokowanie ścieżek pod `root` (spoza `root` odmowa
   `OUTSIDE`/`BAD_REQUEST` po polsku), licznik (D12) i przeglądarka przestrzeni
   (niżej).
@@ -244,8 +247,9 @@ leżą w folderze `Kopie konfliktów/` tematu pliku (dla plików z korzenia
 przestrzeni: w jej korzeniu), także `.heartwood-kopie`.
 
 - „Pokaż kopię” (`files.revealCopy`) zaznacza najnowszą kopię w Finderze;
-  błędy: `OUTSIDE` (poza `root`), `NOT_COPY` (ścieżka nie jest kopią
-  konfliktu, `isConflictCopy`), `OPEN_FAILED`.
+  błędy: `OUTSIDE` (poza `root`), `NOT_COPY` (demon nie podał tej ścieżki jako
+  kopii konfliktu w `status`; aplikacja nie ma własnej reguły nazw tych
+  folderów), `OPEN_FAILED`.
 - „Oznacz jako rozwiązane” (`files.resolve`) pyta: „Usunąć kopie konfliktu?
   Upewnij się, że przepisałeś zmiany.” i usuwa wszystkie kopie pliku (`space` +
   `path`); wariant z pojedynczą `copyPath` też wymaga ścieżki będącej kopią.

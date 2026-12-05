@@ -32,6 +32,14 @@ const controller = (ports: Ports) => new Controller(ports, BUILT_IN);
 
 const ROOT = '/Users/m/Heartwood';
 
+/** Copies of one conflict as the daemon reports them (absolute local paths). */
+const COPY_A = '/Users/m/Heartwood/pilot/w1/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx';
+const COPY_B = '/Users/m/Heartwood/pilot/w1/Oferty/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx';
+const DAEMON_CONFLICT = {
+  space: 'ws:w1', path: 'b.docx', copyPath: COPY_A, at: '2026-11-19T10:00:00Z', message: 'Ktoś zmienił plik.', count: 2,
+  copies: [{ copyPath: COPY_A, at: '2026-11-19T10:00:00Z' }, { copyPath: COPY_B, at: '2026-11-18T09:00:00Z' }],
+};
+
 /** The file server `GET /ja` hands out for a company in these tests. */
 const hwOf = (firma: string) => ({ url: `https://${firma}.execute-api.eu-central-1.amazonaws.com`, wsUrl: `wss://${firma}ws.execute-api.eu-central-1.amazonaws.com/prod` });
 
@@ -1312,7 +1320,7 @@ describe('Controller', () => {
       async function adoptSetup(zadania: unknown = { ok: true, space: 'ws:w1', folder: 'Zadania', selected: true, entries: [] }) {
         const t = setup({ workFolder: '/Users/m/repo', tasks: [mine, notMine] });
         t.hw.reply = (req) => {
-          if (req.cmd === 'status') return { ...STATUS_REPLY, spaces: SPACES };
+          if (req.cmd === 'status') return { ...STATUS_REPLY, spaces: SPACES, conflicts: [DAEMON_CONFLICT] };
           if (req.cmd === 'files') return zadania as HwReply;
           if (req.cmd === 'adopt') {
             const folder = `Zadania/${String(req.taskFolder)}`;
@@ -1397,7 +1405,7 @@ describe('Controller', () => {
         const { c, hw } = await adoptSetup();
         const h = c.handlers();
         expect(await h['files.resolve']!({ space: 'ws:w1', path: 'b.docx' })).toEqual({ ok: true });
-        const copyPath = `${W1}/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx`;
+        const copyPath = COPY_A;
         await h['files.resolve']!({ copyPath });
         expect(daemonCalls(hw)).toEqual([{ cmd: 'resolve', space: 'ws:w1', path: 'b.docx' }, { cmd: 'resolve', copyPath }]);
       });
@@ -1413,10 +1421,20 @@ describe('Controller', () => {
         expect(daemonCalls(hw)).toEqual([]);
       });
 
+      it('a copy the daemon did not report is refused even when its name looks like a conflict copy', async () => {
+        const { c, ports, hw } = await adoptSetup();
+        const h = c.handlers();
+        const forged = `${W1}/Kopie konfliktów/wlasna.docx`;
+        await expect(h['files.resolve']!({ copyPath: forged })).rejects.toMatchObject({ code: 'NOT_COPY' });
+        await expect(h['files.revealCopy']!({ copyPath: forged })).rejects.toMatchObject({ code: 'NOT_COPY' });
+        expect(daemonCalls(hw)).toEqual([]);
+        expect(ports.revealFolder).not.toHaveBeenCalled();
+      });
+
       it('revealCopy shows only conflict copies under the root', async () => {
         const { c, ports } = await adoptSetup();
         const h = c.handlers();
-        const copy = `${W1}/Oferty/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx`;
+        const copy = COPY_B;
         expect(await h['files.revealCopy']!({ copyPath: copy })).toEqual({ ok: true });
         expect(ports.revealFolder).toHaveBeenCalledWith(copy);
         await expect(h['files.revealCopy']!({ copyPath: `${W1}/Oferty/b.docx` })).rejects.toMatchObject({ code: 'NOT_COPY' });

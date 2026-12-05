@@ -414,6 +414,20 @@ describe('splitLabel', () => {
   });
 });
 
+describe('a paused sync', () => {
+  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', restarts: 0, lastError: null }, parseStatus({ ...STATUS_REPLY, paused: code })));
+
+  it('is_the_banner_with_the_reason_in_polish_and_wins_over_a_synced_look', () => {
+    const m = paused('NO_LICENCE');
+    expect(m.banner).toBe('Synchronizacja wstrzymana: firma nie ma licencji na CogniFly.');
+    expect(syncSummary(m)).toEqual({ state: 'off', text: 'Synchronizacja wstrzymana: firma nie ma licencji na CogniFly.' });
+  });
+
+  it('an_unknown_code_still_says_it_is_paused', () => {
+    expect(paused('NIEZNANY_POWOD').banner).toBe('Synchronizacja wstrzymana: odmowa dostępu (NIEZNANY_POWOD).');
+  });
+});
+
 describe('syncSummary', () => {
   const model = (over: Partial<ReturnType<typeof filesViewModel>>): ReturnType<typeof filesViewModel> => ({
     banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over,

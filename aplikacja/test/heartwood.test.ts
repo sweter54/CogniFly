@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -212,6 +212,18 @@ describe('isCustomRoot', () => {
   });
 });
 
+describe('parseStatus: paused', () => {
+  it('keeps_the_reason_the_daemon_gives_for_a_paused_sync_and_null_otherwise', () => {
+    expect(parseStatus({ ...STATUS_REPLY, paused: 'NO_LICENCE' })!.paused).toBe('NO_LICENCE');
+    expect(parseStatus(STATUS_REPLY)!.paused).toBeNull();
+    expect(parseStatus({ ...STATUS_REPLY, paused: null })!.paused).toBeNull();
+  });
+
+  it('an_odd_value_is_not_a_reason', () => {
+    for (const bad of ['', 'brak licencji', '<b>x</b>', 5, {}, 'A'.repeat(80)]) expect(parseStatus({ ...STATUS_REPLY, paused: bad })!.paused).toBeNull();
+  });
+});
+
 describe('parseStatus: untracked files and grouped conflicts', () => {
   it('reads untracked rows', () => {
     const s = parseStatus(STATUS_REPLY)!;
@@ -350,22 +362,6 @@ describe('existingTaskFolder', () => {
   });
 
   it('accepts the bare id folder', () => expect(existingTaskFolder(level([dir(`Zadania/(${ID})`)]), ID)).toBe(`(${ID})`));
-});
-
-describe('isConflictCopy', () => {
-  const R = '/Users/a/Heartwood';
-  it.each([
-    [`${R}/pilot/w1/Oferty/Kopie konfliktów/a (konflikt 2026-11-19 10-00).docx`, true],
-    [`${R}/pilot/w1/Kopie konfliktów/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/KOPIE KONFLIKTÓW/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/Kopie konfliktów/a.docx`, true],
-    [`${R}/.heartwood-kopie/pilot/w1/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/a.docx`, false],
-    [`${R}/pilot/w1/Kopie konfliktów`, false],
-    [`${R}/pilot/w1/Kopie konfliktów/../../x.docx`, false],
-    ['/tmp/Kopie konfliktów/a.docx', false],
-    [`${R}2/Kopie konfliktów/a.docx`, false],
-  ])('%s → %s', (path, ok) => expect(isConflictCopy(path, R)).toBe(ok));
 });
 
 describe('parseAdopt', () => {
