@@ -4,6 +4,7 @@ import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
+import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */
@@ -55,6 +56,10 @@ export interface InboxView {
   savedState: Record<string, string>;
   /** Autosave indicator text, `null` when autosave is off. */
   autosave: string | null;
+  /** The last autosave try failed (the indicator then ends with the error). */
+  autosaveFailed: boolean;
+  /** Newest saved work state of each task, newest first (CDC contexts). */
+  savedWork: SavedWork[];
   /** ISO time of the last successful poll, or `null`. */
   updatedAt: string | null;
   /** Work folder for Claude; `''` means setup is not finished. */

@@ -332,3 +332,8 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .icon-btn { width: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; }
 .icon-btn[hidden] { display: none; }
 .icon-btn .icon-svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Praca w toku on the Pliki screen. */
+#work-section { margin-bottom: 14px; }
+#work-section .hint { margin: 0 0 6px; }
+.work-state { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }

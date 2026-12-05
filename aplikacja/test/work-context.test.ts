@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autosaveText, parseAutosave, parseThreads, savedStateLabels, shortDateTime } from '../src/logic/work-context.js';
+import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLabels, savedWorkRows, shortDateTime, workRows } from '../src/logic/work-context.js';
 
 const T1 = 'zad_000000000001';
 const T2 = 'zad_000000000002';
@@ -60,5 +60,56 @@ describe('saved state labels', () => {
   it('shortDateTime pads the time', () => {
     expect(shortDateTime(new Date(2026, 0, 9, 8, 5).toISOString())).toBe('9.1 08:05');
     expect(shortDateTime('x')).toBe('');
+  });
+});
+
+describe('savedWorkRows', () => {
+  const at = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).toISOString();
+
+  it('one_row_per_task_with_its_newest_save_and_newest_first', () => {
+    const rows = savedWorkRows([
+      { zadanie: T1, slot: 'package', zapisano: at(4, 18, 30), maszyna: 'MacBook Ani' },
+      { zadanie: T1, slot: 'snapshot', zapisano: at(5, 9, 7), maszyna: 'iMac\nbiuro' },
+      { zadanie: T2, slot: 'package', zapisano: at(5, 10, 0), maszyna: 'Mac mini' },
+    ]);
+    expect(rows).toEqual([
+      { taskId: T2, at: at(5, 10, 0), when: '5.12 10:00', machine: 'Mac mini' },
+      { taskId: T1, at: at(5, 9, 7), when: '5.12 09:07', machine: 'iMac biuro' },
+    ]);
+  });
+
+  it('entries_with_a_bad_task_id_or_time_are_dropped_and_nothing_gives_nothing', () => {
+    expect(savedWorkRows([{ zadanie: 'x/../', slot: 'package', zapisano: at(5, 9, 0), maszyna: 'a' }, { zadanie: T1, slot: 'package', zapisano: 'zle', maszyna: 'b' }])).toEqual([]);
+    expect(savedWorkRows([])).toEqual([]);
+  });
+
+  it('the_machine_name_is_one_short_line', () => {
+    const [row] = savedWorkRows([{ zadanie: T1, slot: 'package', zapisano: at(5, 9, 0), maszyna: `${'x'.repeat(100)}\n<b>` }]);
+    expect(row!.machine.length).toBeLessThanOrEqual(60);
+    expect(row!.machine).not.toContain('\n');
+  });
+
+  it('the_labels_are_made_from_the_same_rows', () => {
+    expect(savedStateLabels([{ zadanie: T1, slot: 'package', zapisano: at(5, 9, 7), maszyna: 'iMac' }])).toEqual({ [T1]: 'Zapisany stan pracy: 5.12 09:07, iMac' });
+  });
+});
+
+describe('workRows', () => {
+  const saved = [{ taskId: T1, at: 'x', when: '5.12 09:07', machine: 'iMac' }, { taskId: T2, at: 'y', when: '4.12 17:40', machine: 'Mac mini' }];
+  const task = (id: string, title: string) => ({ id, org: 'pilot', title, description: '', state: 'w_trakcie', version: 1, candidates: [], createdAt: '', updatedAt: '' }) as never;
+
+  it('each_row_gets_the_task_title_and_a_line_with_time_and_machine', () => {
+    expect(workRows(saved, [task(T1, 'Przygotować ofertę')])).toEqual([
+      { taskId: T1, title: 'Przygotować ofertę', text: '5.12 09:07 · iMac' },
+      { taskId: T2, title: 'Zadanie spoza listy', text: '4.12 17:40 · Mac mini' },
+    ]);
+  });
+});
+
+describe('autosaveFailed', () => {
+  it('is_true_only_for_an_enabled_autosave_whose_last_try_failed', () => {
+    expect(autosaveFailed(parseAutosave(JSON.stringify({ enabled: true, lastError: 'ZA_DUZO' })))).toBe(true);
+    expect(autosaveFailed(parseAutosave(JSON.stringify({ enabled: true, lastSuccess: '2026-12-05T08:07:00Z' })))).toBe(false);
+    expect(autosaveFailed(parseAutosave(JSON.stringify({ enabled: false, lastError: 'x' })))).toBe(false);
   });
 });

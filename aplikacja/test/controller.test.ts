@@ -598,6 +598,15 @@ describe('Controller', () => {
     expect(v).toMatchObject({ savedState: {}, tasksNote: null, offline: false });
     state.contexts = [{ zadanie: id(1), slot: 'package', zapisano: new Date(2026, 11, 5, 9, 7).toISOString(), maszyna: 'iMac' }];
     expect((await c.poll()).savedState).toEqual({ [id(1)]: 'Zapisany stan pracy: 5.12 09:07, iMac' });
+    expect(c.current().savedWork).toEqual([{ taskId: id(1), at: new Date(2026, 11, 5, 9, 7).toISOString(), when: '5.12 09:07', machine: 'iMac' }]);
+  });
+
+  it('tells whether the last autosave try failed', async () => {
+    const { ports } = setup({ tasks: [] });
+    const failing = controller({ ...ports, readAutosaveStatus: async () => JSON.stringify({ enabled: true, lastError: 'ZA_DUZO' }) });
+    expect(await failing.start()).toMatchObject({ autosaveFailed: true });
+    const fine = controller({ ...ports, readAutosaveStatus: async () => JSON.stringify({ enabled: true }) });
+    expect(await fine.start()).toMatchObject({ autosaveFailed: false });
   });
 
   it('reads threads and the autosave status from the local ports (errors mean none)', async () => {

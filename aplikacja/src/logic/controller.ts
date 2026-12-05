@@ -2,7 +2,7 @@
 // notifications and the rpc handlers. Platform effects are injected
 // as ports, so the whole flow is unit-tested without Tauri.
 import { TASK_ID_PATTERN, THREAD_PATTERN, type FileServer, type Task, type TaskState } from '@cognifly/wspolne/api';
-import type { CdcClient, CdcNotification } from '@cognifly/wspolne/cdc';
+import type { CdcClient, CdcNotification, ContextMeta } from '@cognifly/wspolne/cdc';
 import { komunikat, type ErrorCode } from '@cognifly/wspolne/odpowiedzi';
 import type { InboxView, Methods, Screen } from '../windows/protocol.js';
 import {
@@ -29,7 +29,7 @@ import { clearSeen, loadSeen, notificationBody, pickNewNotifications, saveSeen }
 import type { Handler } from './rpc.js';
 import { SessionManager, subOf, type Vault } from './session.js';
 import type { KeyValueStore } from './storage.js';
-import { autosaveText, parseAutosave, parseThreads, savedStateLabels } from './work-context.js';
+import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLabels, savedWorkRows } from './work-context.js';
 
 /** Poll interval (ms). */
 export const POLL_INTERVAL_MS = 60_000;
@@ -98,7 +98,7 @@ export function initialView(workFolder: string): InboxView {
 /** Task part of a view without tasks (logout, company change). */
 const NO_TASKS = {
   tasks: [] as Task[], taskMode: null, tasksNote: null, unread: 0, notifications: [] as CdcNotification[],
-  threads: {}, takenHere: [] as string[], savedState: {}, autosave: null,
+  threads: {}, takenHere: [] as string[], savedState: {}, autosave: null, autosaveFailed: false, savedWork: [],
 } satisfies Partial<InboxView>;
 
 /** Company part of a view without a person (logout, login, revocation). */
@@ -442,9 +442,9 @@ export class Controller {
       const access = await this.withLicenceRetry(() => this.currentAccess(true));
       if (!this.isCurrent(epoch)) return;
       if (access.kind !== 'cdc') return this.showNoTasks(access);
-      const [tasks, inbox, contexts, local] = await Promise.all([
+      const [tasks, inbox, work, local] = await Promise.all([
         readWithRetry(() => access.client.mine()), readWithRetry(() => access.client.notifications()),
-        this.contextLabels(access.client), this.localWork(access.org),
+        this.savedWork(access.client), this.localWork(access.org),
       ]);
       if (!this.isCurrent(epoch)) return; // logged out meanwhile
       const fresh = await this.announce(inbox.items);
@@ -452,7 +452,7 @@ export class Controller {
       await this.showBadge(inbox.unread);
       this.update({
         offline: false, tasks, taskMode: 'cdc', tasksNote: null, unread: badgeCount(inbox.unread), notifications: inbox.items,
-        savedState: contexts, ...local, takenHere: [...this.takenHere], updatedAt: new Date(this.time()).toISOString(),
+        savedState: savedStateLabels(work.items), savedWork: savedWorkRows(work.items), ...local, takenHere: [...this.takenHere], updatedAt: new Date(this.time()).toISOString(),
       });
     } catch (e) {
       await this.pollFailed(cdcFailure(e), epoch);
@@ -510,19 +510,20 @@ export class Controller {
   }
 
   /**
-   * "Zapisany stan pracy" labels from CDC.
+   * Saved work states from CDC.
    *
-   * Call: `await this.contextLabels(client)`.
+   * Call: `await this.savedWork(client)`.
    * Expects: the client of the current company.
-   * Output: task id → label; `{}` when CDC has no context routes
-   * (404/501) or the list fails (logged, never an error for the poll).
+   * Output: the context metadata (`{ items }`); `{ items: [] }` when CDC
+   * has no context routes (404/501) or the list fails (logged, never an
+   * error for the poll).
    */
-  private async contextLabels(client: CdcClient): Promise<Record<string, string>> {
+  private async savedWork(client: CdcClient): Promise<{ items: ContextMeta[] }> {
     try {
-      return savedStateLabels((await client.contextList()).items);
+      return { items: (await client.contextList()).items };
     } catch (e) {
       this.ports.log?.(`context list failed: ${errorCode(cdcFailure(e))}`);
-      return {};
+      return { items: [] };
     }
   }
 
@@ -531,13 +532,14 @@ export class Controller {
    *
    * Call: `await this.localWork(org)`.
    * Expects: the current company.
-   * Output: `{ threads, autosave }`; a missing port, a read error or
-   * an odd file gives no threads / no indicator.
+   * Output: `{ threads, autosave, autosaveFailed }`; a missing port, a
+   * read error or an odd file gives no threads / no indicator.
    */
-  private async localWork(org: string): Promise<Pick<InboxView, 'threads' | 'autosave'>> {
+  private async localWork(org: string): Promise<Pick<InboxView, 'threads' | 'autosave' | 'autosaveFailed'>> {
     const read = (port?: () => Promise<string>) => (port ? port().catch(() => '') : Promise.resolve(''));
     const [threads, autosave] = await Promise.all([read(this.ports.readThreads), read(this.ports.readAutosaveStatus)]);
-    return { threads: parseThreads(threads, org), autosave: autosaveText(parseAutosave(autosave)) };
+    const status = parseAutosave(autosave);
+    return { threads: parseThreads(threads, org), autosave: autosaveText(status), autosaveFailed: autosaveFailed(status) };
   }
 
   /**

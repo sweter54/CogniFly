@@ -9,6 +9,7 @@ import {
 import { isCustomRoot, type FilesView, type HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
 import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
+import { workRows } from '../../logic/work-context.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
@@ -222,6 +223,45 @@ function fillList(listId: string, titleId: string | null, rows: HTMLLIElement[])
   if (titleId) byId(titleId).hidden = rows.length === 0;
 }
 
+/** Shown when autosave is off: nothing is saved to the cloud. */
+const AUTOSAVE_OFF_TEXT = 'Autozapis wyłączony — praca nie jest zapisywana w chmurze.';
+
+/**
+ * Draws "Praca w toku": the autosave state and the saved work of each task.
+ *
+ * Call: `drawWork(call, view)`.
+ * Expects: a view with `savedWork`, `tasks`, `autosave` and `autosaveFailed`.
+ * Output: none; the dot is red after a failed try, green with autosave on,
+ * grey with it off; a row is the task's title (shortened, in full as the
+ * tooltip with the time and the computer), a muted line "5.12 09:07 · iMac"
+ * and "Otwórz zadanie" on hover.
+ */
+function drawWork(call: Call, view: InboxView): void {
+  byId('work-dot').dataset.state = view.autosaveFailed ? 'off' : view.autosave ? 'ok' : 'idle';
+  byId('work-state').textContent = view.autosave ?? AUTOSAVE_OFF_TEXT;
+  const rows = workRows(view.savedWork, view.tasks);
+  byId('work-empty').hidden = rows.length > 0;
+  byId('work-list').replaceChildren(...rows.map((r) => {
+    const li = el('li', '', 'node');
+    li.setAttribute('role', 'treeitem');
+    const rowEl = el('div', '', 'node-row');
+    rowEl.dataset.depth = '0';
+    rowEl.title = `${r.title}\n${r.text}\n${r.taskId}`;
+    const open = button('Otwórz zadanie', 'secondary');
+    open.addEventListener('click', () => {
+      call('task.focus', { id: r.taskId }).catch((e) => setStatus(fileErrorText(e), 'error'));
+    });
+    const actions = el('span', '', 'row-actions');
+    actions.append(open);
+    const mark = el('span', '☁', 'node-mark');
+    mark.title = 'zapisane w chmurze';
+    mark.setAttribute('aria-label', 'zapisane w chmurze');
+    rowEl.append(mark, el('strong', shortName(r.title, NAME_CHARS), 'file-name'), el('span', r.text, 'node-why'), actions);
+    li.append(rowEl);
+    return li;
+  }));
+}
+
 /**
  * Draws the model (everything except the history).
  *
@@ -258,6 +298,7 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
  */
 export function mountFiles(call: Call): FilesScreen {
   let drawn = '';
+  let workDrawn = '';
   let timer: ReturnType<typeof setInterval> | undefined;
   let view: InboxView | null = null;
   const ctx: ListContext = {
@@ -295,6 +336,11 @@ export function mountFiles(call: Call): FilesScreen {
    */
   function render(next: InboxView): void {
     view = next;
+    const workKey = JSON.stringify([next.savedWork, next.autosave, next.autosaveFailed, next.tasks.map((t) => [t.id, t.title])]);
+    if (workKey !== workDrawn) {
+      workDrawn = workKey;
+      drawWork(call, next);
+    }
     byId('files-reset-root').hidden = !isCustomRoot(next.workFolder, next.company, next.files.info.root);
     byId('files-change-root').hidden = next.company === '';
     byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
