@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeRow, LockRow, TaskFilesModel } from '../src/logic/files-view.js';
-import { displayTree, MANY_FILES, nodeTitle, startCollapsed, taskFilesTree, treeSummary, treeWriter } from '../src/logic/task-files-tree.js';
+import type { ChangeRow, ConflictRow, FilesModel, LockRow, TaskFilesModel, UntrackedRow } from '../src/logic/files-view.js';
+import { displayTree, issueCount, issuesTree, MANY_FILES, nodeTitle, startCollapsed, taskFilesTree, treeSummary, treeWriter } from '../src/logic/task-files-tree.js';
 
 const lock = (path: string, over: Partial<LockRow> = {}): LockRow => ({ label: `w1/${path}`, who: 'michal', when: 'teraz', space: 'ws:w1', path, folder: false, ...over });
 const change = (path: string, over: Partial<ChangeRow> = {}): ChangeRow => ({
@@ -144,9 +144,65 @@ describe('nodeTitle', () => {
     expect(nodeTitle(t[0]!.children[0]!.children[0]!.children[0]!).split('\n')[0]).toBe('Oferty/2026/Oferta_klient_ABC_wersja_koncowa_po_uwagach_dzialu_prawnego.docx');
   });
 
+  it('a_problem_adds_its_sentence_after_the_path', () => {
+    const t = issuesTree({ banner: null, ready: true, spaces: [], untracked: [], skipped: [], issues: [], conflicts: [{
+      label: 'w1/Umowy/a.docx', space: 'ws:w1', path: 'Umowy/a.docx', copyPath: '', message: '', when: '', count: 2, countText: '2 kopie', copies: [],
+    }] });
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/a.docx\nDwie osoby zmieniły ten plik · 2 kopie');
+  });
+
   it('a_folder_lock_says_the_whole_folder_and_a_space_has_no_title', () => {
     const t = taskFilesTree(model([lock('Umowy', { folder: true, who: 'michal', when: 'wczoraj' })]));
     expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/\nZablokował michal, wczoraj (cały folder)');
     expect(nodeTitle(t[0]!)).toBe('');
+  });
+});
+
+describe('issuesTree', () => {
+  const conflict = (path: string, over: Partial<ConflictRow> = {}): ConflictRow => ({
+    label: `w1/${path}`, space: 'ws:w1', path, copyPath: '/k/x', message: 'm', when: 'teraz', count: 2, countText: '2 kopie', copies: [], ...over,
+  });
+  const outside = (path: string, over: Partial<UntrackedRow> = {}): UntrackedRow => ({
+    path: `/disk/${path}`, relPath: path, label: `w1/${path}`, reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1', ...over,
+  });
+  const rejected = (path: string, over: Record<string, unknown> = {}) => ({ space: 'ws:w1', path, reason: 'bad_name', reasonText: 'nazwa zawiera niedozwolone znaki', ...over });
+  const model = (over: Partial<FilesModel>): FilesModel => ({ banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over });
+  const names = (nodes: ReturnType<typeof issuesTree>): unknown[] => nodes.map((n) => [n.kind, n.name, ...(n.children.length ? [names(n.children)] : [])]);
+
+  it('nothing_to_decide_means_no_tree_and_no_count', () => {
+    expect(issuesTree(model({}))).toEqual([]);
+    expect(issueCount(model({}))).toBe(0);
+  });
+
+  it('problems_of_all_kinds_share_one_tree_grouped_by_folder_without_a_space_header', () => {
+    const m = model({ conflicts: [conflict('Umowy/a.docx')], untracked: [outside('Oferty/b.docx')], skipped: [rejected('Oferty/c?.docx')] });
+    expect(names(issuesTree(m))).toEqual([['folder', 'Oferty', [['file', 'b.docx'], ['file', 'c?.docx']]], ['folder', 'Umowy', [['file', 'a.docx']]]]);
+    expect(issueCount(m)).toBe(3);
+  });
+
+  it('every_node_says_what_kind_of_problem_it_is_and_why', () => {
+    const m = model({
+      conflicts: [conflict('a.docx')], untracked: [outside('b.docx')],
+      skipped: [rejected('c?.docx', { suggestion: 'c.docx' }), rejected('d?.docx', { hint: 'Zmień nazwę.' }), rejected('e?.docx')],
+    });
+    const byName = Object.fromEntries(issuesTree(m).map((n) => [n.name, n.issue]));
+    expect(byName['a.docx']).toMatchObject({ kind: 'conflict', text: 'Dwie osoby zmieniły ten plik · 2 kopie' });
+    expect(byName['b.docx']).toMatchObject({ kind: 'outside', text: 'brak blokady — dołącz do zadania, żeby wysłać' });
+    expect(byName['c?.docx']).toMatchObject({ kind: 'rejected', text: 'nazwa zawiera niedozwolone znaki → c.docx' });
+    expect(byName['d?.docx']).toMatchObject({ kind: 'rejected', text: 'nazwa zawiera niedozwolone znaki. Zmień nazwę.' });
+    expect(byName['e?.docx']).toMatchObject({ kind: 'rejected', text: 'nazwa zawiera niedozwolone znaki' });
+  });
+
+  it('a_node_keeps_the_row_the_actions_need', () => {
+    const c = conflict('a.docx');
+    const o = outside('b.docx');
+    const t = issuesTree(model({ conflicts: [c], untracked: [o] }));
+    expect(t.find((n) => n.name === 'a.docx')!.issue!.conflict).toBe(c);
+    expect(t.find((n) => n.name === 'b.docx')!.issue!.untracked).toBe(o);
+  });
+
+  it('two_spaces_keep_their_headers_and_single_folders_merge', () => {
+    const t = issuesTree(model({ conflicts: [conflict('A/B/a.docx'), conflict('x.docx', { space: 'user:u1', label: 'Prywatne/x.docx' })] }));
+    expect(names(t)).toEqual([['space', 'Prywatne', [['file', 'x.docx']]], ['space', 'w1', [['folder', 'A/B', [['file', 'a.docx']]]]]]);
   });
 });

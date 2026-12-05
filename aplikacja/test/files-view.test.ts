@@ -358,8 +358,8 @@ describe('untrackedRows', () => {
   it('one row per untracked file with its local path, label and reason', () => {
     const rows = untrackedRows(status(STATUS_REPLY.untracked));
     expect(rows).toEqual([
-      { path: `${R}/Oferty/nowy.docx`, label: 'w1/Oferty/nowy.docx', reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1' },
-      { path: `${R}/luzem.txt`, label: 'w1/luzem.txt', reasonText: 'poza tematem — przenieś do zadania', space: 'ws:w1' },
+      { path: `${R}/Oferty/nowy.docx`, relPath: 'Oferty/nowy.docx', label: 'w1/Oferty/nowy.docx', reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1' },
+      { path: `${R}/luzem.txt`, relPath: 'luzem.txt', label: 'w1/luzem.txt', reasonText: 'poza tematem — przenieś do zadania', space: 'ws:w1' },
     ]);
   });
 

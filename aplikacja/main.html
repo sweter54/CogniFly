@@ -170,14 +170,12 @@
           <button type="button" id="files-reveal-root" class="secondary" hidden>Otwórz w Finderze</button>
           <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
         </div>
-        <ul id="files-issues" class="rows"></ul>
+        <ul id="files-issues" class="issue-lines"></ul>
         <div id="files-body" hidden>
           <section id="files-attention" hidden>
             <h2 id="attention-title">Wymaga uwagi</h2>
             <p class="hint">Te pliki nie wysłały się same albo ktoś zmienił je równolegle.</p>
-            <ul id="files-conflicts" class="rows"></ul>
-            <ul id="files-untracked" class="rows"></ul>
-            <ul id="files-skipped" class="rows"></ul>
+            <ul id="files-issue-tree" class="file-tree" role="tree"></ul>
           </section>
           <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
         </div>

@@ -1,6 +1,7 @@
 // Files of a task as one tree: space → folders → files. A file that is both
 // locked and changed is one node. Pure rules, no DOM.
-import type { ChangeRow, LockRow, TaskFilesModel } from './files-view.js';
+import type { ChangeRow, ConflictRow, FilesModel, LockRow, TaskFilesModel, UntrackedRow } from './files-view.js';
+import type { HwSkipped } from './heartwood.js';
 import { spaceName, versionsLabel } from './files-view.js';
 import { plural } from './text.js';
 
@@ -20,7 +21,22 @@ export interface FileNode {
   lock?: LockRow;
   /** The task saved versions of this file. */
   change?: ChangeRow;
+  /** A problem of this file the person must decide about (Pliki screen). */
+  issue?: Issue;
   children: FileNode[];
+}
+
+/** Kind of a problem: two people changed a file, a file outside any task, a name the server refuses. */
+export type IssueKind = 'conflict' | 'outside' | 'rejected';
+
+/** A problem of one file with the row the actions need. */
+export interface Issue {
+  kind: IssueKind;
+  /** One Polish sentence why. */
+  text: string;
+  conflict?: ConflictRow;
+  untracked?: UntrackedRow;
+  skipped?: HwSkipped;
 }
 
 const keyOf = (space: string, path: string): string => JSON.stringify([space, path]);
@@ -162,9 +178,57 @@ function compactFolders(nodes: readonly FileNode[]): FileNode[] {
  * header is dropped and its children are the top level.
  */
 export function displayTree(m: TaskFilesModel): FileNode[] {
-  const roots = taskFilesTree(m);
+  return layout(taskFilesTree(m));
+}
+
+/**
+ * Final shape of a tree for the screen.
+ *
+ * Call: `layout(roots)`.
+ * Expects: space nodes from a builder.
+ * Output: the roots without the header of a single space that has no lock
+ * of its own, with single folders merged (`compactFolders`).
+ */
+function layout(roots: FileNode[]): FileNode[] {
   const only = roots.length === 1 && roots[0]!.kind === 'space' && !roots[0]!.lock ? roots[0]!.children : roots;
   return compactFolders(only);
+}
+
+/**
+ * The problems of the Pliki screen as one tree (same shape as a task's).
+ *
+ * Call: `issuesTree(filesViewModel(files))`.
+ * Expects: the screen's model.
+ * Output: conflicts, files outside a task and rejected names as file nodes
+ * (space → folders → file) with an `issue` each: its kind, one sentence why
+ * and the row the actions need; laid out like `displayTree`.
+ */
+export function issuesTree(m: FilesModel): FileNode[] {
+  const index = new Map<string, FileNode>();
+  const roots: FileNode[] = [];
+  for (const c of m.conflicts) {
+    ensure(index, roots, c.space, c.path, 'file').issue = { kind: 'conflict', text: `Dwie osoby zmieniły ten plik · ${c.countText}`, conflict: c };
+  }
+  for (const u of m.untracked) {
+    ensure(index, roots, u.space, u.relPath, 'file').issue = { kind: 'outside', text: u.reasonText, untracked: u };
+  }
+  for (const s of m.skipped) {
+    const extra = s.suggestion ? ` → ${s.suggestion}` : s.hint ? `. ${s.hint}` : '';
+    ensure(index, roots, s.space, s.path, 'file').issue = { kind: 'rejected', text: `${s.reasonText}${extra}`, skipped: s };
+  }
+  sortNodes(roots);
+  return layout(roots);
+}
+
+/**
+ * Number of things that need a decision.
+ *
+ * Call: `issueCount(model)`.
+ * Expects: the screen's model.
+ * Output: conflicts + files outside a task + rejected names.
+ */
+export function issueCount(m: FilesModel): number {
+  return m.conflicts.length + m.untracked.length + m.skipped.length;
 }
 
 /**
@@ -193,5 +257,6 @@ export function nodeTitle(n: FileNode): string {
     n.path === '' ? '' : `${n.path}${n.kind === 'folder' ? '/' : ''}`,
     n.lock ? `Zablokował ${n.lock.who}, ${n.lock.when}${n.lock.folder ? ' (cały folder)' : ''}` : '',
     n.change ? `${n.change.kindText}: ${n.change.who}, ${n.change.when} (${versionsLabel(n.change.count)})` : '',
+    n.issue ? n.issue.text : '',
   ].filter((t) => t !== '').join('\n');
 }

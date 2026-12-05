@@ -38,6 +38,8 @@ export interface FilesModel {
 export interface UntrackedRow {
   /** Absolute local path (what `files.adopt` takes). */
   path: string;
+  /** Path inside its space (what the tree groups by). */
+  relPath: string;
   /** `<ws>/<path>` for humans. */
   label: string;
   reasonText: string;
@@ -246,7 +248,7 @@ export function untrackedRows(s: HwStatus | null): UntrackedRow[] {
   return s.untracked.flatMap((u) => {
     const folder = folders.get(u.space);
     if (folder === undefined) return [];
-    return [{ path: inSpaceFolder(folder, u.path), label: spacePath(u.space, u.path), reasonText: u.reasonText, space: u.space }];
+    return [{ path: inSpaceFolder(folder, u.path), relPath: u.path, label: spacePath(u.space, u.path), reasonText: u.reasonText, space: u.space }];
   });
 }
 

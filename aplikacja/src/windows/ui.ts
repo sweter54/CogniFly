@@ -316,6 +316,23 @@ export function fileCell(label: string): HTMLSpanElement {
 }
 
 /**
+ * Builds the toggle of a folder or space in a file tree.
+ *
+ * Call: `treeToggle('Oferty/', isClosed, () => flip())`.
+ * Expects: the name to show (already shortened) and whether the node is closed.
+ * Output: a button with a ▸/▾ caret and the name; `aria-expanded` says whether
+ * it is open.
+ */
+export function treeToggle(name: string, isClosed: boolean, onClick: () => void): HTMLButtonElement {
+  const toggle = el('button', '', 'node-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(!isClosed));
+  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', name, 'file-name'));
+  toggle.addEventListener('click', onClick);
+  return toggle;
+}
+
+/**
  * Builds one row of a file list in the shared layout.
  *
  * Call: `fileRow(fileCell(label), ['2 kopie', 'michal · wczoraj'], [downloadButton])`.

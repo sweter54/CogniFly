@@ -5,7 +5,7 @@ import { fileErrorText, taskFilesModel, versionLine, type LockRow, type TaskFile
 import type { HwState } from '../../logic/heartwood.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import { displayTree, nodeTitle, startCollapsed, treeSummary, treeWriter, type FileNode } from '../../logic/task-files-tree.js';
-import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, type Call, type Said } from '../ui.js';
+import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, treeToggle, type Call, type Said } from '../ui.js';
 
 /** How often an open section reads the task's files again. */
 const REFRESH_MS = 15_000;
@@ -207,10 +207,7 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
   const set = closed.get(taskId) ?? new Set<string>();
   const isClosed = set.has(n.key);
   li.setAttribute('aria-expanded', String(!isClosed));
-  const toggle = button('', 'node-toggle');
-  toggle.setAttribute('aria-expanded', String(!isClosed));
-  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', shortName(n.kind === 'folder' ? `${n.name}/` : n.name, NAME_CHARS), 'file-name'));
-  toggle.addEventListener('click', () => {
+  const toggle = treeToggle(shortName(n.kind === 'folder' ? `${n.name}/` : n.name, NAME_CHARS), isClosed, () => {
     const now = closed.get(taskId) ?? new Set<string>();
     if (now.has(n.key)) now.delete(n.key);
     else now.add(n.key);

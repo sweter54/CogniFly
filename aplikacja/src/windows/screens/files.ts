@@ -3,15 +3,16 @@
 // names). Paths, names and reasons come from the daemon: they are data and go
 // into the page via textContent only.
 import {
-  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, versionLine, type ConflictRow, type FilesModel, type TaskRef,
+  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, type ConflictRow, type FilesModel, type TaskRef,
   type UntrackedRow,
 } from '../../logic/files-view.js';
-import type { FilesView, HwIssue, HwSkipped, HwVersion } from '../../logic/heartwood.js';
+import type { FilesView, HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
+import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, fileCell, fileRow, flasher, row, runFileAction, setPath, setStatus,
+  armed, button, byId, DAEMON_WAIT_MS, el, flasher, runFileAction, setPath, setStatus, treeToggle,
   type Call, type Said,
 } from '../ui.js';
 
@@ -45,36 +46,14 @@ const NO_ADOPT_TASKS = 'Nie masz zadania, do którego można dołączyć plik.';
 /** Question asked before the copies of a conflict are deleted. */
 const RESOLVE_QUESTION = 'Usunąć kopie konfliktu? Upewnij się, że przepisałeś zmiany.';
 /** Marker and meaning of the three kinds of things that need attention. */
-const MARKS = {
+const MARKS: Record<IssueKind, { mark: string; title: string }> = {
   conflict: { mark: '⚠', title: 'konflikt' },
   outside: { mark: '?', title: 'poza zadaniem' },
   rejected: { mark: '⊘', title: 'odrzucona nazwa' },
-} as const;
+};
 
-/**
- * The name cell of an attention row: a marker for the kind, then the file.
- *
- * Call: `markedName('conflict', fileCell(label))`.
- * Expects: a kind of `MARKS` and the cell naming the file.
- * Output: a span with the marker (its meaning is the tooltip) and the cell.
- */
-function markedName(kind: keyof typeof MARKS, cell: HTMLElement): HTMLElement {
-  const wrap = el('span', '', 'marked');
-  const mark = el('span', MARKS[kind].mark, 'node-mark');
-  mark.title = MARKS[kind].title;
-  mark.setAttribute('aria-label', MARKS[kind].title);
-  wrap.append(mark, cell);
-  return wrap;
-}
-
-/**
- * Row of one file outside any task.
- * Call: `untrackedRow(ctx, u)`. Expects: a row of the model.
- * Output: marker, file, the daemon's reason and "Przenieś do zadania…".
- */
-function untrackedRow(ctx: ListContext, u: UntrackedRow): HTMLLIElement {
-  return fileRow(markedName('outside', fileCell(u.label)), [u.reasonText], [adoptButton(ctx, u)]);
-}
+/** Folders the person closed in the problems tree (node keys). */
+const closedFolders = new Set<string>();
 
 /**
  * "Przenieś do zadania…": shows the user's tasks to pick from.
@@ -131,22 +110,19 @@ async function adopt(ctx: ListContext, pick: HTMLSelectElement, move: HTMLButton
 }
 
 /**
- * Row of one conflicting file (its conflicts grouped).
- * Call: `conflictRow(ctx, c)`. Expects: a row of the model.
- * Output: path, "N kopii", "Pokaż kopię" (when a copy is left)
- * and "Oznacz jako rozwiązane" (asks, then clears every copy);
- * `data-key` holds its `conflictKey` (tray highlight).
+ * "Oznacz jako rozwiązane" of a conflict.
+ *
+ * Call: `resolveButton(ctx, c)`. Expects: a row of the model.
+ * Output: the button; it asks, then clears every copy of the conflict.
  */
-function conflictRow(ctx: ListContext, c: ConflictRow): HTMLLIElement {
+function resolveButton(ctx: ListContext, c: ConflictRow): HTMLButtonElement {
   const done = button('Oznacz jako rozwiązane', 'secondary');
   armed(done, RESOLVE_QUESTION, () => runFileAction(done, async () => {
     await ctx.call('files.resolve', { space: c.space, path: c.path }, DAEMON_WAIT_MS);
     ctx.changed();
     return { text: 'Oznaczono jako rozwiązane.', kind: 'ok' };
   }));
-  const li = fileRow(markedName('conflict', fileCell(c.label)), [`Dwie osoby zmieniły ten plik · ${c.countText}`], [...(c.copyPath ? [showCopyButton(ctx.call, c.copyPath)] : []), done]);
-  li.dataset.key = conflictKey(c.space, c.path);
-  return li;
+  return done;
 }
 
 /**
@@ -164,22 +140,73 @@ function showCopyButton(call: Call, copyPath: string): HTMLButtonElement {
 }
 
 /**
- * Row of one skipped file.
- * Call: `skippedRow(s)`. Expects: a skipped file.
- * Output: path, reason and the suggested name (or the hint).
+ * Actions of a problem node.
+ *
+ * Call: `issueActions(ctx, node)`. Expects: a node with an `issue`.
+ * Output: for a conflict "Pokaż kopię" (when a copy is left) and "Oznacz
+ * jako rozwiązane"; for a file outside a task "Przenieś do zadania…"; none
+ * for a rejected name.
  */
-function skippedRow(s: HwSkipped): HTMLLIElement {
-  const tip = s.suggestion ? `Propozycja: ${s.suggestion}` : s.hint;
-  return fileRow(markedName('rejected', fileCell(s.path)), [s.reasonText, ...(tip ? [tip] : [])]);
+function issueActions(ctx: ListContext, n: FileNode): HTMLButtonElement[] {
+  const issue = n.issue!;
+  if (issue.conflict) return [...(issue.conflict.copyPath ? [showCopyButton(ctx.call, issue.conflict.copyPath)] : []), resolveButton(ctx, issue.conflict)];
+  if (issue.untracked) return [adoptButton(ctx, issue.untracked)];
+  return [];
+}
+
+/**
+ * One node of the problems tree with its children.
+ *
+ * Call: `issueItem(ctx, node, depth, redraw)`.
+ * Expects: a node of `issuesTree`.
+ * Output: the `<li role="treeitem">`: a space or folder is a toggle; a file
+ * is a marker (its kind), the name (shortened, full path and reason in the
+ * tooltip) and the reason; actions show on hover or focus. A conflict keeps
+ * its `conflictKey` in `data-key` (tray highlight).
+ */
+function issueItem(ctx: ListContext, n: FileNode, depth: number, redraw: () => void): HTMLLIElement {
+  const li = el('li', '', 'node');
+  li.setAttribute('role', 'treeitem');
+  li.dataset.kind = n.kind;
+  const rowEl = el('div', '', 'node-row');
+  rowEl.dataset.depth = String(Math.min(depth, 6));
+  if (n.kind !== 'file') {
+    const isClosed = closedFolders.has(n.key);
+    li.setAttribute('aria-expanded', String(!isClosed));
+    rowEl.append(treeToggle(shortName(n.kind === 'folder' ? `${n.name}/` : n.name, NAME_CHARS), isClosed, () => {
+      if (closedFolders.has(n.key)) closedFolders.delete(n.key);
+      else closedFolders.add(n.key);
+      redraw();
+    }));
+    li.append(rowEl);
+    if (!isClosed && n.children.length) {
+      const sub = el('ul', '', 'node-children');
+      sub.setAttribute('role', 'group');
+      sub.append(...n.children.map((c) => issueItem(ctx, c, depth + 1, redraw)));
+      li.append(sub);
+    }
+    return li;
+  }
+  const issue = n.issue!;
+  rowEl.title = nodeTitle(n);
+  const mark = el('span', MARKS[issue.kind].mark, 'node-mark');
+  mark.title = MARKS[issue.kind].title;
+  mark.setAttribute('aria-label', MARKS[issue.kind].title);
+  const actions = el('span', '', 'row-actions');
+  actions.append(...issueActions(ctx, n));
+  rowEl.append(mark, el('strong', shortName(n.name, NAME_CHARS), 'file-name'), el('span', issue.text, 'node-why'), actions);
+  if (issue.conflict) li.dataset.key = conflictKey(issue.conflict.space, issue.conflict.path);
+  li.append(rowEl);
+  return li;
 }
 
 /**
  * Row of one current problem.
  * Call: `issueRow(i)`. Expects: an issue (`space` empty = general).
- * Output: the message, prefixed with the space when there is one.
+ * Output: one plain line: the message, prefixed with the space when there is one.
  */
 function issueRow(i: HwIssue): HTMLLIElement {
-  return row(el('span', i.space ? `${i.space}: ${i.message}` : i.message));
+  return el('li', i.space ? `${i.space}: ${i.message}` : i.message, 'issue-line');
 }
 
 /**
@@ -211,13 +238,12 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
   byId('files-reveal-root').hidden = root === '';
   byId('files-body').hidden = !model.ready;
   fillList('files-issues', null, model.issues.map(issueRow));
-  // An open task picker keeps its list; the others redraw anyway.
-  if (!document.querySelector('#files-untracked select')) {
-    fillList('files-untracked', null, model.untracked.map((u) => untrackedRow(ctx, u)));
+  // An open task picker keeps its tree; the other changes wait until it closes.
+  if (!document.querySelector('#files-issue-tree select')) {
+    const redraw = (): void => draw(ctx, model, root);
+    byId('files-issue-tree').replaceChildren(...issuesTree(model).map((n) => issueItem(ctx, n, 0, redraw)));
   }
-  fillList('files-conflicts', null, model.conflicts.map((c) => conflictRow(ctx, c)));
-  fillList('files-skipped', null, model.skipped.map(skippedRow));
-  const count = model.untracked.length + model.conflicts.length + model.skipped.length;
+  const count = issueCount(model);
   byId('files-attention').hidden = count === 0;
   byId('files-ok').hidden = count !== 0;
   byId('attention-title').textContent = count ? `Wymaga uwagi (${count})` : 'Wymaga uwagi';
@@ -243,7 +269,7 @@ export function mountFiles(call: Call): FilesScreen {
       if (view) renderFiles(view.files);
     },
   };
-  const flash = flasher(conflictElement, '#files-conflicts li.flash');
+  const flash = flasher(conflictElement, '#files-issue-tree li.flash');
 
   /**
    * Draws the files part when its model changed (keeps open
@@ -319,5 +345,5 @@ export function mountFiles(call: Call): FilesScreen {
  * Output: the `<li>` of "Konflikty", or undefined when not listed.
  */
 function conflictElement(key: string): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll<HTMLElement>('#files-conflicts li')).find((li) => li.dataset.key === key);
+  return Array.from(document.querySelectorAll<HTMLElement>('#files-issue-tree li[data-key]')).find((li) => li.dataset.key === key);
 }

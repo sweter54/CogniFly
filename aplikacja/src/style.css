@@ -306,7 +306,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .node .versions { margin: 2px 0 4px 2.2em; padding-left: 16px; font-size: 12px; color: var(--muted); }
 
 /* Pliki screen: status strip and the marker of a thing that needs attention. */
-.status-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.status-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 0 0 10px; margin: 0 0 12px; border-bottom: 1px solid var(--line); min-width: 0; }
 .status-main { display: flex; align-items: center; gap: 10px; min-width: 0; grid-column: 1; }
 .status-main #files-state { font-weight: 500; overflow-wrap: anywhere; }
 .status-strip #files-root { grid-column: 1; font-size: 12px; min-width: 0; }
@@ -319,3 +319,11 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .marked .node-mark { font-size: 13px; }
 #files-attention { margin-bottom: 8px; }
 #history { margin-top: 12px; }
+
+/* Problems of the Pliki screen use the same tree as a task's files. */
+.node-why { flex: 1 1 auto; color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-row > .node-why { flex: 1 1 8rem; }
+.node.flash > .node-row { animation: cognifly-flash 1.25s ease-in-out 4; outline: 1px solid var(--accent); }
+.issue-lines { list-style: none; margin: 0 0 10px; padding: 0; color: var(--error); font-size: 13px; }
+.issue-lines li { padding: 2px 0; overflow-wrap: anywhere; }
+#files-issue-tree .task-pick { font-size: 12px; }
