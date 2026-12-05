@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clip, plural, shortName, shortPath } from '../src/logic/text.js';
+import { clip, plural, shortName, shortPath, whenShort } from '../src/logic/text.js';
 
 describe('plural', () => {
   it.each([
@@ -96,5 +96,35 @@ describe('shortName', () => {
   it('a_tiny_limit_still_gives_something_short', () => {
     expect(Array.from(shortName('abcdefghij.txt', 3)).length).toBeLessThanOrEqual(3);
     expect(shortName('abc', 0)).toBe('…');
+  });
+});
+
+describe('whenShort', () => {
+  const now = new Date(2026, 11, 5, 15, 0); // 5 Dec 2026, 15:00
+  const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi).toISOString();
+
+  it('today_and_yesterday_are_said_in_words_with_the_time', () => {
+    expect(whenShort(at(2026, 12, 5, 11, 0), now)).toBe('dziś 11:00');
+    expect(whenShort(at(2026, 12, 4, 23, 59), now)).toBe('wczoraj 23:59');
+  });
+
+  it('an_older_day_of_this_year_is_day_month_and_time', () => {
+    expect(whenShort(at(2026, 11, 20, 9, 7), now)).toBe('20.11 09:07');
+    expect(whenShort(at(2026, 12, 3, 0, 5), now)).toBe('3.12 00:05');
+  });
+
+  it('another_year_carries_the_year', () => {
+    expect(whenShort(at(2025, 12, 5, 11, 0), now)).toBe('5.12.2025 11:00');
+  });
+
+  it('a_time_in_the_future_or_an_unreadable_text_does_not_pretend', () => {
+    expect(whenShort(at(2026, 12, 6, 8, 0), now)).toBe('6.12 08:00');
+    expect(whenShort('wczoraj wieczorem', now)).toBe('wczoraj wieczorem');
+    expect(whenShort('', now)).toBe('');
+  });
+
+  it('midnight_is_the_start_of_a_new_day_not_a_24_hour_window', () => {
+    expect(whenShort(at(2026, 12, 4, 0, 1), new Date(2026, 11, 5, 0, 30))).toBe('wczoraj 00:01');
+    expect(whenShort(at(2026, 12, 3, 23, 59), new Date(2026, 11, 5, 0, 30))).toBe('3.12 23:59');
   });
 });

@@ -7,14 +7,13 @@ import {
   type UntrackedRow,
 } from '../../logic/files-view.js';
 import { isCustomRoot, type FilesView, type HwIssue } from '../../logic/heartwood.js';
-import { RpcError } from '../../logic/rpc.js';
 import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
 import { workRows } from '../../logic/work-context.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
   armed, button, byId, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
-  type Call, type Said,
+  type Call,
 } from '../ui.js';
 
 /** Handle returned by `mountFiles`. */

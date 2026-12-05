@@ -1,11 +1,11 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
-  splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
+  adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, lockableTasks, parseTopics, spaceStatusText,
+  splitLabel, syncSummary, taskFilesModel, untrackedRows, versionLine, versionsLabel, 
 } from '../src/logic/files-view.js';
 import {
-  DISABLED_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
+  DISABLED_INFO, filesView, hwMessage, parseStatus, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
   type HwWorkLock, type HwWorkVersion,
 } from '../src/logic/heartwood.js';
 import { RpcError } from '../src/logic/rpc.js';
@@ -83,9 +83,15 @@ describe('parseTopics', () => {
 describe('versionLine', () => {
   it('shows number, date, author and kind', () => {
     const v: HwVersion = { seq: 4, versionId: 'v', sha256: 'h', size: 1, author: 'michal', at: '2026-11-19T10:00:00Z', kind: 'restore' };
-    const line = versionLine(v);
-    expect(line).toMatch(/^Wersja 4 · .+ · michal · przywrócenie$/);
-    expect(line).toContain('2026');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 5, 15, 0));
+    try {
+      expect(versionLine(v)).toMatch(/^Wersja 4 · 19\.11 \d\d:\d\d · michal · przywrócenie$/);
+      vi.setSystemTime(new Date(2027, 0, 10, 15, 0));
+      expect(versionLine(v)).toMatch(/^Wersja 4 · 19\.11\.2026 \d\d:\d\d · michal · przywrócenie$/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -211,123 +217,21 @@ describe('taskFilesModel', () => {
   });
 });
 
-const entry = (path: string, state: HwBrowseEntry['state'], extra: Partial<HwBrowseEntry> = {}): HwBrowseEntry => ({
-  path, localPath: `/R/pilot/w1/${path}`, folder: false, state, ...extra,
-});
-const browse = (entries: HwBrowseEntry[], extra: Partial<HwBrowse> = {}): HwBrowse => ({
-  space: 'ws:w1', folder: 'T', selected: true, entries, ...extra,
-});
-const TASKS = [{ id: 'zad_0123456789ab', workId: 'cdc:zad_0123456789ab', title: 'Oferta' }];
-
-describe('treeViewModel', () => {
-  it('names rows and their states', () => {
-    const m = treeViewModel(browse([
-      entry('T/a.txt', 'free'), entry('T/b.txt', 'writable'), entry('T/c.txt', 'locked', { writer: 'ola' }),
-      entry('T/d.txt', 'locked'), entry('T/e.txt', 'local_changed'), entry('T/f.txt', 'conflict'),
-    ]), TASKS);
-    expect(m.rows.map((r) => [r.name, r.stateText])).toEqual([
-      ['a.txt', 'wolny'], ['b.txt', 'moje zadanie'], ['c.txt', 'zablokowany — ola'],
-      ['d.txt', 'zablokowany — nikt nie pisze'], ['e.txt', 'czeka na wysłanie'], ['f.txt', 'konflikt'],
-    ]);
-    expect(m.rows[0]).toMatchObject({ path: 'T/a.txt', folder: false });
-  });
-
-  it('names an untracked file and offers no history or lock', () => {
-    const m = treeViewModel(browse([entry('T/n.txt', 'untracked')]), TASKS);
-    expect(m.rows[0]).toMatchObject({ stateText: 'nieśledzony', actions: ['open'], locked: false });
-  });
-
-  it('offers actions by state', () => {
-    const m = treeViewModel(browse([
-      entry('T/a.txt', 'free'), entry('T/b.txt', 'writable'), entry('T/c.txt', 'locked'),
-      entry('T/X', 'free', { folder: true }), entry('T/Y', 'locked', { folder: true }),
-    ]), TASKS);
-    expect(m.rows.map((r) => r.actions)).toEqual([
-      ['lock', 'history', 'open'], ['history', 'open'], ['requestRelease', 'history', 'open'],
-      ['lock', 'open'], ['requestRelease', 'open'],
-    ]);
-  });
-
-  it('unselected space has no local actions', () => {
-    const m = treeViewModel(browse([entry('T/a.txt', 'free', { localPath: null })], { selected: false }), TASKS);
-    expect(m.canOpenFolder).toBe(false);
-    expect(m.rows[0]!.actions).toEqual(['lock', 'history']);
-  });
-
-  it('opens a partly selected space only where it is local', () => {
-    const local = treeViewModel(browse([entry('a.txt', 'free'), entry('U', 'free', { folder: true, localPath: null })], { folder: '' }), TASKS);
-    expect(local.canOpenFolder).toBe(true);
-    expect(local.rows[1]!.actions).toEqual(['lock']);
-    const remote = treeViewModel(browse([entry('U/b.txt', 'free', { localPath: null })], { folder: 'U' }), TASKS);
-    expect(remote.canOpenFolder).toBe(false);
-  });
-
-  it('does not lock in a private space', () => {
-    const m = treeViewModel(browse([entry('a.txt', 'free')], { space: 'user:u1' }), TASKS);
-    expect(m.rows[0]!.actions).toEqual(['history', 'open']);
-  });
-
-  it('links locks to CogniFly tasks', () => {
-    const m = treeViewModel(browse([
-      entry('T/a.txt', 'writable', { workId: 'cdc:zad_0123456789ab' }),
-      entry('T/b.txt', 'locked', { workId: 'cdc:zad_aaaaaaaaaaaa' }),
-      entry('T/c.txt', 'locked', { workId: 'cognifly:zle' }),
-      entry('T/d.txt', 'locked', { workId: 'inny:zad_aaaaaaaaaaaa' }),
-      entry('T/e.txt', 'free'),
-    ]), TASKS);
-    expect(m.rows.map((r) => r.taskLink)).toEqual([
-      { taskId: 'zad_0123456789ab', title: 'Oferta' }, { taskId: 'zad_aaaaaaaaaaaa', title: 'zad_aaaaaaaaaaaa' }, null, null, null,
-    ]);
-  });
-});
-
 describe('versionLine of a work version', () => {
   it('reads a version from the task files list', () => {
     expect(versionLine(ver('a.txt', 2))).toMatch(/^Wersja 2 · .+ · u1 · zapis$/);
   });
 });
 
-describe('tree filter "Tylko zablokowane"', () => {
-  const m = treeViewModel(browse([
-    entry('T/a.txt', 'free'), entry('T/b.txt', 'writable'), entry('T/c.txt', 'locked'),
-    entry('T/d.txt', 'local_changed', { workId: 'cdc:zad_0123456789ab' }), entry('T/X', 'free', { folder: true }),
-  ]), TASKS);
-
-  it('marks locked rows', () => expect(m.rows.map((r) => r.locked)).toEqual([false, true, true, true, false]));
-
-  it('keeps every row without the filter', () => expect(visibleRows(m.rows, false)).toEqual(m.rows));
-
-  it('keeps locked rows and folders (to go deeper) with the filter', () => {
-    expect(visibleRows(m.rows, true).map((r) => r.name)).toEqual(['b.txt', 'c.txt', 'd.txt', 'X']);
-  });
-});
-
-describe('folderCrumbs', () => {
-  it('starts at the space root', () => expect(folderCrumbs('ws:w1', '')).toEqual([{ label: 'w1', folder: '' }]));
-
-  it('adds one crumb per folder', () => {
-    expect(folderCrumbs('ws:w1', 'Oferty/2026/')).toEqual([
-      { label: 'w1', folder: '' }, { label: 'Oferty', folder: 'Oferty' }, { label: '2026', folder: 'Oferty/2026' },
-    ]);
-  });
-
-  it('names a private space Prywatne', () => expect(folderCrumbs('user:u1', '')[0]!.label).toBe('Prywatne'));
-});
-
-describe('task refs of the browser', () => {
+describe('tasks the person may move files into', () => {
   const task = (n: number, state: TaskState, ownerSub?: string): Task => ({
     id: `zad_00000000000${n}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
     createdAt: '', updatedAt: '', ...(ownerSub ? { ownerSub } : {}),
   });
   const tasks = [task(1, 'w_trakcie', 'anna'), task(2, 'wolne'), task(3, 'w_trakcie', 'jan')];
 
-  it('maps every task to its work id and title', () => {
-    expect(taskRefs(tasks)[0]).toEqual({ id: 'zad_000000000001', workId: 'cdc:zad_000000000001', title: 'Zadanie 1' });
-    expect(taskRefs(tasks)).toHaveLength(3);
-  });
-
-  it('offers only tasks the user may lock files for', () => {
-    expect(lockableTasks(tasks, 'anna', 'running').map((t) => t.id)).toEqual(['zad_000000000001']);
+  it('offers only tasks the user may lock files for, with their work id and title', () => {
+    expect(lockableTasks(tasks, 'anna', 'running')).toEqual([{ id: 'zad_000000000001', workId: 'cdc:zad_000000000001', title: 'Zadanie 1' }]);
     expect(lockableTasks(tasks, 'anna', 'disabled')).toEqual([]);
   });
 });
@@ -336,11 +240,6 @@ describe('versionsLabel', () => {
   it.each([[1, '1 zapis'], [3, '3 zapisy'], [5, '5 zapisów'], [12, '12 zapisów'], [24, '24 zapisy']])('%i → %s', (n, text) => {
     expect(versionsLabel(n)).toBe(text);
   });
-});
-
-describe('spaceChoices', () => {
-  it('lists the selected spaces of the status', () => expect(spaceChoices(running())).toEqual(['ws:w1', 'prv:michal']));
-  it('is empty without a status', () => expect(spaceChoices(filesView(DISABLED_INFO, null))).toEqual([]));
 });
 
 describe('folder refusals', () => {

@@ -5,7 +5,7 @@ import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
 import type { SavedWork } from '../logic/work-context.js';
-import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
+import type { FilesView, HwAdopted, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */
 export const WINDOWS = { background: 'background', main: 'main' } as const;
@@ -119,28 +119,17 @@ export interface Methods {
   'people.list': { params: Record<string, never>; result: { people: Person[] } };
   'files.get': { params: Record<string, never>; result: FilesView };
   'files.refresh': { params: Record<string, never>; result: FilesView };
-  /** `path` is local, or in `space` when given (`''`/trailing `/` = folder). */
-  'files.history': { params: { path: string; space?: string }; result: { versions: HwVersion[]; path: string } };
   /** `path` is local, or in `space` when given. */
   'files.download': { params: { path: string; space?: string; version: number }; result: { copy: string } };
-  'files.restore': { params: { path: string; version: number }; result: { ok: true } };
   'files.select': { params: { space: string; topics?: string[] }; result: { ok: true } };
   'files.unselect': { params: { space: string; topics?: string[]; yes: boolean }; result: { ok: true } };
-  'files.pickPath': { params: Record<string, never>; result: { path: string | null } };
   'task.lockFiles': { params: { id: string }; result: { paths: string[] } };
   /** With `space` + `path` one lock, else every visible lock. */
   'task.releaseFiles': { params: { id: string; space?: string; path?: string }; result: { paths: string[] } };
   /** Locks and versions of the task's work; `me` is the user's `sub`. */
   'task.files': { params: { id: string }; result: { id: string; files: HwWorkFiles; me: string | null } };
-  /** One folder level of a space (`folder` omitted = root). */
-  'files.tree': { params: { space: string; folder?: string }; result: HwBrowse };
-  /** Locks a path in a space for a task (`folder` = a folder lock). */
-  'files.lockFor': { params: { taskId: string; space: string; path: string; folder?: boolean }; result: { ok: true } };
-  'files.requestRelease': { params: { space: string; path: string }; result: { ok: true } };
   /** Opens the active company's folder (`<work folder>/Pliki/<company>`) in Finder. */
   'files.revealRoot': { params: Record<string, never>; result: { ok: true } };
-  /** Opens a folder of a selected space in Finder (`''` = its root). */
-  'files.reveal': { params: { space: string; folder: string }; result: { ok: true } };
   /** Moves untracked local files (one `ws:` space) into a task's folder. */
   'files.adopt': { params: { paths: string[]; taskId: string }; result: HwAdopted };
   /** Clears one conflict copy, or every conflict of a file. */

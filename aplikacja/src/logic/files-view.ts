@@ -1,15 +1,14 @@
 // What the "Pliki" screen and the task file buttons show: pure view
 // model built from the files part of the view. Paths, names and
 // reasons from the daemon are data; the UI sets them via textContent.
-import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
 import type { Task } from '@cognifly/wspolne/api';
 import {
-  hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
+  hwMessage, inSpaceFolder, type FilesView, type HwConflict, type HwInfo, type HwIssue,
   type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,
 } from './heartwood.js';
 import { reasonText } from './access.js';
 import { RpcError } from './rpc.js';
-import { plural } from './text.js';
+import { plural, whenShort } from './text.js';
 
 /** One selected space as a row of the screen. */
 export interface SpaceRow {
@@ -112,34 +111,8 @@ export interface TaskFilesModel {
   closed: boolean;
 }
 
-/** An action offered at a browsed entry. */
-export type TreeAction = 'lock' | 'requestRelease' | 'history' | 'open';
-
-/** One entry of the space browser. */
-export interface TreeRow {
-  name: string;
-  path: string;
-  folder: boolean;
-  stateText: string;
-  /** Someone holds a lock on it (shown by "Tylko zablokowane"). */
-  locked: boolean;
-  /** The CogniFly task holding the lock, or `null`. */
-  taskLink: { taskId: string; title: string } | null;
-  actions: TreeAction[];
-}
-
-/** What the space browser draws for one folder level. */
-export interface TreeModel {
-  rows: TreeRow[];
-  /** "Otwórz w Finderze" makes sense (the folder is local). */
-  canOpenFolder: boolean;
-}
-
 /** A task the browser can link a lock to. */
 export interface TaskRef { id: string; workId: string; title: string }
-
-/** One step of the folder path above the browser. */
-export interface Crumb { label: string; folder: string }
 
 /** Start refusals about the folder chosen in the settings. */
 const ROOT_CODES: readonly string[] = ['BAD_ROOT', 'ROOT_TOO_LONG'];
@@ -159,18 +132,6 @@ const KIND_NAMES: Record<HwVersion['kind'], string> = {
 
 /** Polish names of the newest change of a file. */
 const CHANGE_NAMES: Record<HwVersion['kind'], string> = { ...KIND_NAMES, put: 'zmiana' };
-
-/** Polish texts of entry states (`locked` adds the writer). */
-const STATE_TEXTS: Record<HwEntryState, string> = {
-  free: 'wolny', writable: 'moje zadanie', locked: 'zablokowany', local_changed: 'czeka na wysłanie', conflict: 'konflikt',
-  untracked: 'nieśledzony',
-};
-
-/** Shown after "zablokowany —" when the work has no writer. */
-const NO_WRITER = 'nikt nie pisze';
-
-/** Prefix of work ids that are CogniFly tasks. */
-const TASK_WORK_PREFIX = 'cdc:';
 
 /**
  * Builds the model of the "Pliki" screen.
@@ -334,11 +295,11 @@ export function versionLine(v: Pick<HwVersion, 'seq' | 'at' | 'author' | 'kind'>
  *
  * Call: `whenText(record.at)`.
  * Expects: an ISO time (untrusted).
- * Output: local date and time, or the text as is when unreadable.
+ * Output: "dziś 11:00", "wczoraj 11:00" or a short date (`whenShort`), or
+ * the text as is when unreadable.
  */
 function whenText(iso: string): string {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? iso : at.toLocaleString('pl-PL');
+  return whenShort(iso);
 }
 
 /**
@@ -519,132 +480,18 @@ function hiddenLocksNote(n: number): string | null {
 }
 
 /**
- * Builds the space browser for one folder level.
- *
- * Call: `treeViewModel(browse, myTasks)` after `files.tree`.
- * Expects: a parsed level and the user's tasks with work ids.
- * Output: rows with state, task link and actions; opening the
- * folder only when the space is selected and the level is local.
- */
-export function treeViewModel(b: HwBrowse, myTasks: readonly TaskRef[]): TreeModel {
-  const lockable = !b.space.startsWith('user:');
-  return { rows: b.entries.map((e) => treeRow(e, myTasks, lockable)), canOpenFolder: isLocalLevel(b) };
-}
-
-/**
- * Tells whether a browsed level is on this computer.
- *
- * Call: `isLocalLevel(browse)`.
- * Expects: a parsed level; a partly selected space has `selected`
- * and `localPath: null` in unselected topics.
- * Output: true for a selected space whose level is empty or has
- * an entry with a local path.
- */
-function isLocalLevel(b: HwBrowse): boolean {
-  return b.selected && (b.entries.length === 0 || b.entries.some((e) => e.localPath !== null));
-}
-
-/**
- * One browsed entry as a row.
- *
- * Call: `treeRow(entry, myTasks, lockable)`.
- * Expects: a parsed entry; `lockable` false in private spaces.
- * Output: the row with its name (last path segment).
- */
-function treeRow(e: HwBrowseEntry, myTasks: readonly TaskRef[], lockable: boolean): TreeRow {
-  return {
-    name: e.path.split('/').pop() ?? e.path, path: e.path, folder: e.folder, stateText: entryStateText(e),
-    locked: e.state === 'locked' || e.state === 'writable' || e.workId !== undefined, taskLink: taskLink(e.workId, myTasks), actions: entryActions(e, lockable),
-  };
-}
-
-/**
- * Polish state of an entry.
- *
- * Call: `entryStateText(entry)`.
- * Expects: a parsed entry.
- * Output: e.g. "wolny"; a lock adds its writer or "nikt nie pisze".
- */
-function entryStateText(e: HwBrowseEntry): string {
-  const text = STATE_TEXTS[e.state];
-  return e.state === 'locked' ? `${text} — ${e.writer ?? NO_WRITER}` : text;
-}
-
-/**
- * The CogniFly task of a lock.
- *
- * Call: `taskLink(entry.workId, myTasks)`.
- * Expects: a work id (may be missing) and the user's tasks.
- * Output: the task id with its title (the id when not among the
- * user's tasks) for `cdc:<valid id>`, else `null`.
- */
-function taskLink(workId: string | undefined, myTasks: readonly TaskRef[]): TreeRow['taskLink'] {
-  if (!workId?.startsWith(TASK_WORK_PREFIX)) return null;
-  const taskId = workId.slice(TASK_WORK_PREFIX.length);
-  if (!TASK_ID_PATTERN.test(taskId)) return null;
-  return { taskId, title: myTasks.find((t) => t.workId === workId)?.title ?? taskId };
-}
-
-/**
- * Actions offered at an entry.
- *
- * Call: `entryActions(entry, lockable)`.
- * Expects: a parsed entry; `lockable` false in private spaces.
- * Output: lock (free) or request release (locked) where locks
- * exist, history for tracked files (an untracked one has no
- * versions), open for entries with a local path.
- */
-function entryActions(e: HwBrowseEntry, lockable: boolean): TreeAction[] {
-  const out: TreeAction[] = [];
-  if (lockable && e.state === 'free') out.push('lock');
-  if (lockable && e.state === 'locked') out.push('requestRelease');
-  if (!e.folder && e.state !== 'untracked') out.push('history');
-  if (e.localPath !== null) out.push('open');
-  return out;
-}
-
-/**
- * Rows shown with or without "Tylko zablokowane".
- *
- * Call: `visibleRows(model.rows, onlyLocked)`.
- * Expects: rows of `treeViewModel`.
- * Output: all rows, or the locked ones plus folders (a folder may
- * hold locked files deeper down).
- */
-export function visibleRows(rows: readonly TreeRow[], onlyLocked: boolean): TreeRow[] {
-  return rows.filter((r) => !onlyLocked || r.locked || r.folder);
-}
-
-/**
- * The folder path of the browser as steps.
- *
- * Call: `folderCrumbs(level.space, level.folder)`.
- * Expects: a space id and a folder in it (`''` = root, a trailing
- * `/` is allowed).
- * Output: the space root first, then one step per folder with the
- * folder to open when clicked.
- */
-export function folderCrumbs(space: string, folder: string): Crumb[] {
-  const parts = folder.split('/').filter((p) => p !== '');
-  return [
-    { label: spaceName(space), folder: '' },
-    ...parts.map((label, i) => ({ label, folder: parts.slice(0, i + 1).join('/') })),
-  ];
-}
-
-/**
- * Tasks of the inbox as browser references.
+ * Tasks of the inbox as picker references.
  *
  * Call: `taskRefs(view.tasks)`.
  * Expects: tasks of the inbox.
  * Output: id, Heartwood work id and title (the description).
  */
-export function taskRefs(tasks: readonly Task[]): TaskRef[] {
+function taskRefs(tasks: readonly Task[]): TaskRef[] {
   return tasks.map((t) => ({ id: t.id, workId: workIdFor(t.id), title: t.title }));
 }
 
 /**
- * Tasks offered by "Zablokuj do zadania…".
+ * Tasks offered by "Przenieś do zadania…".
  *
  * Call: `lockableTasks(view.tasks, view.sub, info.state)`.
  * Expects: tasks of the inbox, the user's `sub`, the
@@ -666,14 +513,3 @@ export function versionsLabel(count: number): string {
   return `${count} ${plural(count, 'zapis', 'zapisy', 'zapisów')}`;
 }
 
-/**
- * Spaces offered by the browser's space select.
- *
- * Call: `spaceChoices(view.files)`.
- * Expects: the files part of the view.
- * Output: ids of the spaces selected on this computer (none
- * without a status).
- */
-export function spaceChoices(files: FilesView): string[] {
-  return (files.status?.spaces ?? []).map((s) => s.space);
-}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
-  parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
+  parseBrowse, parseStatus, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
 
@@ -83,14 +83,6 @@ describe('checkReply', () => {
     expect(() => checkReply({ ok: false, code: 'LOCKED', message: 'Plik\u0007 blokuje\nAnia.' })).toThrow(expect.objectContaining({ code: 'LOCKED', text: 'Plik blokuje Ania.' }));
     expect(() => checkReply({ ok: false, code: 'LOCKED', message: 'x'.repeat(500) })).toThrow(expect.objectContaining({ text: 'x'.repeat(300) }));
     expect(() => checkReply({ ok: false, code: 'zle kody' })).toThrow(expect.objectContaining({ code: 'BAD_RESPONSE', text: undefined }));
-  });
-});
-
-describe('parseVersions', () => {
-  it('keeps well-formed records only', () => {
-    const v = { seq: 3, versionId: 'v3', sha256: 'ab', size: 10, author: 'ania', at: '2026-11-19T10:00:00Z', kind: 'put' };
-    expect(parseVersions([v, { seq: 'x' }, null])).toEqual([v]);
-    expect(parseVersions('x')).toEqual([]);
   });
 });
 
