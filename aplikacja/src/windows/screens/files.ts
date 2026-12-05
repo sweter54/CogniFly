@@ -322,6 +322,7 @@ export function mountFiles(call: Call): FilesScreen {
   byId('files-reveal-root').addEventListener('click', () => {
     call('files.revealRoot', {}).catch((e) => setStatus(fileErrorText(e), 'error'));
   });
+  byId('files-refresh').append(icon('odswiez'));
   byId('files-reveal-root').append(icon('folder_otworz'));
   byId('files-change-root').append(icon('folder_zmien'));
   byId('files-reset-root').append(icon('folder_domyslny'));

@@ -9,7 +9,7 @@ const ACTIONS: Action[] = [
 
 describe('ACTION_ICONS', () => {
   it('every_action_the_new_thread_button_and_the_folder_buttons_have_an_icon_of_path_data', () => {
-    const names: IconName[] = [...ACTIONS, 'nowy_watek', 'folder_otworz', 'folder_zmien', 'folder_domyslny'];
+    const names: IconName[] = [...ACTIONS, 'nowy_watek', 'folder_otworz', 'folder_zmien', 'folder_domyslny', 'odswiez'];
     expect(Object.keys(ACTION_ICONS).sort()).toEqual([...names].sort());
     for (const n of names) {
       expect(ACTION_ICONS[n].length).toBeGreaterThan(0);
