@@ -2,8 +2,8 @@
 // `currentColor`, so they follow the button text). Pure data, no DOM.
 import type { Action } from './actions.js';
 
-/** Actions plus the extra "Nowy wątek" button. */
-export type IconName = Action | 'nowy_watek';
+/** Actions plus the extra "Nowy wątek" button and the folder buttons of the Pliki screen. */
+export type IconName = Action | 'nowy_watek' | 'folder_otworz' | 'folder_zmien' | 'folder_domyslny';
 
 /** A circle of radius 9 as path data. */
 const CIRCLE = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z';
@@ -22,4 +22,7 @@ export const ACTION_ICONS: Record<IconName, readonly string[]> = {
   pracuj_w_claude: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z'],
   kontynuuj_tutaj: ['M7 5l12 7-12 7z'],
   nowy_watek: ['M12 5v14M5 12h14'],
+  folder_otworz: ['M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1', 'M3 10h19l-2.2 8.2a2 2 0 0 1-1.9 1.5H5a2 2 0 0 1-2-2z'],
+  folder_zmien: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3', 'M3 7v10a2 2 0 0 0 2 2h6', 'M14.5 20.5l.7-3.2 5.6-5.6a1.5 1.5 0 0 1 2.1 2.1l-5.6 5.6z'],
+  folder_domyslny: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5'],
 };

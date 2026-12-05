@@ -310,7 +310,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .status-main { display: flex; align-items: center; gap: 10px; min-width: 0; grid-column: 1; }
 .status-main #files-state { font-weight: 500; overflow-wrap: anywhere; }
 .status-strip #files-root { grid-column: 1; font-size: 12px; min-width: 0; }
-.status-strip #files-reveal-root { grid-column: 2; grid-row: 1 / span 2; }
+.status-strip .strip-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot[data-state="ok"] { background: var(--ok); }
 .dot[data-state="busy"] { background: #d97706; }
@@ -327,3 +327,8 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .issue-lines { list-style: none; margin: 0 0 10px; padding: 0; color: var(--error); font-size: 13px; }
 .issue-lines li { padding: 2px 0; overflow-wrap: anywhere; }
 #files-issue-tree .task-pick { font-size: 12px; }
+
+/* Square icon buttons (folder actions of the Pliki screen). */
+.icon-btn { width: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; }
+.icon-btn[hidden] { display: none; }
+.icon-btn .icon-svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

@@ -660,6 +660,18 @@ export function companyRoot(workFolder: string, company: string, folders: Readon
 }
 
 /**
+ * Tells whether a company's folder was chosen by the person.
+ *
+ * Call: `isCustomRoot(view.workFolder, view.company, view.files.info.root)`.
+ * Expects: the work folder, the company id and the folder in use.
+ * Output: true when the folder in use differs from the default
+ * (`heartwoodRoot`); false for no folder or no company.
+ */
+export function isCustomRoot(workFolder: string, company: string, root: string): boolean {
+  return root !== '' && company !== '' && root !== heartwoodRoot(workFolder, company);
+}
+
+/**
  * Local path inside a space folder.
  *
  * Call: `inSpaceFolder(space.folder, path)`; `path` `''` gives the

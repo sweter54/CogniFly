@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, companyRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -196,6 +196,19 @@ describe('companyRoot', () => {
 
   it('a_company_with_its_own_folder_needs_no_work_folder_for_the_path_itself', () => {
     expect(companyRoot('', 'a', { a: '/x' })).toBe('/x');
+  });
+});
+
+describe('isCustomRoot', () => {
+  it('is_true_only_for_a_folder_other_than_the_default_under_the_work_folder', () => {
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Volumes/Dane/pilot')).toBe(true);
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
+    expect(isCustomRoot('/Users/m/Praca/', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
+  });
+
+  it('is_false_without_a_root_or_a_company', () => {
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '')).toBe(false);
+    expect(isCustomRoot('/Users/m/Praca', '', '/x')).toBe(false);
   });
 });
 

@@ -167,7 +167,11 @@
         </div>
         <div class="status-strip">
           <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span></div>
-          <button type="button" id="files-reveal-root" class="secondary" hidden>Otwórz w Finderze</button>
+          <span class="strip-actions">
+            <button type="button" id="files-reveal-root" class="icon-btn secondary" title="Otwórz folder w Finderze" aria-label="Otwórz folder w Finderze" hidden></button>
+            <button type="button" id="files-change-root" class="icon-btn secondary" title="Zmień folder plików tej firmy…" aria-label="Zmień folder plików tej firmy"></button>
+            <button type="button" id="files-reset-root" class="icon-btn secondary" title="Przywróć domyślny folder" aria-label="Przywróć domyślny folder" hidden></button>
+          </span>
           <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
         </div>
         <ul id="files-issues" class="issue-lines"></ul>
