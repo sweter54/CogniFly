@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { taskIdOf, workIdOf, workStateOf } from '../../src/heartwood/praca.js';
 
 const task = (p: Partial<Task>): Task => ({

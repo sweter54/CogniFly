@@ -12,7 +12,8 @@ export interface ZdarzenieApi {
   requestContext?: { authorizer?: { jwt?: { claims?: Record<string, unknown> } } };
 }
 
-export interface Kontekst { sub: string; firma: string; osoba: string }
+/** Who calls: `token` is the person's bearer token ('' when absent), for calls made as the person (CDC). */
+export interface Kontekst { sub: string; firma: string; osoba: string; token: string }
 export interface Odpowiedz { status: number; body: unknown }
 
 /** Błąd HTTP z kodem aplikacyjnym; do klienta trafia wyłącznie `{kod, ...dodatkowe}`. */
@@ -210,7 +211,7 @@ export async function kontekst(event: ZdarzenieApi): Promise<Kontekst> {
   }
   const osoba = firmy[firma];
   if (typeof osoba !== 'string' || osoba === '') throw new HttpBlad(403, 'BRAK_DOSTEPU');
-  return { sub, firma, osoba };
+  return { sub, firma, osoba, token: tokenOsoby(event) };
 }
 
 /** Treść żądania jako obiekt JSON albo 400. */

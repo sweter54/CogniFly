@@ -2,9 +2,12 @@
 // pushes, merges) and on a schedule; creates the "Dostarcz" task once a
 // PR and its chain are ready. Read-only towards GitHub.
 import { idZdarzenia, type Zdarzenie } from '@cognifly/wspolne';
+import { CdcError, refusalOf } from '@cognifly/wspolne/cdc';
+import { taskMode } from '../cdc/mode.js';
+import { createSystemTask } from '../cdc/system.js';
 import { zapiszZdarzenie } from '../dane/historia.js';
 import { pobierzZadanie, utworzZadanie } from '../dane/kolejka.js';
-import { osobaPoLoginie } from '../dane/konfiguracja.js';
+import { osobaPoLoginie, subOsoby } from '../dane/konfiguracja.js';
 import { companiesWithWatches, saveWatch, updateWatch, watchOf, watchesOf, type Watch } from '../dane/dostarczenia.js';
 import { buildGraph, forgetToken, GithubAccessError, githubFetchers, readToken } from './github.js';
 import { assessChain, type Assessment } from './ocena.js';
@@ -80,7 +83,9 @@ export async function evaluateCompany(firma: string, repo?: string): Promise<voi
  * Expects: a stored watch.
  * Output: the assessment; ready → "Dostarcz" task ensured; merged →
  * watch delivered; closed unmerged → watch closed (no more sweeps);
- * otherwise waiting with reasons.
+ * otherwise waiting with reasons. Ready in mode `cdc`: the task is made
+ * in CDC (`deliverInCdc`); in `przerwa` no task and the watch is left as
+ * it was (a later sweep catches up).
  */
 async function evaluateWatch(w: Watch): Promise<Assessment> {
   const result = await assess(w.firma, { repo: w.repo, number: w.pr }, w);
@@ -91,8 +96,11 @@ async function evaluateWatch(w: Watch): Promise<Assessment> {
   } else if (result.reasons.includes('ZAMKNIETY')) {
     await updateWatch(w.firma, w.repo, w.pr, { status: 'closed', reasons: result.reasons, checkedAt });
   } else if (result.ready) {
-    const deliveryTaskId = await ensureDeliveryTask(w, result.author ?? null);
-    await updateWatch(w.firma, w.repo, w.pr, { status: 'ready', reasons: [], checkedAt, deliveryTaskId, repos });
+    const mode = await taskMode(w.firma);
+    if (mode === 'przerwa') return { ready: result.ready, reasons: result.reasons, order: result.order };
+    const made = mode === 'cdc' ? await deliverInCdc(w, result.author ?? null) : { id: await ensureDeliveryTask(w, result.author ?? null) };
+    if ('id' in made) await updateWatch(w.firma, w.repo, w.pr, { status: 'ready', reasons: [], checkedAt, deliveryTaskId: made.id, repos });
+    else await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: [made.reason], checkedAt, repos });
   } else {
     await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: result.reasons, checkedAt, repos });
   }
@@ -155,6 +163,64 @@ async function ensureDeliveryTask(w: Watch, authorLogin: string | null): Promise
   if (existing) return existing.id;
   const candidates = [...new Set([author, w.reviewer].filter((o): o is string => !!o))];
   return (await utworzZadanie(w.firma, event.id, candidates, { id, opis: event.opis })).id;
+}
+
+/**
+ * Creates (once) the "Dostarcz" task in CDC as the system.
+ *
+ * Call: `await deliverInCdc(watch, authorLogin)`.
+ * Expects: a ready watch in mode `cdc`.
+ * Output: `{ id }` of the CDC task (the watch's own when it has one; else
+ * `externalKey github:deliver:<repo>#<pr>:<sha>`, `related
+ * github:pr:<repo>#<pr>`, candidates author and reviewer as `sub`).
+ * Without a `sub` of the author or the reviewer: no task, `{ reason:
+ * 'BRAK_OSOBY' }` and a note in history. A CDC failure gives `{ reason }`
+ * with its dictionary code (the sweep retries); nothing is thrown.
+ */
+async function deliverInCdc(w: Watch, authorLogin: string | null): Promise<{ id: string } | { reason: string }> {
+  if (w.deliveryTaskId) return { id: w.deliveryTaskId };
+  const person = authorLogin ? await osobaPoLoginie(w.firma, authorLogin) : null;
+  const authorSub = person ? await subOsoby(w.firma, person) : null;
+  const reviewerSub = await subOsoby(w.firma, w.reviewer);
+  const missing = [...(authorSub ? [] : ['autor']), ...(reviewerSub ? [] : ['recenzent'])];
+  if (!authorSub || !reviewerSub) {
+    await recordMissingPerson(w, missing);
+    return { reason: 'BRAK_OSOBY' };
+  }
+  const key = refKey({ repo: w.repo, number: w.pr });
+  try {
+    const task = await createSystemTask(w.firma, {
+      title: `Dostarcz PR #${w.pr} (repo ${w.repo}) — CI zielone, zależności scalone`,
+      description: `https://github.com/${w.repo}/pull/${w.pr}`,
+      candidates: [...new Set([authorSub, reviewerSub])],
+      externalKey: `github:deliver:${key}:${w.acceptedSha}`, related: `github:pr:${key}`,
+    });
+    return { id: task.id };
+  } catch (e) {
+    if (!(e instanceof CdcError)) throw e;
+    const { kod } = refusalOf(e);
+    console.error('dostarczenia: zadanie w CDC nieudane', { firma: w.firma, pr: w.pr, kod, status: e.status });
+    return { reason: kod };
+  }
+}
+
+/**
+ * Notes in history that a delivery has no task for lack of a person.
+ *
+ * Call: `await recordMissingPerson(watch, ['autor'])`.
+ * Expects: the missing roles (`autor`, `recenzent`).
+ * Output: none; one entry per PR and sha (a repeat is ignored), so a
+ * sweep does not pile up entries. `wymagaPracy` is false.
+ */
+async function recordMissingPerson(w: Watch, missing: string[]): Promise<void> {
+  const key = refKey({ repo: w.repo, number: w.pr });
+  await zapiszZdarzenie({
+    id: idZdarzenia('github', `brak_osoby:${key}:${w.acceptedSha}`),
+    firma: w.firma, zrodlo: 'github', typ: 'github.pr.brak_osoby', czas: new Date().toISOString(),
+    podmiot: { repo: w.repo, pr: w.pr, brak: missing.join(',') },
+    opis: `BRAK_OSOBY: brak zadania „Dostarcz” dla PR #${w.pr} (repo ${w.repo}), bo ${missing.join(' i ')} nie ma konta w CDC`,
+    wymagaPracy: false,
+  });
 }
 
 /** EventBridge signal from the webhook, or an empty scheduler event. */

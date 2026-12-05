@@ -42,6 +42,74 @@ export function ssm(scope: Construct, nazwa: string): string {
   return StringParameter.valueForStringParameter(scope, `/platforma/${ETAP}/${nazwa}`);
 }
 
+/** Expected shapes of looked-up values; anything else counts as "not there". */
+const KSZTALT = {
+  https: /^https:\/\/\S+$/,
+  szynaArn: /^arn:aws[a-z-]*:events:[a-z0-9-]+:\d{12}:event-bus\/\S+$/,
+  apiArn: /^arn:aws[a-z-]*:execute-api:[a-z0-9-]+:\d{12}:[A-Za-z0-9]+(\/\S*)?$/,
+};
+
+/**
+ * Reads an SSM parameter of the CDC or Platforma at synth time.
+ *
+ * Call: `odczytaj(this, '/cdc/test/api-url', KSZTALT.https)`.
+ * Expects: a stack with explicit account and region, and the shape the
+ *   value must have.
+ * Output: the parameter value, or '' when it is missing. A missing
+ *   parameter does NOT come back as '': CDK substitutes
+ *   `dummy-value-for-<name>` until the lookup is resolved, so only a value
+ *   of the expected shape counts. The wiring that depends on it (env value,
+ *   IAM statement) is then left out, never built from junk.
+ */
+function odczytaj(scope: Construct, nazwa: string, ksztalt: RegExp): string {
+  const wartosc = StringParameter.valueFromLookup(scope, nazwa, '');
+  return ksztalt.test(wartosc) ? wartosc : '';
+}
+
+/**
+ * Reads the CDC API address of this stage at synth time.
+ *
+ * Call: `adresCdc(this)`.
+ * Output: the value of SSM `/cdc/<ETAP>/api-url`; '' when the parameter
+ *   is missing (clients then see no CDC address). The `/int` routes live
+ *   on the same HTTP API (stage `$default`, IAM authorizer), so this is
+ *   also the `/int` base: CDC publishes no separate `int-url`.
+ */
+function adresCdc(scope: Construct): string {
+  return odczytaj(scope, `/cdc/${ETAP}/api-url`, KSZTALT.https);
+}
+
+/**
+ * Turns the SSM value of the CDC `/int` API into the API's own ARN.
+ *
+ * Call: `bazaArnApi('arn:aws:execute-api:r:a:abc123/*\/*\/int/*')`.
+ * Expects: an execute-api ARN, with or without a `/stage/method/path` tail.
+ * Output: `arn:aws:execute-api:r:a:abc123` (everything before the first
+ *   `/`); '' for an empty value.
+ */
+export function bazaArnApi(wartosc: string): string {
+  return wartosc.split('/')[0] ?? '';
+}
+
+/**
+ * Resource patterns of the CDC task routes the Lambdas may invoke.
+ *
+ * Call: `zasobyTrasZadan('arn:aws:execute-api:r:a:abc123')`.
+ * Output: patterns for `POST|GET /int/orgs/*\/tasks` and
+ *   `GET|PATCH /int/orgs/*\/tasks/*` on every stage. There is no
+ *   `POST .../tasks/import`, no `POST .../tasks/<id>` and no settings
+ *   route; the import and the company settings belong to the operator's own
+ *   role (scripts), never to a Lambda (spec 3.8, N2).
+ */
+export function zasobyTrasZadan(baza: string): string[] {
+  return [
+    `${baza}/*/POST/int/orgs/*/tasks`,
+    `${baza}/*/GET/int/orgs/*/tasks`,
+    `${baza}/*/GET/int/orgs/*/tasks/*`,
+    `${baza}/*/PATCH/int/orgs/*/tasks/*`,
+  ];
+}
+
 /** Detail types of Identity events handled by `TozsamoscZdarzenia`. */
 const TYPY_TOZSAMOSCI = ['person.added', 'person.role_changed', 'person.removed'];
 
@@ -59,28 +127,45 @@ function kontekst(scope: Construct, klucz: string): string {
 /** Detail types of Heartwood events handled by `HeartwoodZdarzenia`. */
 const TYPY_HEARTWOOD = ['lock.release_requested', 'change.rejected', 'lock.broken', 'quota.near', 'quota.exceeded'];
 
-/** Value of the optional `heartwood` CDK context. */
-export interface KontekstHeartwood { intUrl: string; intApiArn: string }
+/** One company's Heartwood in the `heartwood` CDK context. */
+export interface SerwerHeartwood { intUrl: string; intApiArn: string }
+
+/** Value of the optional `heartwood` CDK context: company id -> its Heartwood. */
+export type KontekstHeartwood = Record<string, SerwerHeartwood>;
 
 /**
  * Reads the optional `heartwood` context (a JSON string).
  *
  * Call: `kontekstHeartwood(scope)`.
  * Expects: absent/empty, or JSON
- *   `{"intUrl":"https://...","intApiArn":"arn:..."}`.
+ *   `{"<firma>":{"intUrl":"https://...","intApiArn":"arn:..."}, ...}`
+ *   with at least one company (each company has its own Heartwood).
  * Output: the parsed context, or `undefined` when absent; throws a
- *   Polish error on invalid JSON or missing fields.
+ *   Polish error on invalid JSON, an empty map, an unsafe company id
+ *   or missing fields.
  */
 export function kontekstHeartwood(scope: Construct): KontekstHeartwood | undefined {
   const w = scope.node.tryGetContext('heartwood');
   if (w === undefined || w === null || (typeof w === 'string' && w.trim() === '')) return undefined;
-  const blad = () => new Error('Zły kontekst CDK "heartwood": oczekiwano JSON {"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."} (np. -c heartwood=\'{...}\').');
+  const blad = () => new Error('Zły kontekst CDK "heartwood": oczekiwano JSON {"<firma>":{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."}, ...} z co najmniej jedną firmą (np. -c heartwood=\'{...}\').');
   let o: unknown;
   try { o = typeof w === 'string' ? JSON.parse(w) : w; } catch { throw blad(); }
-  const { intUrl, intApiArn } = (o ?? {}) as Record<string, unknown>;
-  if (typeof intUrl !== 'string' || intUrl.trim() === '' || typeof intApiArn !== 'string' || intApiArn.trim() === '') throw blad();
-  return { intUrl: intUrl.trim(), intApiArn: intApiArn.trim() };
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) throw blad();
+  const wpisy = Object.entries(o as Record<string, unknown>);
+  if (wpisy.length === 0) throw blad();
+  const wynik: KontekstHeartwood = {};
+  for (const [firma, v] of wpisy) {
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(firma) || typeof v !== 'object' || v === null) throw blad();
+    const { intUrl, intApiArn } = v as Record<string, unknown>;
+    if (typeof intUrl !== 'string' || !intUrl.trim().startsWith('https://') || typeof intApiArn !== 'string' || intApiArn.trim() === '') throw blad();
+    wynik[firma] = { intUrl: intUrl.trim(), intApiArn: intApiArn.trim() };
+  }
+  return wynik;
 }
+
+/** The env value `HEARTWOOD_INT`: JSON map company -> its `/int` address. */
+const adresyInt = (k: KontekstHeartwood): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(k).map(([firma, h]) => [firma, h.intUrl])));
 
 /** `Nazwa <adres@x>` -> `adres@x` (tożsamość SES to sam adres). */
 const adresNadawcy = (nadawca: string) => /<([^>]+)>/.exec(nadawca)?.[1] ?? nadawca;
@@ -174,18 +259,76 @@ export class StosCogniFly extends Stack {
       });
     };
 
-    const webhook = wspolne('Webhook', 'wejscie/github.ts', { COGNIFLY_SZYNA: NAZWA_SZYNY });
-    const eskalacja = wspolne('Eskalacja', 'eskalacja/obsluz.ts', {
+    // Addresses of CDC: `CDC_URL` (the person's API, also returned by `GET /ja`)
+    // and `CDC_INT_URL` (the system `/int` routes of the connector): the same
+    // HTTP API, so the same address. '' while the parameter is missing; the
+    // server then fails closed (serwer/src/cdc/system.ts).
+    const adresApiCdc = adresCdc(this);
+    const srodowiskoCdc = { CDC_URL: adresApiCdc, CDC_INT_URL: adresApiCdc };
+    // ARN of the Platforma hub: the webhook publishes GitHub events there (spec 3.8).
+    const szynaPlatformy = odczytaj(this, `/platforma/${ETAP}/hub/arn`, KSZTALT.szynaArn);
+    // ARN of the CDC `/int` API, to scope `execute-api:Invoke` to the task routes.
+    // '' when missing: then NO statement is added (see `odczytaj`).
+    const bazaCdcInt = bazaArnApi(odczytaj(this, `/cdc/${ETAP}/int-invoke-arn`, KSZTALT.apiArn));
+
+    /**
+     * Gives a Lambda the task mode: env and IAM together, never one of them.
+     *
+     * The code (`taskMode` in serwer/src/cdc/mode.ts) reads the SSM parameter
+     * `/cognifly/<etap>/zadania-w-cdc/<firma>` for every Lambda that touches
+     * tasks. The parameter is NOT created by this stack: `ustaw-tryb` is the
+     * only writer, and a missing parameter means `stare`. So the stack neither
+     * creates nor sets it, and the Lambdas may only read it. The env without
+     * the right would break the Lambda even in `stare`.
+     */
+    const zTrybem = <F extends NodejsFunction>(f: F): F => {
+      f.addEnvironment('COGNIFLY_ETAP', ETAP);
+      f.addToRolePolicy(new PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: [this.formatArn({
+          service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/zadania-w-cdc/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+        })],
+      }));
+      return f;
+    };
+    // `PLIKI_ODWOLANIA` is deliberately NOT set on any Lambda: `POST /zadania/{id}/pliki`
+    // stays off (503 PLIKI_WYLACZONE) in EVERY mode (stare, cdc; przerwa answers 503 PRZERWA)
+    // until Heartwood adds an acting-as check on /int refs.
+    // Timeouts: files routes keep a 25 s budget inside the 30 s Lambda limit; API Gateway cuts at 29 s.
+
+    const webhook = zTrybem(wspolne('Webhook', 'wejscie/github.ts', {
+      COGNIFLY_SZYNA: NAZWA_SZYNY, ...(szynaPlatformy ? { PLATFORMA_SZYNA: szynaPlatformy } : {}),
+    }));
+    // Same-account hub: PutEvents is allowed on exactly this bus.
+    if (szynaPlatformy) webhook.addToRolePolicy(new PolicyStatement({ actions: ['events:PutEvents'], resources: [szynaPlatformy] }));
+    const eskalacja = zTrybem(wspolne('Eskalacja', 'eskalacja/obsluz.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, COGNIFLY_NADAWCA: nadawca,
-    }, dlqEskalacji);
+    }, dlqEskalacji));
     // Platforma Identity: licence checks of the API (`GET /access`) and reconciliation.
     const adresTozsamosci = ssm(this, 'tozsamosc/api-url');
-    const api = wspolne('Api', 'api/index.ts', {
+    const api = zTrybem(wspolne('Api', 'api/index.ts', {
       COGNIFLY_TABELA: NAZWA_TABELI, TOZSAMOSC_URL: adresTozsamosci,
-      ...(heartwood ? { HEARTWOOD_INT_URL: heartwood.intUrl } : {}),
-    });
+      ...srodowiskoCdc,
+      ...(heartwood ? { HEARTWOOD_INT: adresyInt(heartwood) } : {}),
+    }));
+    // `GET /ja` hands out each company's file server (Heartwood) from SSM
+    // `/cognifly/<etap>/heartwood/<firma>` (serwer/src/heartwood/adres.ts). Read-only, and
+    // only for the Api: the parameters are written by the operator, never by the stack.
+    api.addToRolePolicy(new PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [this.formatArn({
+        service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/heartwood/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+      })],
+    }));
     // Nasłuch dostarczeń: ocenia zaakceptowane PR (tylko odczyt GitHuba) i tworzy zadania „Dostarcz”.
-    const dostarczenia = wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI });
+    const dostarczenia = zTrybem(wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI, ...srodowiskoCdc }));
+    // System tasks in CDC (delivery tasks, review tasks) go through `/int`, SigV4: only the task
+    // routes, never `POST .../tasks/import` or the settings (those are the operator's).
+    if (bazaCdcInt) {
+      for (const f of [api, dostarczenia]) {
+        f.addToRolePolicy(new PolicyStatement({ actions: ['execute-api:Invoke'], resources: zasobyTrasZadan(bazaCdcInt) }));
+      }
+    }
 
     // Scheduler: grupa + rola, która może wyłącznie wywołać Lambdę eskalacji.
     const grupa = new CfnScheduleGroup(this, 'GrupaEskalacji', { name: NAZWA_GRUPY });
@@ -197,14 +340,14 @@ export class StosCogniFly extends Stack {
     });
     eskalacja.grantInvoke(schedulerRola);
 
-    const przetwarzanie = wspolne('Przetwarzanie', 'przetwarzanie/obsluz.ts', {
+    const przetwarzanie = zTrybem(wspolne('Przetwarzanie', 'przetwarzanie/obsluz.ts', {
       COGNIFLY_SZYNA: NAZWA_SZYNY,
       COGNIFLY_TABELA: NAZWA_TABELI,
       COGNIFLY_NADAWCA: nadawca,
       COGNIFLY_GRUPA_ESKALACJI: NAZWA_GRUPY,
       COGNIFLY_ESKALACJA_ARN: eskalacja.functionArn,
       COGNIFLY_SCHEDULER_ROLA_ARN: schedulerRola.roleArn,
-    }, dlq);
+    }, dlq));
 
     // --- Uprawnienia (least privilege) ---
     const odczytSekretow = (rodzaj: 'github' | 'discord' | 'github-odczyt') => new PolicyStatement({
@@ -221,7 +364,8 @@ export class StosCogniFly extends Stack {
     szyna.grantPutEventsTo(webhook);
     webhook.addToRolePolicy(odczytSekretow('github')); // sekret podpisu cognifly-test/github/<firma>
 
-    for (const f of [przetwarzanie, eskalacja, api, dostarczenia]) tabela.grantReadWriteData(f);
+    // The webhook records each event in the history before it publishes to the bus (wejscie/github.ts).
+    for (const f of [webhook, przetwarzanie, eskalacja, api, dostarczenia]) tabela.grantReadWriteData(f);
     // Token GitHuba tylko do odczytu per firma: cognifly-test/github-odczyt/<firma> (wartość wpisuje admin).
     for (const f of [api, dostarczenia]) f.addToRolePolicy(odczytSekretow('github-odczyt'));
     for (const f of [przetwarzanie, eskalacja]) {
@@ -282,9 +426,9 @@ export class StosCogniFly extends Stack {
     const kolejkiHeartwood: Record<string, Queue> = {};
     const regulyHeartwood: Rule[] = [];
     if (heartwood) {
-      const env = { HEARTWOOD_INT_URL: heartwood.intUrl, COGNIFLY_TABELA: NAZWA_TABELI };
-      const praca = wspolne('HeartwoodPraca', 'heartwood/strumien.ts', env);
-      const zdarzenia = wspolne('HeartwoodZdarzenia', 'heartwood/zdarzenia.ts', { ...env, COGNIFLY_NADAWCA: nadawca });
+      const env = { HEARTWOOD_INT: adresyInt(heartwood), COGNIFLY_TABELA: NAZWA_TABELI };
+      const praca = zTrybem(wspolne('HeartwoodPraca', 'heartwood/strumien.ts', env));
+      const zdarzenia = zTrybem(wspolne('HeartwoodZdarzenia', 'heartwood/zdarzenia.ts', { ...env, COGNIFLY_NADAWCA: nadawca }));
       const dlqHeartwood = new Queue(this, 'DlqHeartwood', {
         queueName: `${PREFIKS}-heartwood-dlq`,
         retentionPeriod: Duration.days(14),
@@ -297,7 +441,7 @@ export class StosCogniFly extends Stack {
       zdarzenia.addToRolePolicy(odczytSekretow('discord'));
       zdarzenia.addToRolePolicy(wysylkaSes);
       const invokeInt = () => new PolicyStatement({
-        actions: ['execute-api:Invoke'], resources: [`${heartwood.intApiArn}/*/*/int/*`],
+        actions: ['execute-api:Invoke'], resources: Object.values(heartwood).map((h) => `${h.intApiArn}/*/*/int/*`),
       });
       praca.addToRolePolicy(invokeInt());
       api.addToRolePolicy(invokeInt()); // GET /zadania/{id}/pliki reads work files
@@ -392,8 +536,8 @@ export class StosCogniFly extends Stack {
     });
     const apiIntegracja = new HttpLambdaIntegration('ApiIntegracja', api);
     for (const [metoda, sciezka] of [
-      [HttpMethod.GET, '/zdarzenia'], [HttpMethod.GET, '/skrzynka'], [HttpMethod.GET, '/zadania/{id}'],
-      [HttpMethod.GET, '/zadania/{id}/pliki'],
+      [HttpMethod.GET, '/zdarzenia'], [HttpMethod.GET, '/zdarzenia/{id}'], [HttpMethod.GET, '/skrzynka'], [HttpMethod.GET, '/zadania/{id}'],
+      [HttpMethod.GET, '/zadania/{id}/pliki'], [HttpMethod.POST, '/zadania/{id}/pliki'],
       [HttpMethod.POST, '/zadania/{id}/biore'], [HttpMethod.POST, '/zadania/{id}/przekaz'], [HttpMethod.POST, '/zadania/{id}/stan'],
       [HttpMethod.POST, '/zadania/{id}/odrzuc'], [HttpMethod.POST, '/zadania/{id}/usun'], [HttpMethod.POST, '/zadania/{id}/watek'],
       [HttpMethod.POST, '/zadania/{id}/akceptuj'], [HttpMethod.POST, '/zadania/{id}/do-poprawy'],

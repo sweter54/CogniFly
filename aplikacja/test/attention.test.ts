@@ -1,20 +1,24 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { Task, TaskState } from '@cognifly/wspolne/api';
+import { classifyTasks } from '@cognifly/wspolne/podsumowanie';
 import { describe, expect, it } from 'vitest';
-import { attentionEntries, attentionQueue, MAX_ATTENTION_ITEMS, menuText, type AttentionItem } from '../src/logic/attention.js';
+import { attentionEntries, attentionQueue, attentionTasks, MAX_ATTENTION_ITEMS, menuText, taskSummary, type AttentionItem } from '../src/logic/attention.js';
 import { conflictKey } from '../src/logic/files-view.js';
 import { DISABLED_INFO, filesView, parseStatus, type HwInfo } from '../src/logic/heartwood.js';
 import type { InboxView } from '../src/windows/protocol.js';
-import { STATUS_REPLY } from './helpers.js';
+import { EMPTY_VIEW, STATUS_REPLY } from './helpers.js';
 
-const task = (n: number, stan: Task['stan'] = 'nowe', opis = `Zadanie ${n}`): Task => ({
-  id: `zad_${String(n).padStart(12, '0')}`, firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis,
+const ME = 'sub-me';
+/** A v2 task; by default free and offered to me. */
+const task = (n: number, state: TaskState = 'wolne', title = `Zadanie ${n}`, over: Partial<Task> = {}): Task => ({
+  id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title, description: '', state, version: 1, candidates: [ME],
+  createdAt: '', updatedAt: '', ...over,
 });
 const running: HwInfo = { state: 'running', root: '/Users/a/Heartwood', restarts: 0, lastError: null };
 
 /** A logged-in view; `status` is a daemon `status` reply or `null`. */
 function view(over: Partial<InboxView> = {}, status: unknown = null, info: HwInfo = running): InboxView {
   return {
-    loggedIn: true, offline: false, email: 'a@b.pl', osoba: 'os_1', tasks: [], updatedAt: null, workFolder: '/w', blocked: null,
+    ...EMPTY_VIEW, loggedIn: true, email: 'a@b.pl', osoba: 'os_1', sub: ME, workFolder: '/w',
     files: filesView(info, status === null ? null : parseStatus(status)), ...over,
   };
 }
@@ -28,7 +32,7 @@ describe('attentionQueue', () => {
   });
 
   it('orders offline, conflicts, unsent spaces, tasks, then the error', () => {
-    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione')] }, STATUS_REPLY, { ...running, lastError: 'ROOT_TOO_LONG' }));
+    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione', 'x', { alarm: undefined })] }, STATUS_REPLY, { ...running, lastError: 'ROOT_TOO_LONG' }));
     expect(keys(items)).toEqual([
       'offline', `conflict:${conflictKey('ws:w1', 'b.docx')}`, `conflict:${conflictKey('ws:w1', 'c.docx')}`, 'unsent:ws:w1', 'unsent:prv:michal',
       `task:${task(1).id}`, 'hw-error',
@@ -71,11 +75,45 @@ describe('attentionQueue', () => {
 
   it('links a waiting task to the inbox, title on one shortened line', () => {
     const long = `Przygotuj\nofertę ${'x'.repeat(80)}`;
-    const [item] = attentionQueue(view({ tasks: [task(7, 'eskalowane', long)] }));
+    const [item] = attentionQueue(view({ tasks: [task(7, 'wolne', long)] }));
     expect(item!.action).toEqual({ kind: 'screen', screen: 'inbox', highlight: task(7).id });
-    expect(item!.text.startsWith('📥 Przygotuj ofertę x')).toBe(true);
+    expect(item!.text.startsWith('📥 Do wzięcia: Przygotuj ofertę x')).toBe(true);
     expect(item!.text.endsWith('…')).toBe(true);
-    expect(Array.from(item!.text).length).toBeLessThanOrEqual(52);
+    expect(Array.from(item!.text).length).toBeLessThanOrEqual(66);
+  });
+
+  it('attention_queue_alarms_first', () => {
+    const tasks = [
+      task(1, 'w_trakcie', 'Popraw', { candidates: [], ownerSub: ME, review: { note: 'n', by: 'x', at: '' } }),
+      task(2, 'wolne', 'Weź'),
+      task(3, 'do_akceptacji', 'Sprawdź', { candidates: [], acceptorSub: ME }),
+      task(4, 'wolne', 'Wróciło', { candidates: ['x'], requester: ME, returned: { note: 'n', by: 'x', at: '' } }),
+      task(5, 'w_trakcie', 'Utknęło', { candidates: [], ownerSub: 'x', alarm: { kind: 'utknelo', at: '' } }),
+      task(6, 'zrobione', 'Gotowe', { alarm: { kind: 'termin', at: '' } }),
+    ];
+    const items = attentionQueue(view({ tasks }));
+    expect(items.map((i) => i.text)).toEqual([
+      '📥 Alarm: Utknęło', '📥 Zwrócone: Wróciło', '📥 Do akceptacji: Sprawdź', '📥 Do wzięcia: Weź', '📥 Do poprawy: Popraw',
+    ]);
+  });
+
+  it('a task in several groups is listed once, in its most urgent place', () => {
+    const t = task(1, 'wolne', 'A', { alarm: { kind: 'nikt_nie_wzial', at: '' } });
+    expect(attentionTasks([t], ME).map((x) => x.group)).toEqual(['alarm']);
+  });
+
+  it('attention_and_summary_use_same_classification', () => {
+    const tasks = [task(1), task(2, 'do_akceptacji', 'B', { acceptorSub: ME }), task(3, 'wolne', 'C', { candidates: ['x'] })];
+    const groups = classifyTasks(tasks, ME);
+    const ids = new Set([...groups.alarmy, ...groups.zwrocone, ...groups.doAkceptacji, ...groups.doWziecia, ...groups.doPoprawy].map((t) => t.id));
+    expect(new Set(attentionTasks(tasks, ME).map((x) => x.task.id))).toEqual(ids);
+    expect(taskSummary(tasks, ME, 4)).toBe('1 do wzięcia, 1 do akceptacji, 4 nieprzeczytane');
+    expect(taskSummary([], ME, 0)).toBe('');
+  });
+
+  it('shows why tasks are missing (switching, CDC not on v2) as a refresh item', () => {
+    const items = attentionQueue(view({ tasksNote: 'Przełączanie zadań', tasks: [] }));
+    expect(items).toEqual([{ key: 'tasks-note', text: 'Przełączanie zadań', action: { kind: 'refresh' } }]);
   });
 
   it('spells out a Heartwood error code and keeps daemon text', () => {

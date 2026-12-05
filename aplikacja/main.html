@@ -9,11 +9,6 @@
   <body>
     <header class="top">
       <strong class="brand">CogniFly</strong>
-      <nav id="nav" hidden>
-        <button type="button" class="tab" data-go="inbox">Skrzynka</button>
-        <button type="button" class="tab" data-go="files">Pliki</button>
-        <button type="button" class="tab" data-go="settings">Ustawienia</button>
-      </nav>
       <span class="spacer"></span>
       <span id="who" class="muted"></span>
       <button type="button" id="logout" class="link" hidden>Wyloguj</button>
@@ -21,10 +16,38 @@
 
     <p id="blocked" class="banner" role="alert" hidden></p>
 
+    <div id="app">
+    <aside id="sidebar" aria-label="Sekcje" hidden>
+      <nav>
+        <button type="button" id="menu-toggle" class="nav-item" aria-label="Menu" aria-expanded="false" title="Menu"><span class="icon" aria-hidden="true">☰</span></button>
+        <button type="button" class="nav-item" data-section="moje" title="Moje"><span class="icon" aria-hidden="true">◉</span><span class="label">Moje</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="nowe" title="Nowe"><span class="icon" aria-hidden="true">✦</span><span class="label">Nowe</span><span class="notes" title="Nieprzeczytane powiadomienia"></span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="do_akceptacji" title="Do akceptacji"><span class="icon" aria-hidden="true">✓</span><span class="label">Do akceptacji</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="alarmy" title="Alarmy"><span class="icon" aria-hidden="true">⚠</span><span class="label">Alarmy</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="zakonczone" title="Zakończone"><span class="icon" aria-hidden="true">✔</span><span class="label">Zakończone</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="wszystkie" title="Wszystkie"><span class="icon" aria-hidden="true">≡</span><span class="label">Wszystkie</span><span class="count"></span></button>
+        <hr />
+        <button type="button" class="nav-item" data-go="files" title="Pliki"><span class="icon" aria-hidden="true">▤</span><span class="label">Pliki</span></button>
+        <button type="button" class="nav-item" data-go="settings" title="Ustawienia"><span class="icon" aria-hidden="true">⚙</span><span class="label">Ustawienia</span></button>
+      </nav>
+    </aside>
+    <div id="divider-side" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość panelu bocznego" tabindex="0"></div>
     <main>
       <p id="status" role="status"></p>
 
+      <section id="screen-nolink" class="lone-panel" hidden>
+        <img class="logo" src="/logo.png" alt="" width="72" height="72" />
+        <h1>CogniFly</h1>
+        <p id="nolink-text" role="status"></p>
+        <div id="nolink-companies" class="company-list"></div>
+        <div class="actions">
+          <button type="button" id="nolink-retry">Spróbuj ponownie</button>
+          <button type="button" id="nolink-settings" class="secondary">Ustawienia</button>
+        </div>
+      </section>
+
       <section id="screen-login" hidden>
+        <img class="logo login-logo" src="/logo.png" alt="" width="56" height="56" />
         <ol class="steps" aria-label="Postęp logowania">
           <li data-step="email">1. E-mail</li>
           <li data-step="code">2. Kod z maila</li>
@@ -38,7 +61,7 @@
             zadanie albo eskalacja. Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
           <form id="email-form" novalidate>
             <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
-            <div class="actions"><button type="submit">Wyślij kod</button></div>
+            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Wyślij kod</button></div>
           </form>
         </div>
 
@@ -49,6 +72,7 @@
           <form id="code-form" novalidate>
             <label>Kod <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
             <div class="actions">
+              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
               <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
               <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
               <button type="submit">Zaloguj</button>
@@ -80,153 +104,144 @@
       </section>
 
       <section id="screen-inbox" hidden>
-        <div class="bar">
-          <h1>Skrzynka</h1>
-          <div class="actions">
-            <button type="button" id="review-open" class="secondary">Poproś o code review</button>
-            <button type="button" id="refresh" class="secondary">Odśwież</button>
+        <p id="tasks-note" class="banner" hidden></p>
+        <p id="autosave" class="hint" hidden></p>
+        <div id="panes" class="panes" data-detail="false">
+          <div id="list-pane">
+            <div class="bar">
+              <h1 id="section-title">Moje</h1>
+              <div class="actions">
+                <button type="button" id="refresh" class="secondary">Odśwież</button>
+              </div>
+            </div>
+            <h2 id="notifications-title" hidden>Powiadomienia</h2>
+            <ul id="notifications" class="notifications"></ul>
+            <ul id="rows" class="row-list"></ul>
+            <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
+          </div>
+          <div id="divider-list" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość listy" tabindex="0"></div>
+          <div id="detail-pane">
+            <button type="button" id="detail-back" class="secondary">← Wstecz</button>
+            <p id="detail-note" class="muted">Wybierz zadanie z listy.</p>
+            <button type="button" id="detail-goto" class="secondary" hidden></button>
+            <ul id="detail" class="tasks"></ul>
           </div>
         </div>
-        <form id="review-form" class="card" novalidate hidden>
-          <h2>Poproś o code review swoich zmian</h2>
-          <label>Repozytorium <input name="repo" placeholder="właściciel/nazwa" spellcheck="false" required /></label>
-          <label>Numer PR <input name="pr" inputmode="numeric" required /></label>
-          <fieldset id="reviewers">
-            <legend>Kto ma zrecenzować</legend>
-          </fieldset>
-          <div class="actions">
-            <button type="button" id="review-cancel" class="secondary">Anuluj</button>
-            <button type="submit">Wyślij prośbę</button>
-          </div>
-        </form>
-        <ul id="list" class="tasks"></ul>
-        <h2 id="done-title" hidden></h2>
-        <ul id="done-list" class="tasks"></ul>
         <template id="task-template">
           <li class="task">
             <span class="badge"></span>
             <p class="desc"></p>
-            <p class="progress"></p>
-            <p class="meta"></p>
-            <div class="actions">
-              <button type="button" class="take">Biorę</button>
-              <button type="button" class="thread">Wróć do wątku w Claude</button>
-              <button type="button" class="claude secondary">Pracuj w Claude</button>
-              <button type="button" class="approve">Akceptuj</button>
-              <button type="button" class="fix secondary">Do poprawy</button>
-              <button type="button" class="reject secondary">Odrzuć</button>
-              <button type="button" class="remove secondary">Usuń</button>
-              <select class="person" aria-label="Przekaż innej osobie">
-                <option value="">Przekaż…</option>
-              </select>
-              <button type="button" class="handover">Przekaż</button>
-              <select class="state" aria-label="Zmień stan">
-                <option value="">Zmień stan…</option>
-                <option value="w_trakcie">W trakcie</option>
-                <option value="do_akceptacji">Do akceptacji</option>
-                <option value="zrobione">Zrobione</option>
-              </select>
-            </div>
-            <details class="task-files" hidden>
-              <summary>Pliki zadania</summary>
-              <div class="actions start">
-                <button type="button" class="files-lock secondary" hidden>Zablokuj pliki…</button>
-                <button type="button" class="release-all secondary" hidden>Zwolnij wszystkie</button>
+            <ul class="flags"></ul>
+            <ul class="action-list"></ul>
+            <p class="description"></p>
+            <button type="button" class="description-toggle link" hidden>Pokaż więcej</button>
+            <section class="task-files">
+              <div class="files-head">
+                <h3>Pliki</h3>
+                <span class="files-summary muted"></span>
+                <span class="files-writer muted"></span>
+                <div class="files-actions">
+                  <button type="button" class="files-lock secondary" hidden>Zablokuj pliki…</button>
+                  <button type="button" class="release-all secondary" hidden>Zwolnij wszystkie</button>
+                </div>
               </div>
-              <p class="files-error" hidden></p>
-              <h3>Zablokowane</h3>
-              <ul class="file-locks rows"></ul>
-              <p class="locks-empty muted" hidden>Brak zablokowanych plików.</p>
-              <p class="hidden-note muted" hidden></p>
-              <h3>Zmienione w zadaniu</h3>
-              <ul class="file-changes rows"></ul>
-              <p class="changes-empty muted" hidden>Brak zmian w tym zadaniu.</p>
-              <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
-            </details>
-            <form class="reject-form actions" hidden>
-              <input class="reason" maxlength="200" required placeholder="Powód odrzucenia" aria-label="Powód odrzucenia">
-              <button type="submit">Odrzuć</button>
-              <button type="button" class="cancel secondary">Anuluj</button>
-            </form>
-            <form class="fix-form actions" hidden>
-              <input class="reason" maxlength="200" required placeholder="Co poprawić" aria-label="Co poprawić">
-              <button type="submit">Wyślij do poprawy</button>
-              <button type="button" class="cancel secondary">Anuluj</button>
-            </form>
-            <form class="accept-form actions" hidden>
-              <label>Kto akceptuje: <select class="acceptor" required><option value="">Wybierz osobę…</option></select></label>
-              <button type="submit">Wyślij do akceptacji</button>
-              <button type="button" class="cancel secondary">Anuluj</button>
-            </form>
+              <p class="files-off muted" hidden>Serwer plików nie działa, więc plików zadania nie widać.</p>
+              <div class="files-body">
+                <p class="files-error" hidden></p>
+                <ul class="file-tree" role="tree"></ul>
+                <p class="tree-empty muted" hidden>Brak plików w tym zadaniu.</p>
+                <p class="hidden-note muted" hidden></p>
+                <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
+              </div>
+            </section>
+            <p class="saved"></p>
+            <p class="meta"></p>
           </li>
         </template>
       </section>
 
       <section id="screen-files" hidden>
         <div class="bar">
-          <h1>Pliki</h1>
-          <div class="actions"><button type="button" id="files-refresh" class="secondary">Odśwież</button></div>
+          <h1 id="files-title">Pliki</h1>
         </div>
-        <p id="files-banner" class="banner" hidden></p>
-        <ul id="files-issues" class="rows"></ul>
+        <div class="status-strip">
+          <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span></div>
+          <span class="strip-actions">
+            <button type="button" id="files-refresh" class="icon-btn secondary" title="Odśwież" aria-label="Odśwież"></button>
+            <button type="button" id="files-reveal-root" class="icon-btn secondary" title="Otwórz folder w Finderze" aria-label="Otwórz folder w Finderze" hidden></button>
+            <button type="button" id="files-change-root" class="icon-btn secondary" title="Zmień folder plików tej firmy…" aria-label="Zmień folder plików tej firmy"></button>
+            <button type="button" id="files-reset-root" class="icon-btn secondary" title="Przywróć domyślny folder" aria-label="Przywróć domyślny folder" hidden></button>
+          </span>
+          <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
+        </div>
+        <section id="work-section">
+          <h2>Praca w toku</h2>
+          <p class="hint">Stan pracy nad zadaniami zapisany w chmurze. Na innym komputerze otwórz zadanie i wybierz „Kontynuuj w Edytorze”.</p>
+          <p class="work-state"><span id="work-dot" class="dot" aria-hidden="true"></span><span id="work-state"></span></p>
+          <ul id="work-list" class="file-tree"></ul>
+          <p id="work-empty" class="muted" hidden>Brak zapisanego stanu pracy.</p>
+        </section>
+        <ul id="files-issues" class="issue-lines"></ul>
         <div id="files-body" hidden>
-          <h2>Przeglądaj przestrzeń</h2>
-          <div class="actions start tree-bar">
-            <select id="tree-space" aria-label="Przestrzeń"></select>
-            <label class="check"><input type="checkbox" id="tree-locked" /> Tylko zablokowane</label>
-            <button type="button" id="tree-reveal" class="secondary" hidden>Otwórz w Finderze</button>
-          </div>
-          <form id="tree-other" class="actions start" novalidate hidden>
-            <input name="space" spellcheck="false" placeholder="np. ws:nazwa" aria-label="Inna przestrzeń" required />
-            <button type="submit">Pokaż</button>
-            <button type="button" id="tree-other-cancel" class="secondary">Anuluj</button>
-          </form>
-          <nav id="tree-crumbs" class="crumbs" aria-label="Folder"></nav>
-          <ul id="tree-rows" class="rows"></ul>
-          <p id="tree-note" class="muted" hidden></p>
-          <h2>Przestrzenie</h2>
-          <ul id="files-spaces" class="rows"></ul>
-          <div class="actions start"><button type="button" id="space-open" class="secondary">Wybierz przestrzeń…</button></div>
-          <form id="space-form" class="card" novalidate hidden>
-            <label>Przestrzeń <input name="space" spellcheck="false" required /></label>
-            <label>Tematy (opcjonalnie, po przecinku) <input name="topics" spellcheck="false" /></label>
-            <div class="actions">
-              <button type="button" id="space-cancel" class="secondary">Anuluj</button>
-              <button type="submit">Wybierz</button>
-            </div>
-          </form>
-          <h2 id="untracked-title">Nieśledzone</h2>
-          <ul id="files-untracked" class="rows"></ul>
-          <h2 id="conflicts-title">Konflikty</h2>
-          <ul id="files-conflicts" class="rows"></ul>
-          <h2 id="skipped-title">Pominięte pliki</h2>
-          <ul id="files-skipped" class="rows"></ul>
-          <h2>Historia wersji</h2>
-          <div class="actions start"><button type="button" id="history-pick" class="secondary">Wybierz plik…</button></div>
-          <p id="history-path"></p>
-          <ul id="files-versions" class="rows"></ul>
+          <section id="files-attention" hidden>
+            <h2 id="attention-title">Wymaga uwagi</h2>
+            <p class="hint">Te pliki nie wysłały się same albo ktoś zmienił je równolegle.</p>
+            <ul id="files-issue-tree" class="file-tree" role="tree"></ul>
+          </section>
+          <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
         </div>
       </section>
 
       <section id="screen-settings" hidden>
         <h1>Ustawienia</h1>
-        <h2>Konto</h2>
+        <div class="bar section-bar"><h2>Konto</h2><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
         <dl class="facts">
           <dt>E-mail</dt><dd id="account-email"></dd>
           <dt>Identyfikator</dt><dd id="account-id"></dd>
-          <dt>Firma</dt>
-          <dd><span id="company-name"></span><select id="company-select" aria-label="Firma" hidden></select></dd>
         </dl>
-        <div class="actions start"><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
+        <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
+        <p class="hint">Wybrać można firmę gotową: z aktywną licencją i zadaniami już w CDC. Pozostałe są przygaszone, z powodem.</p>
+        <div id="company-list" class="company-list"></div>
         <h2>Folder pracy</h2>
         <p class="hint">Tu CogniFly i Claude trzymają pliki zadań; tu otwiera się sesja „Pracuj w Claude”.</p>
         <div class="folder-row">
           <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
           <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
         </div>
-        <div class="actions"><button type="button" id="settings-back">Gotowe</button></div>
+        <h2>Pliki firm</h2>
+        <p class="hint">Każda firma ma własny serwer plików i własny folder na tym komputerze. Domyślnie leży w folderze pracy, ale możesz wskazać inny.</p>
+        <ul id="files-companies" class="files-companies"></ul>
+        <details id="sync-details" class="sync-details">
+          <summary id="sync-title">Wybrane przestrzenie</summary>
+          <p class="hint" id="sync-hint">Zaawansowane. Które działy (przestrzenie) plików aktywnej firmy są kopiowane do jej folderu. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
+          <p id="sync-note" class="muted" hidden></p>
+          <ul id="sync-spaces" class="rows"></ul>
+          <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
+          <form id="space-form" class="card" novalidate hidden>
+          <label>Przestrzeń (np. ws:nazwa) <input name="space" spellcheck="false" required /></label>
+          <label>Tematy (opcjonalnie, po przecinku) <input name="topics" spellcheck="false" /></label>
+          <div class="actions">
+            <button type="button" id="space-cancel" class="secondary">Anuluj</button>
+            <button type="submit">Dodaj</button>
+          </div>
+        </form>
+        </details>
       </section>
     </main>
+    </div>
+    <dialog id="action-dialog" aria-labelledby="dlg-title">
+      <form id="dlg-form">
+        <h2 id="dlg-title"></h2>
+        <p id="dlg-error" class="dlg-error" role="alert" hidden></p>
+        <label id="dlg-text-row"><span id="dlg-text-label"></span><textarea id="dlg-text" rows="3"></textarea></label>
+        <label id="dlg-person-row"><span id="dlg-person-label"></span><select id="dlg-person"></select></label>
+        <label id="dlg-acceptor-row" hidden>Kto akceptuje <select id="dlg-acceptor"></select></label>
+        <div class="actions">
+          <button type="button" id="dlg-cancel" class="secondary">Anuluj</button>
+          <button type="submit" id="dlg-send"></button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/windows/main.ts"></script>
   </body>
 </html>

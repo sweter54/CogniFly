@@ -2,12 +2,16 @@
 // inbox, the files and the settings. Switches screens on tray /
 // notification requests and keeps the header in sync with the session.
 import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protocol.js';
+import { renderCompanyList } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
+import { mountLayout } from './layout-controls.js';
 import { mountLogin } from './screens/login.js';
-import { mountReviewRequest } from './screens/review-request.js';
+import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { installErrorLog, reportError } from './diagnostics.js';
+import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
+import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
 import { byId, connect, messageFor, setStatus } from './ui.js';
@@ -19,11 +23,10 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
  *
  * Call: `renderHeader(view)` on every view change.
  * Expects: main.html header markup.
- * Output: none; nav and logout show only when logged in; the
+ * Output: none; sidebar and logout show only when logged in; the
  * banner shows why work is stopped (logged in only).
  */
 function renderHeader(view: InboxView): void {
-  byId('nav').hidden = needsSetup(view);
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const banner = byId('blocked');
@@ -60,12 +63,17 @@ function needsSetup(view: InboxView): boolean {
  *
  * Call: `showOnly('inbox')`.
  * Expects: sections `#screen-<name>`.
- * Output: none; the status line is cleared and the tab marked.
+ * Output: none; the status line is cleared and the sidebar item marked
+ * (the inbox marks its own section).
  */
 function showOnly(screen: Screen): void {
+  document.body.dataset.screen = screen; // the login screen has no sidebar, even for a logged-in person ("Zmień konto")
   for (const s of SCREENS) byId(`screen-${s}`).hidden = s !== screen;
-  for (const tab of Array.from(document.querySelectorAll<HTMLElement>('.tab'))) {
-    tab.dataset.active = String(tab.dataset.go === screen);
+  for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-go]'))) {
+    item.dataset.active = String(item.dataset.go === screen);
+  }
+  if (screen !== 'inbox') {
+    for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) item.dataset.active = 'false';
   }
   setStatus('');
 }
@@ -86,8 +94,72 @@ async function main(): Promise<void> {
   const login = mountLogin(call, () => view.workFolder !== '');
   const inbox = mountInbox(call);
   const files = mountFiles(call);
-  mountReviewRequest(call, () => view.osoba, () => inbox.refresh());
-  const settings = mountSettings(call, () => go(view.loggedIn ? 'inbox' : 'login'));
+  mountLayout();
+  const settings = mountSettings(call, () => {
+    login.reset();
+    go('login'); // still logged in: "Anuluj" comes back, the old session ends only when the new code is confirmed
+  });
+
+  /**
+   * Sets what surrounds the screen: the sidebar and the inbox give way
+   * to one panel (logo, reason, actions) when the tasks are out of reach.
+   * Call: after the view or the current screen changed. Expects: nothing.
+   * Output: none; the panel replaces the inbox, and the sidebar is gone
+   * on the inbox and settings screens (the files screen keeps it).
+   */
+  function renderChrome(): void {
+    const link = linkState(view);
+    const lone = link.down && current === 'inbox'; // settings keeps the sidebar: it is the way out
+    const bare = needsSetup(view) || lone;
+    byId('sidebar').hidden = bare;
+    byId('app').dataset.chrome = bare ? 'none' : 'full';
+    const panel = link.down && current === 'inbox';
+    byId('screen-nolink').hidden = !panel;
+    const rows = companyRows(view.companies, view.company, view.licences, linkStatus(view));
+    byId('nolink-text').textContent = link.choice && noCompanyReady(rows) ? NONE_READY_TEXT : link.message;
+    byId('screen-inbox').hidden = current !== 'inbox' || panel;
+    const banner = byId('blocked'); // the panel already says why work is stopped
+    banner.hidden = !view.loggedIn || !view.blocked || (panel && link.message === view.blocked);
+    renderCompanies(rows);
+    const changing = view.loggedIn && view.workFolder !== ''; // login shown for another account: it can be cancelled
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.hidden = !changing;
+    if (needsLicenceCheck(current === 'settings' || panel, view.companies, view.licences)) checkCompanies(false);
+  }
+
+  /**
+   * Draws the company list in the settings screen and the no-link panel.
+   * Call: from `renderChrome`. Expects: the rows of `companyRows`.
+   * Output: none.
+   */
+  function renderCompanies(rows: CompanyRow[]): void {
+    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
+    const checking = Object.values(view.licences).some((l) => l.state === 'pending');
+    byId<HTMLButtonElement>('company-refresh').disabled = checking;
+    byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';
+  }
+
+  /**
+   * Asks the background window to check the licences (cached unless forced).
+   * Call: `checkCompanies(force)`. Expects: nothing.
+   * Output: none; results arrive in the view.
+   */
+  function checkCompanies(force: boolean): void {
+    call('company.status', { force }).catch((e) => setStatus(messageFor(e), 'error'));
+  }
+
+  /**
+   * Switches to a ready company.
+   * Call: `await choose(firma)`. Expects: a company of the list.
+   * Output: none; shows the outcome, the view follows.
+   */
+  async function choose(firma: string): Promise<void> {
+    try {
+      await call('config.setCompany', { company: firma });
+      setStatus(`Przełączono na firmę ${firma}.`, 'ok');
+    } catch (e) {
+      setStatus(messageFor(e), 'error');
+    }
+  }
 
   /**
    * Navigates to a screen; until setup is finished (logged in and a
@@ -103,12 +175,14 @@ async function main(): Promise<void> {
     if (current === 'inbox') inbox.render(view);
     if (current === 'settings') {
       settings.showFolder(view.workFolder);
+      settings.showSpaces(view.files, view.company);
       settings.load().catch((e) => setStatus(messageFor(e), 'error'));
     }
     if (current === 'login' && !view.loggedIn) {
       login.reset();
       showLogoutReason(view);
     } else if (current === 'login' && !view.workFolder) login.showFolder();
+    renderChrome();
   }
 
   /**
@@ -126,7 +200,11 @@ async function main(): Promise<void> {
     else if (current === 'login' && newReason) showLogoutReason(view);
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);
-    else if (current === 'settings') settings.showFolder(view.workFolder);
+    else if (current === 'settings') {
+      settings.showFolder(view.workFolder);
+      settings.showSpaces(view.files, view.company);
+    }
+    renderChrome();
   }
 
   const bus = tauriBus();
@@ -140,10 +218,24 @@ async function main(): Promise<void> {
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-go]'))) {
     el.addEventListener('click', () => go(el.dataset.go as Screen));
   }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
+    el.addEventListener('click', () => {
+      go('inbox');
+      inbox.select(el.dataset.section as SectionId);
+    });
+  }
   // Coming back from Claude or the browser: show changes at once instead of waiting for the next poll.
   window.addEventListener('focus', () => {
     if (current === 'inbox') inbox.refresh();
   });
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.addEventListener('click', () => go('inbox'));
+  byId('company-refresh').addEventListener('click', () => checkCompanies(true));
+  byId('nolink-retry').addEventListener('click', () => {
+    checkCompanies(true);
+    setStatus('Sprawdzam połączenie…');
+    call('inbox.refresh', {}).then((next) => { setStatus(''); apply(next as InboxView); }).catch((e) => setStatus(messageFor(e), 'error'));
+  });
+  byId('nolink-settings').addEventListener('click', () => go('settings'));
   byId('logout').addEventListener('click', () => void call('session.logout', {}).catch((e) => setStatus(messageFor(e), 'error')));
   renderHeader(view);
   go(view.loggedIn ? 'inbox' : 'login');

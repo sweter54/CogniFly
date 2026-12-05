@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import type { DynamoDBStreamEvent } from 'aws-lambda';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { IntError, type IntClient } from '../../src/heartwood/klient.js';
 import { changedWork, handleStream } from '../../src/heartwood/strumien.js';
 
@@ -24,7 +24,7 @@ const setup = (subs: Record<string, string> = { michal: 'sub-m', szymon: 'sub-s'
   const putWork = vi.fn<IntClient['putWork']>().mockResolvedValue();
   const log = vi.fn();
   const deps = {
-    client: { putWork } as unknown as IntClient,
+    clientOf: () => ({ putWork }) as unknown as IntClient,
     subOf: async (_f: string, o: string) => subs[o] ?? null,
     log,
   };
@@ -109,6 +109,21 @@ describe('handleStream', () => {
     putWork.mockRejectedValue(new IntError(503, 'UNAVAILABLE'));
     const r = await handleStream(ev(rec(task({}), task({ stan: 'wziete', wlasciciel: 'michal' }), 'FIRMA#pilot#ZAD', 'ev-9')), deps);
     expect(r).toEqual({ batchItemFailures: [{ itemIdentifier: 'ev-9' }] });
+  });
+  it('each company is sent to its own Heartwood; one without any is skipped, not retried', async () => {
+    const pilot = vi.fn<IntClient['putWork']>().mockResolvedValue();
+    const druga = vi.fn<IntClient['putWork']>().mockResolvedValue();
+    const log = vi.fn();
+    const deps = {
+      clientOf: (f: string) => (f === 'pilot' ? { putWork: pilot } : f === 'druga' ? { putWork: druga } : null) as unknown as IntClient | null,
+      subOf: async () => 'sub-m', log,
+    };
+    const zmiana = (firma: string, eventID: string) => rec(task({}), task({ stan: 'wziete', wlasciciel: 'michal' }), `FIRMA#${firma}#ZAD`, eventID);
+    const r = await handleStream(ev(zmiana('pilot', 'e1'), zmiana('druga', 'e2'), zmiana('bez', 'e3')), deps);
+    expect(pilot).toHaveBeenCalledTimes(1);
+    expect(druga).toHaveBeenCalledTimes(1);
+    expect(r.batchItemFailures).toEqual([]);
+    expect(log).toHaveBeenCalledWith('company has no Heartwood, work state skipped', { firma: 'bez' });
   });
   it('ignores non-task records', async () => {
     const { putWork, deps } = setup();

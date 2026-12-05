@@ -1,8 +1,10 @@
-// Settings screen: who I am (from the server), my company (choice only
-// when I belong to several), the work folder and "change account".
+// Settings screen: who I am (from the server), the work folder and
+// "change account" (the company list is drawn by the main window).
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
-import { byId, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import type { FilesView } from '../../logic/heartwood.js';
+import { button, byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
 type Account = Methods['account.get']['result'];
@@ -13,6 +15,8 @@ export interface SettingsScreen {
   load(): Promise<void>;
   /** Shows the current folder (after it changed elsewhere). */
   showFolder(path: string): void;
+  /** Draws the spaces copied to this computer (from a view's files part). */
+  showSpaces(files: FilesView, company: string): void;
 }
 
 /**
@@ -27,22 +31,69 @@ function renderAccount(account: Account): void {
   byId('account-id').textContent = account.osoba ?? '…';
 }
 
+/** Text of a company's server line when it has none the app trusts. */
+const NO_SERVER_TEXT = 'nie skonfigurowany';
+
+/** Text of a company's folder line before a work folder is chosen. */
+const NO_FOLDER_TEXT = 'wybierz folder pracy';
+
 /**
- * Renders the company: plain text for one, a select for several.
+ * Saves the folder chosen for a company's files and redraws the list.
  *
- * Call: `renderCompany(account)`.
- * Expects: `#company-name` and `#company-select` in the markup.
- * Output: none.
+ * Call: `await saveFilesFolder(call, 'pilot', '/Volumes/Dane/pilot', reload)`;
+ * `null` goes back to the default folder.
+ * Expects: a company of the list and an absolute path or `null`.
+ * Output: none; the outcome goes to the status line.
  */
-function renderCompany(account: Account): void {
-  const name = byId('company-name');
-  const select = byId<HTMLSelectElement>('company-select');
-  const many = account.companies.length > 1;
-  name.hidden = many;
-  select.hidden = !many;
-  name.textContent = account.company;
-  select.replaceChildren(...account.companies.map((m) => new Option(`${m.firma} (${m.osoba})`, m.firma)));
-  select.value = account.company;
+async function saveFilesFolder(call: Call, company: string, path: string | null, reload: () => Promise<void>): Promise<void> {
+  try {
+    await call('config.setFilesFolder', { company, path });
+    setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${company}.` : `Zapisano folder plików firmy ${company}.`, 'ok');
+    await reload();
+  } catch (e) {
+    setStatus(messageFor(e), 'error');
+  }
+}
+
+/**
+ * Renders the files of every company: its server and its folder.
+ *
+ * Call: `renderFiles(account.files, call, reload)`.
+ * Expects: settings markup (`#files-companies`); `reload` draws the screen
+ * again after a change.
+ * Output: one row per company with the server host, the local folder (full
+ * path in the tooltip), "Zmień folder…" and, for a chosen folder, "Domyślny";
+ * all text via `textContent`.
+ */
+function renderFiles(rows: Account['files'], call: Call, reload: () => Promise<void>): void {
+  const list = byId('files-companies');
+  list.replaceChildren(...rows.map((r) => {
+    const li = el('li', '');
+    li.append(el('strong', r.firma, 'company-name'));
+    const server = el('span', '', 'files-line');
+    server.append('Serwer: ', el('code', r.server ?? NO_SERVER_TEXT, r.server ? '' : 'muted'));
+    const folder = el('span', '', 'files-line');
+    folder.append('Folder: ', r.folder ? pathEl('code', r.folder) : el('code', NO_FOLDER_TEXT, 'muted'));
+    if (r.custom) folder.append(el('span', ' · wybrany przez Ciebie', 'muted'));
+    const actions = el('span', '', 'files-row-actions');
+    const change = button('Zmień folder…', 'secondary');
+    change.addEventListener('click', () => void (async () => {
+      try {
+        const path = await pickFolder(call, r.folder ?? '');
+        if (path !== null) await saveFilesFolder(call, r.firma, path, reload);
+      } catch (e) {
+        setStatus(messageFor(e), 'error');
+      }
+    })());
+    actions.append(change);
+    if (r.custom) {
+      const reset = button('Domyślny', 'secondary');
+      reset.addEventListener('click', () => void saveFilesFolder(call, r.firma, null, reload));
+      actions.append(reset);
+    }
+    li.append(server, folder, actions);
+    return li;
+  }));
 }
 
 /**
@@ -50,61 +101,51 @@ function renderCompany(account: Account): void {
  *
  * Call: `await changeFolder(call, shown)` on "Wybierz…".
  * Expects: the element showing the folder (full path in `title`).
- * Output: none; cancel keeps the old folder; errors are shown.
+ * Output: true when a new folder was saved; cancel keeps the old
+ * folder (false); errors are shown (false).
  */
-async function changeFolder(call: Call, shown: HTMLElement): Promise<void> {
+async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
   try {
     const path = await pickFolder(call, shown.title);
-    if (path === null) return;
+    if (path === null) return false;
     await call('config.setWorkFolder', { path });
     setPath(shown, path);
     setStatus('Zapisano folder pracy.', 'ok');
+    return true;
   } catch (e) {
     setStatus(messageFor(e), 'error');
-  }
-}
-
-/**
- * Switches the company.
- *
- * Call: `await changeCompany(call, company)` on select change.
- * Expects: a company from the list.
- * Output: none; shows the outcome.
- */
-async function changeCompany(call: Call, company: string): Promise<void> {
-  try {
-    await call('config.setCompany', { company });
-    setStatus(`Przełączono na firmę ${company}.`, 'ok');
-  } catch (e) {
-    setStatus(messageFor(e), 'error');
+    return false;
   }
 }
 
 /**
  * Wires the settings screen.
  *
- * Call: `mountSettings(call, back)` once; `back` leaves the screen.
+ * Call: `mountSettings(call, changeAccount)` once; `changeAccount` opens
+ * the login for another account (the current one stays until the new
+ * login is confirmed). The screen has no "done" button: every change is
+ * saved at once and the sidebar leads away.
  * Expects: main.html settings markup.
  * Output: a handle to load the data and show the folder.
  */
-export function mountSettings(call: Call, back: () => void): SettingsScreen {
+export function mountSettings(call: Call, changeAccount: () => void): SettingsScreen {
   const folder = byId('work-folder');
-  byId('pick-folder').addEventListener('click', () => void changeFolder(call, folder));
-  byId<HTMLSelectElement>('company-select').addEventListener('change', (ev) => {
-    void changeCompany(call, (ev.target as HTMLSelectElement).value);
-  });
-  byId('change-account').addEventListener('click', () => {
-    call('session.logout', {}).catch((e) => setStatus(messageFor(e), 'error'));
-  });
-  byId('settings-back').addEventListener('click', back);
-  return {
+  const spaces = mountSyncSpaces(call);
+  const screen: SettingsScreen = {
     async load() {
       const account = await call('account.get', {});
       renderAccount(account);
-      renderCompany(account);
+      renderFiles(account.files, call, () => screen.load());
     },
     showFolder(path) {
       setPath(folder, path);
     },
+    showSpaces(files, company) {
+      spaces.render(files, company);
+    },
   };
+  // The company folders hang under the work folder: redraw them after it changed.
+  byId('pick-folder').addEventListener('click', () => void changeFolder(call, folder).then((saved) => (saved ? screen.load() : undefined)));
+  byId('change-account').addEventListener('click', changeAccount);
+  return screen;
 }

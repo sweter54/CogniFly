@@ -21,7 +21,7 @@
  */
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import type { Task } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { workIdOf, workStateOf } from '../../serwer/src/heartwood/praca.js';
 
 type Right = 'none' | 'read' | 'write' | 'admin';

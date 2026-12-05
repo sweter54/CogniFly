@@ -1,5 +1,7 @@
 # CogniFly jako producent zdarzeń i interfejs zadań CDC (projekt)
 
+> **Zastąpiony 2026-12-01** przez `2026-12-01-cognifly-klient-zadan-cdc-v2-design.md` (kontrakt CDC v2: pięć stanów). Ten dokument opisuje stany v1 i zostaje jako historia; nie implementować według niego.
+
 Data: 2026-11-22. Status: zaakceptowany przez Michała (2026-11-22). Opiera się na zaakceptowanym kontrakcie zadań CDC
 (sweter54/CDC, PR #5, `docs/superpowers/specs/2026-11-22-cdc-zadania-kontrakt-design.md`, dalej „kontrakt”).
 Implementacja po akceptacji tego projektu i po wdrożeniu API zadań CDC na test.

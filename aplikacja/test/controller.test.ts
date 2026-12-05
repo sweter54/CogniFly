@@ -1,7 +1,9 @@
+import type { Task, TaskState } from '@cognifly/wspolne/api';
+import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { describe, expect, it, vi } from 'vitest';
 import { accessMessage, ACCESS_EVERY_MS } from '../src/logic/access.js';
 import { DEFAULT_CONFIG } from '../src/logic/config.js';
-import { Controller, waitingCount, type Ports } from '../src/logic/controller.js';
+import { Controller, type Ports } from '../src/logic/controller.js';
 import { errorCode, errorDetail, NetworkError } from '../src/logic/errors.js';
 import type { HeartwoodPort, HwInfo, HwReply, HwRequest } from '../src/logic/heartwood.js';
 import type { FetchFn } from '../src/logic/http.js';
@@ -11,17 +13,40 @@ import { rpcClient, rpcServer, RpcError } from '../src/logic/rpc.js';
 import { jwt, memoryBus, memoryVault, STATUS_REPLY } from './helpers.js';
 
 const NOW = 50_000_000;
+const ME = 'sub-me';
+const CDC = 'https://cdc.example.test';
+/** The built-in connection of the tests: the pilot stack plus a CDC host. */
+const BUILT_IN = { ...DEFAULT_CONFIG, cdcHost: 'cdc.example.test' };
 const id = (n: number) => `zad_${String(n).padStart(12, '0')}`;
-const task = (n: number, stan = 'nowe') => ({ id: id(n), firma: 'pilot', zdarzenieId: 'e', kandydaci: ['michal'], stan, utworzono: '', opis: `Review PR #${n}` });
+/** A CDC v2 task; by default free and offered to me. */
+const task = (n: number, state: TaskState = 'wolne', over: Partial<Task> = {}): Task => ({
+  id: id(n), org: 'pilot', title: `Review PR #${n}`, description: '', state, version: n + 10, candidates: [ME],
+  createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', ...over,
+});
+/** An unread CDC notification. */
+const note = (n: number, taskId?: string) => ({ id: `n${n}`, type: 'task.assigned', title: `Powiadomienie ${n}`, createdAt: '2026-12-01T10:00:00Z', ...(taskId ? { taskId } : {}) });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const goodSession = JSON.stringify({ accessToken: 'A', refreshToken: 'R', expiresAt: NOW + 3_600_000, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId });
+/** A controller with the test connection. */
+const controller = (ports: Ports) => new Controller(ports, BUILT_IN);
 
 const ROOT = '/Users/m/Heartwood';
+
+/** Copies of one conflict as the daemon reports them (absolute local paths). */
+const COPY_A = '/Users/m/Heartwood/pilot/w1/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx';
+const COPY_B = '/Users/m/Heartwood/pilot/w1/Oferty/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx';
+const DAEMON_CONFLICT = {
+  space: 'ws:w1', path: 'b.docx', copyPath: COPY_A, at: '2026-11-19T10:00:00Z', message: 'Ktoś zmienił plik.', count: 2,
+  copies: [{ copyPath: COPY_A, at: '2026-11-19T10:00:00Z' }, { copyPath: COPY_B, at: '2026-11-18T09:00:00Z' }],
+};
+
+/** The file server `GET /ja` hands out for a company in these tests. */
+const hwOf = (firma: string) => ({ url: `https://${firma}.execute-api.eu-central-1.amazonaws.com`, wsUrl: `wss://${firma}ws.execute-api.eu-central-1.amazonaws.com/prod` });
 
 /** Stored session whose access token carries `sub`. */
 const sessionOf = (sub: string) => JSON.stringify({ accessToken: jwt({ sub }), refreshToken: 'R', expiresAt: NOW + 3_600_000, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId });
 /** One lock row of a `work-files` reply. */
-const LOCK_W1 = { space: 'ws:w1', path: 'a.docx', folder: false, by: 'u-me', at: '2026-11-19T10:00:00Z', workId: `cognifly:${id(7)}`, writer: 'u-me', localPath: null };
+const LOCK_W1 = { space: 'ws:w1', path: 'a.docx', folder: false, by: 'u-me', at: '2026-11-19T10:00:00Z', workId: `cdc:${id(7)}`, writer: 'u-me', localPath: null };
 /** One version row of a `work-files` reply. */
 const version = (seq: number) => ({ space: 'ws:w1', path: 'a.docx', seq, author: 'u-me', at: '2026-11-19T10:00:00Z', kind: 'put', localPath: null });
 /** A `work-files` reply page. */
@@ -68,18 +93,45 @@ function fakeHeartwood() {
   return { hw, port };
 }
 
-/** Fake backend: routes by URL; `inbox` is mutable between polls. */
-function setup(opts: { session?: string | null; inbox?: unknown[]; workFolder?: string } = {}) {
+/** One recorded CDC call: method, path after the org, body, `If-Match`. */
+interface CdcCall { method: string; path: string; body: unknown; ifMatch?: string }
+
+/** Fake backend: routes by URL; `tasks`, `notes` and answers are mutable. */
+function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: string; company?: string | null } = {}) {
   const state = {
-    inbox: opts.inbox ?? [], offline: false, cognito: [] as unknown[], firmy: [{ firma: 'pilot', osoba: 'michal' }],
+    tasks: (opts.tasks ?? []) as unknown[], notes: [] as unknown[], unread: null as number | null, offline: false, cognito: [] as unknown[],
+    firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string; heartwood?: unknown }[],
+    /** Companies without an address of their own get `hwOf(firma)`; `null` = none. */
+    noFileServer: new Set<string>(),
+    cdcUrl: CDC, contexts: null as unknown[] | null, cdcDown: false,
     /** Answer of Identity `GET /access`; an Error makes it fail like the network. */
-    access: { active: true } as unknown, now: NOW, inboxError: null as unknown,
-    /** Access token the API accepts despite `inboxError` (a fresh claim). */
+    access: { active: true } as unknown, now: NOW, apiError: null as unknown,
+    /** Access token the API accepts despite `apiError` (a fresh claim). */
     licensedToken: null as string | null, refreshes: 0, accessGate: Promise.resolve() as Promise<void>,
+    /** CDC answer to a change by path end (a list is used up in order), else 200 with a task. */
+    cdcAnswer: {} as Record<string, [number, unknown] | [number, unknown][]>, cdcCalls: [] as CdcCall[],
   };
-  /** API licence refusal for a request, while `inboxError` is set. */
-  const refused = (init: RequestInit) => state.inboxError
+  /** API licence refusal for a request, while `apiError` is set. */
+  const refused = (init: RequestInit) => state.apiError
     && (init.headers as Record<string, string>).Authorization !== `Bearer ${state.licensedToken}`;
+  /** Answers one CDC request. */
+  const cdc = (url: string, init: RequestInit): Response => {
+    if (state.cdcDown) throw new TypeError('timeout');
+    const path = new URL(url).pathname.replace(/^\/orgs\/[^/]+/, '');
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && path === '/tasks') return json(200, { items: state.tasks });
+    if (method === 'GET' && path === '/notifications') return json(200, { items: state.notes, unread: state.unread ?? state.notes.length });
+    if (method === 'GET' && path === '/me/context') return state.contexts ? json(200, { items: state.contexts }) : json(404, { code: 'NOT_FOUND' });
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    state.cdcCalls.push({ method, path, body, ifMatch: (init.headers as Record<string, string>)['If-Match'] });
+    if (path === '/notifications/read') return json(200, { marked: (body as { ids: string[] }).ids.length });
+    const key = Object.keys(state.cdcAnswer).find((k) => path.endsWith(k));
+    const planned = key === undefined ? undefined : state.cdcAnswer[key];
+    const list = Array.isArray(planned) && (planned.length === 0 || Array.isArray(planned[0]));
+    const answer = list ? (planned as [number, unknown][]).shift() : planned as [number, unknown] | undefined;
+    if (answer) return json(answer[0], answer[1]);
+    return json(200, path.endsWith('/results') ? { id: 'r1' } : task(1, 'w_trakcie'));
+  };
   const fetch: FetchFn = vi.fn(async (url: string, init: RequestInit) => {
     if (state.offline) throw new TypeError('offline');
     if (url.startsWith('https://cognito-idp')) {
@@ -98,14 +150,13 @@ function setup(opts: { session?: string | null; inbox?: unknown[]; workFolder?: 
       await state.accessGate;
       if (state.access instanceof Error) throw state.access;
       const org = new URL(url).searchParams.get('org');
-      return json(200, typeof state.access === 'function' ? state.access(org) : state.access);
+      const answer = typeof state.access === 'function' ? state.access(org) : state.access;
+      if (answer instanceof Error) throw answer;
+      return json(200, answer);
     }
-    if (url.endsWith('/ja')) return json(200, { firmy: state.firmy });
-    if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania' }, { osoba: 'michal' }] });
-    if (url.endsWith('/recenzje')) return json(200, { zadanie: task(9) });
-    if (url.endsWith('/skrzynka')) return refused(init) ? json(403, state.inboxError) : json(200, { zadania: state.inbox });
-    if (url.endsWith('/biore')) return json(409, { kod: 'ZAJETE', wlasciciel: 'szymon' });
-    if (/\/(odrzuc|usun|przekaz|akceptuj|do-poprawy|stan)$/.test(url)) return refused(init) ? json(403, state.inboxError) : json(200, { zadanie: task(1, 'odrzucone') });
+    if (url.startsWith(CDC)) return cdc(url, init);
+    if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy.map((f) => ({ ...(state.noFileServer.has(f.firma) ? {} : { heartwood: hwOf(f.firma) }), ...f })) });
+    if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
     return json(404, { kod: 'NIE_ZNALEZIONO' });
   });
   const views: InboxView[] = [];
@@ -121,11 +172,19 @@ function setup(opts: { session?: string | null; inbox?: unknown[]; workFolder?: 
     openUrl: vi.fn(async () => undefined),
     revealFolder: vi.fn(async () => undefined),
     pickFolder: vi.fn(async (): Promise<string | null> => '/Users/m/repo'),
+    setBadge: vi.fn(async () => undefined),
     now: () => state.now,
   };
-  if (opts.workFolder) ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: opts.workFolder }));
-  return { c: new Controller(ports), ports, state, views, hw };
+  // The person's own earlier choice: nothing about a company is built into the app.
+  // `company: null` = a fresh install that never chose one.
+  if (opts.company !== null) ports.store.setItem('cognifly.config', JSON.stringify({ company: opts.company ?? 'pilot', workFolder: opts.workFolder ?? '' }));
+  return { c: controller(ports), ports, state, views, hw };
 }
+
+/** URLs of the CDC requests made so far. */
+const cdcReads = (ports: Ports) => vi.mocked(ports.fetch).mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith(CDC));
+/** Number of `mine=1` list reads so far. */
+const listReads = (ports: Ports) => cdcReads(ports).filter((u) => u.includes('/tasks?mine=1')).length;
 
 describe('Controller', () => {
   it('without a session opens the login window and does not poll', async () => {
@@ -135,21 +194,40 @@ describe('Controller', () => {
     expect(ports.fetch).not.toHaveBeenCalled();
   });
 
-  it('first poll counts tasks without notifying; a new task notifies once with opis only', async () => {
-    const { c, ports, state } = setup({ inbox: [task(1), task(2, 'wziete')] });
+  it('reads tasks and notifications from CDC with the session token', async () => {
+    const { c, ports } = setup({ tasks: [task(1), task(2, 'w_trakcie', { ownerSub: ME })] });
     const v = await c.start();
-    expect(waitingCount(v)).toBe(1);
-    expect(ports.notify).not.toHaveBeenCalled();
+    expect(v).toMatchObject({ sub: ME, taskMode: 'cdc', tasksNote: null, unread: 0 });
+    expect(v.tasks.map((t) => t.id)).toEqual([id(1), id(2)]);
+    const call = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).startsWith(`${CDC}/orgs/pilot/tasks?mine=1`))!;
+    expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer A');
+  });
 
-    state.inbox = [task(1), task(3)];
+  it('first_poll_only_remembers; new_notification_toasts_once_by_id with the title only', async () => {
+    const { c, ports, state } = setup();
+    state.notes = [note(1)];
+    await c.start();
+    expect(ports.notify).not.toHaveBeenCalled();
+    state.notes = [note(1), note(2, id(1))];
     await c.poll();
     await c.poll();
     expect(ports.notify).toHaveBeenCalledTimes(1);
-    expect(ports.notify).toHaveBeenCalledWith('CogniFly — nowe zadanie', 'Review PR #3');
+    expect(ports.notify).toHaveBeenCalledWith('CogniFly', 'Powiadomienie 2');
+  });
+
+  it('badge_uses_unread_from_cdc', async () => {
+    const { c, ports, state } = setup();
+    state.notes = [note(1)];
+    state.unread = 7;
+    const v = await c.start();
+    expect(v.unread).toBe(7);
+    expect(ports.setBadge).toHaveBeenLastCalledWith(7);
+    await c.logout();
+    expect(c.current().unread).toBe(0);
   });
 
   it('offline keeps tasks and session, marks offline, recovers', async () => {
-    const { c, ports, state } = setup({ inbox: [task(1)] });
+    const { c, ports, state } = setup({ tasks: [task(1)] });
     await c.start();
     state.offline = true;
     const v = await c.poll();
@@ -157,11 +235,196 @@ describe('Controller', () => {
     expect(v.tasks).toHaveLength(1);
     expect(await ports.vault.read()).not.toBeNull();
     state.offline = false;
-    expect((await c.poll()).offline).toBe(false);
+    expect(await c.poll()).toMatchObject({ offline: false, tasksNote: null });
+  });
+
+  it('timeout_retries_then_shows_text', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    const before = listReads(ports);
+    state.cdcDown = true;
+    const v = await c.poll();
+    expect(listReads(ports) - before).toBe(2);
+    expect(v).toMatchObject({ tasksNote: komunikat({ kod: 'CDC_NIEDOSTEPNE' }), offline: true });
+    expect(v.tasks).toHaveLength(1);
+    state.cdcDown = false;
+    expect(await c.poll()).toMatchObject({ tasksNote: null, offline: false });
+  });
+
+  it('v1_state_shows_server_not_v2_and_renders_no_task', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    state.tasks = [task(1), { ...task(2), state: 'nowe' }];
+    const v = await c.poll();
+    expect(v.tasks).toEqual([]);
+    expect(v.tasksNote).toBe('Serwer CDC jeszcze nie na v2.');
+  });
+
+  it('tryb_stare_shows_switching_and_calls_no_cdc; the switch to cdc shows up at the next poll', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'stare' }];
+    state.notes = [note(1)];
+    const v = await c.start();
+    expect(v).toMatchObject({ taskMode: 'stare', tasks: [], unread: 0, tasksNote: expect.stringMatching(/^Przełączanie zadań/) });
+    expect(cdcReads(ports)).toEqual([]);
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZADANIA_POZA_CDC' });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'przerwa' }];
+    expect(await c.poll()).toMatchObject({ taskMode: 'przerwa', tasksNote: komunikat({ kod: 'PRZERWA' }) });
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'PRZERWA' });
+    expect(cdcReads(ports)).toEqual([]);
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }];
+    expect(await c.poll()).toMatchObject({ taskMode: 'cdc', tasksNote: null, tasks: [task(1)] });
+  });
+
+  it('host_outside_config_is_refused: no CDC call, the reason is shown', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    state.cdcUrl = 'https://evil.example/';
+    const v = await c.start();
+    expect(v.tasksNote).toMatch(/Zaktualizuj aplikację/);
+    expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).startsWith('https://evil'))).toEqual([]);
+  });
+
+  it('a CDC 401 after a good refresh keeps the session and the poll (CDC refuses the CogniFly login)', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    state.notes = [note(1)];
+    await c.start();
+    const screens = vi.mocked(ports.showScreen).mock.calls.length;
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => (String(url).startsWith(CDC) ? json(401, {}) : base(url, init)));
+    const v = await c.poll();
+    expect(state.refreshes).toBeGreaterThanOrEqual(1);
+    expect(v).toMatchObject({ loggedIn: true, tasks: [], notifications: [], unread: 0, tasksNote: expect.stringMatching(/^CDC nie przyjmuje logowania CogniFly/) });
+    expect(await ports.vault.read()).not.toBeNull();
+    expect(vi.mocked(ports.showScreen).mock.calls.length).toBe(screens);
+    const before = listReads(ports);
+    await c.poll();
+    expect(listReads(ports)).toBeGreaterThan(before);
+  });
+
+  it('a CDC 401 whose refresh really fails logs out (WYMAGA_LOGOWANIA)', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith(CDC)) return json(401, {});
+      if (String(url).startsWith('https://cognito-idp')) return json(400, { __type: 'NotAuthorizedException' });
+      return base(url, init);
+    });
+    const v = await c.poll();
+    expect(v).toMatchObject({ loggedIn: false, tasks: [], sub: null });
+    expect(ports.showScreen).toHaveBeenLastCalledWith('login');
+  });
+
+  it('a rollback cdc -> stare between two polls stops every CDC call at the next poll', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    expect((await c.start()).tasks).toHaveLength(1);
+    const before = cdcReads(ports).length;
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'stare' }];
+    const v = await c.poll();
+    expect(cdcReads(ports).length).toBe(before);
+    expect(v).toMatchObject({ taskMode: 'stare', tasks: [], tasksNote: expect.stringMatching(/^Przełączanie zadań/) });
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZADANIA_POZA_CDC' });
+    expect(cdcReads(ports).length).toBe(before);
+  });
+
+  it('the first poll of an app run only remembers, even with a stored memory', async () => {
+    const { ports, state } = setup();
+    ports.store.setItem('cognifly.seen.v2', JSON.stringify(['n1']));
+    state.notes = [note(1), note(2), note(3)];
+    const c = controller(ports);
+    await c.start();
+    expect(ports.notify).not.toHaveBeenCalled();
+    state.notes = [note(1), note(2), note(3), note(4)];
+    await c.poll();
+    expect(vi.mocked(ports.notify).mock.calls).toEqual([['CogniFly', 'Powiadomienie 4']]);
+  });
+
+  it('who the person is is forgotten on logout and login (another person on the same computer)', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    expect((await c.start()).sub).toBe(ME);
+    await c.logout();
+    expect(c.current().sub).toBeNull();
+    const h = c.handlers();
+    await h['login.sendCode']!({ email: 'm@x.pl' });
+    state.firmy = [{ firma: 'pilot', osoba: 'ania', tryb: 'cdc' }];
+    await h['login.confirm']!({ code: '123456' });
+    expect(c.current()).toMatchObject({ sub: null, osoba: null, tasks: [] });
+    await c.poll();
+    expect(c.current().osoba).toBe('ania');
+  });
+
+  it('a /ja answer arriving after logout keeps nothing of the old person', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja')) await gate;
+      return base(url, init);
+    });
+    const poll = c.poll();
+    await vi.waitFor(() => expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).endsWith('/ja')).length).toBe(2));
+    await c.logout();
+    open();
+    await poll;
+    expect(c.current()).toMatchObject({ loggedIn: false, sub: null, osoba: null, taskMode: null, tasks: [], tasksNote: null, offline: false });
+    expect((await c.handlers()['account.get']!({})) as { companies: unknown[] }).toMatchObject({ companies: [] });
+  });
+
+  it('a /ja answer of the old session arriving after a new login is dropped', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let held = true;
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja') && held) {
+        held = false;
+        const old = await base(url, init); // answered for the old person
+        await gate;
+        return old;
+      }
+      return base(url, init);
+    });
+    const poll = c.poll();
+    await vi.waitFor(() => expect(held).toBe(false));
+    await c.logout();
+    const h = c.handlers();
+    await h['login.sendCode']!({ email: 'm@x.pl' });
+    state.firmy = [{ firma: 'pilot', osoba: 'ania', tryb: 'cdc' }];
+    await h['login.confirm']!({ code: '123456' });
+    open();
+    await poll;
+    expect(c.current()).toMatchObject({ loggedIn: true, osoba: null, sub: null }); // the old answer (michal) was dropped
+    await c.poll();
+    expect(c.current()).toMatchObject({ loggedIn: true, osoba: 'ania', sub: ME });
+  });
+
+  it('a transient /ja failure keeps the tasks, marks offline and is not "switching"', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    const base = vi.mocked(ports.fetch).getMockImplementation()!;
+    vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/ja')) throw new TypeError('offline');
+      return base(url, init);
+    });
+    const v = await c.poll();
+    expect(v).toMatchObject({ offline: true, taskMode: 'cdc', tasksNote: null });
+    expect(v.tasks).toHaveLength(1);
+  });
+
+  it('a revoked session forgets the person (sub)', async () => {
+    const { c, ports } = setup({ tasks: [task(1)] });
+    await c.start();
+    vi.mocked(ports.fetch).mockImplementation(async (url) => json(String(url).includes('cognito') ? 400 : 401, { __type: 'NotAuthorizedException' }));
+    await c.poll();
+    expect(c.current()).toMatchObject({ loggedIn: false, sub: null, osoba: null });
   });
 
   it('login: wrong code keeps the pending login, right code stores session and polls', async () => {
-    const { c, ports } = setup({ session: null, inbox: [task(1)] });
+    const { c, ports } = setup({ session: null, tasks: [task(1)] });
     await c.start();
     const h = c.handlers();
     expect(await h['login.sendCode']!({ email: 'm@x.pl' })).toEqual({ email: 'm@x.pl' });
@@ -174,7 +437,7 @@ describe('Controller', () => {
   it('a revoked session switches to the login screen and clears the vault', async () => {
     const { ports } = setup({ session: JSON.stringify({ accessToken: 'A', refreshToken: 'R', expiresAt: NOW, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId }) });
     const revoked: FetchFn = vi.fn(async (url: string) => json(url.includes('cognito') ? 400 : 401, { __type: 'NotAuthorizedException' }));
-    const c = new Controller({ ...ports, fetch: revoked });
+    const c = controller({ ...ports, fetch: revoked });
     expect((await c.start()).loggedIn).toBe(false);
     expect(ports.showScreen).toHaveBeenCalledWith('login');
     expect(await ports.vault.read()).toBeNull();
@@ -185,42 +448,259 @@ describe('Controller', () => {
     await expect(c.handlers()['login.confirm']!({ code: '123456' })).rejects.toMatchObject({ code: 'NO_PENDING_LOGIN' });
   });
 
-  it('take returns BUSY with the owner', async () => {
-    const { c } = setup({ inbox: [task(1)] });
+  it('take sends the version of the view; ZAJETE comes back with the dictionary text', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
     await c.start();
-    expect(await c.handlers()['inbox.take']!({ id: id(1) })).toEqual({ status: 'BUSY', owner: 'szymon' });
+    state.cdcAnswer['/take'] = [409, { code: 'CONFLICT', powod: 'ZAJETE', wlasciciel: 'szymon' }];
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZAJETE', text: 'szymon już to wzięła/wziął.' });
+    expect(state.cdcCalls).toEqual([{ method: 'POST', path: `/tasks/${id(1)}/take`, body: undefined, ifMatch: '"11"' }]);
+  });
+
+  it('refusal_texts_use_shared_dictionary on the way to the window', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    state.cdcAnswer['/state'] = [409, { powod: 'ZLY_STAN', stan: 'do_akceptacji' }];
+    const b = memoryBus();
+    await rpcServer(b('background'), c.handlers(), errorCode, errorDetail);
+    const call = await rpcClient(b('main'), 'main');
+    const err = await call('task.finish', { id: id(1) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RpcError);
+    expect(err).toMatchObject({ code: 'ZLY_STAN', detail: komunikat({ kod: 'ZLY_STAN', stan: 'do_akceptacji' }, 'zrobione') });
+  });
+
+  it('taken here: the view remembers it (the Claude button stays "Pracuj w Claude")', async () => {
+    const { c } = setup({ tasks: [task(1)] });
+    await c.start();
+    await c.handlers()['inbox.take']!({ id: id(1) });
+    expect((await c.poll()).takenHere).toEqual([id(1)]);
+  });
+
+  it('a task not in the view is not sent (NIE_ZNALEZIONO); a bad id is BAD_TASK_ID', async () => {
+    const { c, state } = setup({ tasks: [] });
+    await c.start();
+    await expect(c.handlers()['inbox.take']!({ id: id(5) })).rejects.toMatchObject({ code: 'NIE_ZNALEZIONO' });
+    await expect(c.handlers()['inbox.take']!({ id: '../x' })).rejects.toMatchObject({ code: 'BAD_TASK_ID' });
+    expect(state.cdcCalls).toEqual([]);
+  });
+
+  it('stale_version_refreshes_list', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    state.cdcAnswer['/take'] = [412, { powod: 'NIEAKTUALNE', wersja: 12 }];
+    state.tasks = [task(1, 'wolne', { version: 12 })];
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'NIEAKTUALNE' });
+    await vi.waitFor(() => expect(c.current().tasks[0]!.version).toBe(12));
+    expect(listReads(ports)).toBe(2);
+  });
+
+  it('release: hand over to a sub, or give up with a reason; checks before sending', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    const h = c.handlers();
+    await h['task.release']!({ id: id(1), to: 'sub-ania' });
+    await h['task.release']!({ id: id(1), note: '  Nie mój obszar ' });
+    expect(state.cdcCalls.map((x) => [x.path, x.body, x.ifMatch])).toEqual([
+      [`/tasks/${id(1)}/release`, { to: 'sub-ania' }, '"11"'],
+      [`/tasks/${id(1)}/release`, { note: 'Nie mój obszar' }, '"11"'],
+    ]);
+    await expect(h['task.release']!({ id: id(1), note: ' ' })).rejects.toMatchObject({ code: 'WYMAGA_POWODU', text: 'Podaj powód.' });
+    await expect(h['task.release']!({ id: id(1), to: 'a b' })).rejects.toMatchObject({ code: 'ZLY_ADRESAT' });
+    expect(state.cdcCalls).toHaveLength(2);
+  });
+
+  it('returned task: change candidates (PATCH with the version) and cancel', async () => {
+    const returned = task(1, 'wolne', { candidates: ['x'], requester: ME, returned: { note: 'nie', by: 'x', at: '' } });
+    const { c, state } = setup({ tasks: [returned] });
+    await c.start();
+    const h = c.handlers();
+    await h['task.setCandidates']!({ id: id(1), candidates: ['sub-ania', 'sub-ania', 'sub-b'] });
+    await h['task.cancel']!({ id: id(1) });
+    expect(state.cdcCalls.map((x) => [x.method, x.path, x.body, x.ifMatch])).toEqual([
+      ['PATCH', `/tasks/${id(1)}`, { candidates: ['sub-ania', 'sub-b'] }, '"11"'],
+      ['POST', `/tasks/${id(1)}/state`, { state: 'anulowane' }, '"11"'],
+    ]);
+    await expect(h['task.setCandidates']!({ id: id(1), candidates: [] })).rejects.toMatchObject({ code: 'ZLY_ADRESAT' });
+  });
+
+  it('accept and send back set the state; send back needs a reason', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'do_akceptacji', { acceptorSub: ME, ownerSub: 'x' })] });
+    await c.start();
+    const h = c.handlers();
+    await h['task.accept']!({ id: id(1) });
+    await h['task.sendBack']!({ id: id(1), reason: 'Brak testów' });
+    expect(state.cdcCalls.map((x) => x.body)).toEqual([{ state: 'zrobione' }, { state: 'w_trakcie', note: 'Brak testów' }]);
+    await expect(h['task.sendBack']!({ id: id(1), reason: '' })).rejects.toMatchObject({ code: 'WYMAGA_POWODU' });
+  });
+
+  it('submit_dialog_sends_result_before_state', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    await c.handlers()['task.submit']!({ id: id(1), result: ' Zrobione: PR #4 ' });
+    expect(state.cdcCalls.map((x) => [x.path, x.body])).toEqual([
+      [`/tasks/${id(1)}/results`, { text: 'Zrobione: PR #4' }],
+      [`/tasks/${id(1)}/state`, { state: 'do_akceptacji' }],
+    ]);
+  });
+
+  it('submit without a result sends only the state', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    await c.handlers()['task.submit']!({ id: id(1) });
+    expect(state.cdcCalls.map((x) => x.path)).toEqual([`/tasks/${id(1)}/state`]);
+  });
+
+  it('zly_akceptujacy_opens_person_picker; retry_after_refusal_does_not_resend_result', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    state.cdcAnswer['/state'] = [[400, { powod: 'ZLY_AKCEPTUJACY' }]];
+    const b = memoryBus();
+    await rpcServer(b('background'), c.handlers(), errorCode, errorDetail);
+    const call = await rpcClient(b('main'), 'main');
+    const err = await call('task.submit', { id: id(1), result: 'Wynik' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'ZLY_AKCEPTUJACY', detail: komunikat({ kod: 'ZLY_AKCEPTUJACY' }) });
+    await call('task.submit', { id: id(1), result: 'Wynik', acceptor: 'sub-ania' });
+    expect(state.cdcCalls.map((x) => [x.path.replace(/^.*\//, ''), x.body])).toEqual([
+      ['results', { text: 'Wynik' }],
+      ['state', { state: 'do_akceptacji' }],
+      ['state', { state: 'do_akceptacji', acceptor: 'sub-ania' }],
+    ]);
+    await expect(c.handlers()['task.submit']!({ id: id(1), acceptor: 'a b' })).rejects.toMatchObject({ code: 'ZLY_AKCEPTUJACY' });
+  });
+
+  it('opening_task_marks_all_its_notifications_read; reading_notification_keeps_flag', async () => {
+    const alarm = task(1, 'wolne', { alarm: { kind: 'nikt_nie_wzial', at: '' } });
+    const { c, ports, state } = setup({ tasks: [alarm] });
+    state.notes = [note(1, id(1)), note(2), note(3, id(1))];
+    await c.start();
+    expect(ports.setBadge).toHaveBeenLastCalledWith(3);
+    expect(await c.handlers()['task.opened']!({ id: id(1) })).toEqual({ ok: true });
+    expect(state.cdcCalls).toEqual([{ method: 'POST', path: '/notifications/read', body: { ids: ['n1', 'n3'] }, ifMatch: undefined }]);
+    expect(c.current()).toMatchObject({ unread: 1, notifications: [note(2)] });
+    expect(c.current().tasks[0]!.alarm).toEqual({ kind: 'nikt_nie_wzial', at: '' });
+    expect(ports.setBadge).toHaveBeenLastCalledWith(1);
+    await c.handlers()['task.opened']!({ id: id(1) });
+    expect(state.cdcCalls).toHaveLength(1);
+  });
+
+  it('opening_task_marks_notification_read when the app is opened on it (link)', async () => {
+    const { ports, state } = setup({ tasks: [task(1)], workFolder: '/Users/m' });
+    state.notes = [note(1, id(1))];
+    const c = controller(ports);
+    await c.start();
+    await c.focusTask(id(1));
+    expect(state.cdcCalls.map((x) => x.body)).toEqual([{ ids: ['n1'] }]);
+    expect(ports.showScreen).toHaveBeenLastCalledWith('inbox', id(1));
+  });
+
+  it('notifications.read marks only entries of the view', async () => {
+    const { c, state } = setup();
+    state.notes = [note(1), note(2)];
+    await c.start();
+    await c.handlers()['notifications.read']!({ ids: ['n2', 'obcy'] });
+    expect(state.cdcCalls.map((x) => x.body)).toEqual([{ ids: ['n2'] }]);
+  });
+
+  it('saved_state_label_shows_date_and_machine_from_cdc_context_list; no_context_routes_in_cdc_means_no_label_and_no_error', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    const v = await c.start();
+    expect(v).toMatchObject({ savedState: {}, tasksNote: null, offline: false });
+    state.contexts = [{ zadanie: id(1), slot: 'package', zapisano: new Date(2026, 11, 5, 9, 7).toISOString(), maszyna: 'iMac' }];
+    expect((await c.poll()).savedState).toEqual({ [id(1)]: 'Zapisany stan pracy: 5.12 09:07, iMac' });
+    expect(c.current().savedWork).toEqual([{ taskId: id(1), at: new Date(2026, 11, 5, 9, 7).toISOString(), when: '5.12 09:07', machine: 'iMac' }]);
+  });
+
+  it('tells whether the last autosave try failed', async () => {
+    const { ports } = setup({ tasks: [] });
+    const failing = controller({ ...ports, readAutosaveStatus: async () => JSON.stringify({ enabled: true, lastError: 'ZA_DUZO' }) });
+    expect(await failing.start()).toMatchObject({ autosaveFailed: true });
+    const fine = controller({ ...ports, readAutosaveStatus: async () => JSON.stringify({ enabled: true }) });
+    expect(await fine.start()).toMatchObject({ autosaveFailed: false });
+  });
+
+  it('reads threads and the autosave status from the local ports (errors mean none)', async () => {
+    const w = 'local_1fb5034c-8723-4c40-85c5-981eca105464';
+    const { ports } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    const c = controller({
+      ...ports,
+      readThreads: async () => JSON.stringify({ pilot: { [id(1)]: { sesja: w, czas: '2026-12-01T10:00:00Z' } } }),
+      readAutosaveStatus: async () => JSON.stringify({ enabled: true }),
+    });
+    expect(await c.start()).toMatchObject({ threads: { [id(1)]: w }, autosave: 'Autozapis włączony' });
+    const broken = controller({ ...ports, readThreads: async () => { throw new Error('no command'); }, readAutosaveStatus: async () => '{' });
+    expect(await broken.start()).toMatchObject({ threads: {}, autosave: null });
   });
 
   it('loads who I am; a single company is chosen automatically', async () => {
-    const { c, ports, state } = setup({ inbox: [] });
-    state.firmy = [{ firma: 'acme', osoba: 'm.roszkowski' }];
+    const { c, ports, state } = setup({ tasks: [] });
+    state.firmy = [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc' }];
     await c.start();
     expect(c.current().osoba).toBe('m.roszkowski');
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
-      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski' }],
+      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', heartwood: hwOf('acme') }],
+      files: [{ firma: 'acme', server: 'acme.execute-api.eu-central-1.amazonaws.com', folder: null, custom: false }],
+    });
+  });
+
+  it('account.get tells every company its file server and its own local folder', async () => {
+    const { c, state } = setup({ tasks: [], workFolder: '/Users/m/Praca' });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+    state.noFileServer.add('acme');
+    await c.start();
+    expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([
+      { firma: 'acme', server: null, folder: '/Users/m/Praca/Pliki/acme', custom: false },
+      { firma: 'pilot', server: 'pilot.execute-api.eu-central-1.amazonaws.com', folder: '/Users/m/Praca/Pliki/pilot', custom: false },
+    ]);
+  });
+
+  describe('a fresh install knows no company', () => {
+    /** Same as `setup`, but nothing is stored: the person never chose a company. */
+    const fresh = () => setup({ tasks: [], company: null });
+
+    it('with one company it is chosen quietly: no "you left" notification, no banner', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      const v = await c.start();
+      expect(v).toMatchObject({ company: 'acme', chooseCompany: false, blocked: null });
+      expect(ports.notify).not.toHaveBeenCalled();
+    });
+
+    it('with several companies the person must choose, and no banner blames a company they never had', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
+      const v = await c.start();
+      expect(v).toMatchObject({ company: '', chooseCompany: true, blocked: null, tasks: [] });
+      expect(ports.notify).not.toHaveBeenCalled();
+      expect(ports.heartwood.start).not.toHaveBeenCalled();
+    });
+
+    it('sends no company header before there is one (GET /ja needs none)', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
+      await c.start();
+      const ja = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).endsWith('/ja'))!;
+      expect(ja[1].headers as Record<string, string>).not.toHaveProperty('X-Cognifly-Firma');
     });
   });
 
   it('switches company only to one the person belongs to', async () => {
-    const { c, state, ports } = setup({ inbox: [] });
-    state.firmy = [{ firma: 'pilot', osoba: 'michal' }, { firma: 'acme', osoba: 'mr' }];
+    const { c, state, ports } = setup({ tasks: [] });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
     await c.start();
     const h = c.handlers();
     await expect(h['config.setCompany']!({ company: 'obca' })).rejects.toMatchObject({ code: 'BAD_COMPANY' });
     expect(await h['config.setCompany']!({ company: 'acme' })).toEqual({ ok: true });
     expect(c.current().osoba).toBe('mr');
     await c.poll();
-    const last = (ports.fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1)!;
-    expect((last[1] as RequestInit & { headers: Record<string, string> }).headers['X-Cognifly-Firma']).toBe('acme');
+    expect(cdcReads(ports).at(-1)).toMatch(new RegExp(`^${CDC}/orgs/acme/`));
   });
 
   it('logout (rpc) clears the vault and the view', async () => {
-    const { c, ports } = setup({ inbox: [task(1)] });
+    const { c, ports } = setup({ tasks: [task(1)] });
     await c.start();
     expect(await c.handlers()['session.logout']!({})).toEqual({ ok: true });
     expect(await ports.vault.read()).toBeNull();
-    expect(c.current()).toMatchObject({ loggedIn: false, tasks: [], email: null });
+    expect(c.current()).toMatchObject({ loggedIn: false, tasks: [], email: null, sub: null, notifications: [] });
   });
 
   it('a network error surfaces as NetworkError to the login window', async () => {
@@ -229,30 +709,31 @@ describe('Controller', () => {
     await expect(c.handlers()['login.sendCode']!({ email: 'm@x.pl' })).rejects.toBeInstanceOf(NetworkError);
   });
 
-  it('an inbox answer arriving after logout is dropped (no old tasks, no seen-set)', async () => {
-    const { c, ports, state } = setup({ inbox: [task(1)] });
+  it('an answer arriving after logout is dropped (no old tasks, no seen-set)', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
     await c.start();
-    state.inbox = [task(1), task(2)];
+    state.tasks = [task(1), task(2)];
+    state.notes = [note(1)];
     const poll = c.poll();
     await c.logout();
     await poll;
     expect(c.current()).toMatchObject({ loggedIn: false, tasks: [] });
-    expect(ports.store.getItem('cognifly.seen')).toBeNull();
+    expect(ports.store.getItem('cognifly.seen.v2')).toBeNull();
     expect(ports.notify).not.toHaveBeenCalled();
   });
 
   it('a revoked session clears the notification memory', async () => {
-    const { ports } = setup({ inbox: [task(1)] });
-    ports.store.setItem('cognifly.seen', JSON.stringify(['x#nowe']));
+    const { ports } = setup({ tasks: [task(1)] });
+    ports.store.setItem('cognifly.seen.v2', JSON.stringify(['n1']));
     const revoked: FetchFn = vi.fn(async (url: string) => json(url.includes('cognito') ? 400 : 401, { __type: 'NotAuthorizedException' }));
-    const c = new Controller({ ...ports, vault: memoryVault(JSON.stringify({ accessToken: 'A', refreshToken: 'R', expiresAt: NOW, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId })), fetch: revoked });
+    const c = controller({ ...ports, vault: memoryVault(JSON.stringify({ accessToken: 'A', refreshToken: 'R', expiresAt: NOW, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId })), fetch: revoked });
     await c.start();
-    expect(ports.store.getItem('cognifly.seen')).toBeNull();
+    expect(ports.store.getItem('cognifly.seen.v2')).toBeNull();
   });
 
   it('a keychain refusal at start opens the login screen instead of failing', async () => {
     const { ports } = setup();
-    const c = new Controller({ ...ports, vault: { read: async () => { throw 'VAULT_ERROR'; }, write: async () => undefined, remove: async () => undefined } });
+    const c = controller({ ...ports, vault: { read: async () => { throw 'VAULT_ERROR'; }, write: async () => undefined, remove: async () => undefined } });
     expect((await c.start()).loggedIn).toBe(false);
     expect(ports.showScreen).toHaveBeenCalledWith('login');
   });
@@ -271,25 +752,25 @@ describe('Controller', () => {
   it('reports CLAUDE_NOT_FOUND when the OS cannot open claude://', async () => {
     const { ports } = setup();
     ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: '/Users/m' }));
-    const c = new Controller({ ...ports, openUrl: async () => { throw new Error('no handler'); } });
+    const c = controller({ ...ports, openUrl: async () => { throw new Error('no handler'); } });
     await expect(c.handlers()['task.openInClaude']!({ id: id(1) })).rejects.toMatchObject({ code: 'CLAUDE_NOT_FOUND' });
     await expect(c.handlers()['task.openInClaude']!({ id: 'x&q=1' })).rejects.toMatchObject({ code: 'BAD_TASK_ID' });
   });
 
   it('folder picker: returns the choice, null on cancel, refuses unsafe paths', async () => {
     const { ports } = setup();
-    const c = new Controller(ports);
+    const c = controller(ports);
     const pick = c.handlers()['config.pickFolder']!;
     expect(await pick({ current: '../zle' })).toEqual({ path: '/Users/m/repo' });
     expect(ports.pickFolder).toHaveBeenCalledWith('');
-    const cancelled = new Controller({ ...ports, pickFolder: async () => null });
+    const cancelled = controller({ ...ports, pickFolder: async () => null });
     expect(await cancelled.handlers()['config.pickFolder']!({ current: '/Users/m' })).toEqual({ path: null });
-    const unsafe = new Controller({ ...ports, pickFolder: async () => '/Volumes/x/../y' });
+    const unsafe = controller({ ...ports, pickFolder: async () => '/Volumes/x/../y' });
     await expect(unsafe.handlers()['config.pickFolder']!({ current: '' })).rejects.toMatchObject({ code: 'BAD_FOLDER' });
   });
 
   it('work folder is required: setup opens after login, Claude waits', async () => {
-    const { c, ports } = setup({ inbox: [] });
+    const { c, ports } = setup({ tasks: [] });
     await c.start();
     expect(ports.showScreen).toHaveBeenCalledWith('login');
     const h = c.handlers();
@@ -303,19 +784,19 @@ describe('Controller', () => {
   });
 
   it('logged in with a folder: no setup screen at start', async () => {
-    const { ports } = setup({ inbox: [] });
+    const { ports } = setup({ tasks: [] });
     ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: '/Users/m' }));
-    await new Controller(ports).start();
+    await controller(ports).start();
     expect(ports.showScreen).not.toHaveBeenCalled();
   });
 
   it('focusTask: fetches the inbox, then shows it with the task highlighted', async () => {
-    const { ports } = setup({ inbox: [task(1, 'zrobione')] });
+    const { ports } = setup({ tasks: [task(1, 'zrobione')] });
     ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: '/Users/m' }));
-    const c = new Controller(ports);
+    const c = controller(ports);
     await c.start();
     await c.focusTask(id(1));
-    expect(c.current().tasks[0]!.stan).toBe('zrobione');
+    expect(c.current().tasks[0]!.state).toBe('zrobione');
     expect(ports.showScreen).toHaveBeenLastCalledWith('inbox', id(1));
   });
 
@@ -326,40 +807,27 @@ describe('Controller', () => {
     expect(ports.showScreen).toHaveBeenLastCalledWith('login');
   });
 
-  it('review request: lists people and creates the task; bad params fail before the network', async () => {
-    const { c } = setup({ inbox: [] });
+  it('people.list returns the company people with their sub', async () => {
+    const { c } = setup({ tasks: [] });
     await c.start();
-    const h = c.handlers();
-    expect(await h['people.list']!({})).toEqual({ people: [{ osoba: 'ania' }, { osoba: 'michal' }] });
-    expect(await h['review.request']!({ repo: 'o/r', pr: 4, reviewers: ['ania'] })).toEqual({ taskId: id(9) });
-    await expect(h['review.request']!({ repo: 'o/r', pr: 'x', reviewers: ['ania'] })).rejects.toMatchObject({ code: 'ZLY_PR' });
+    expect(await c.handlers()['people.list']!({})).toEqual({ people: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
   });
 
-  it('reject, delete and hand over call the API with checked input and refresh the inbox', async () => {
-    const { c, ports } = setup({ inbox: [task(1)] });
+  it('openInClaude puts a cleaned session title in a new-session link only', async () => {
+    const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
     await c.start();
     const h = c.handlers();
-    const calls = () => (ports.fetch as ReturnType<typeof vi.fn>).mock.calls.map(([u, i]) => [String(u).replace(/^.*amazonaws\.com/, ''), (i as RequestInit).body]);
-    expect(await h['task.reject']!({ id: id(1), reason: '  Nie mój obszar ' })).toEqual({ ok: true });
-    expect(await h['task.remove']!({ id: id(1) })).toEqual({ ok: true });
-    expect(await h['task.handOver']!({ id: id(1), person: 'bartek' })).toEqual({ ok: true });
-    const posted = calls().filter(([u]) => /odrzuc|usun|przekaz/.test(u as string));
-    expect(posted.map(([u]) => String(u).replace(/^.*\/zadania/, ''))).toEqual([`/${id(1)}/odrzuc`, `/${id(1)}/usun`, `/${id(1)}/przekaz`]);
-    expect(JSON.parse(posted[0]![1] as string)).toEqual({ powod: 'Nie mój obszar' });
-    expect(JSON.parse(posted[2]![1] as string)).toEqual({ doOsoby: 'bartek' });
-    const before = calls().length;
-    await expect(h['task.reject']!({ id: id(1), reason: ' ' })).rejects.toMatchObject({ code: 'ZLY_POWOD' });
-    await expect(h['task.reject']!({ id: id(1), reason: 'x'.repeat(201) })).rejects.toMatchObject({ code: 'ZLY_POWOD' });
-    await expect(h['task.handOver']!({ id: id(1), person: 'a b' })).rejects.toMatchObject({ code: 'ZLA_OSOBA' });
-    expect(calls().filter(([u]) => /odrzuc|usun|przekaz/.test(u as string)).length).toBe(3);
-    expect(calls().length).toBeGreaterThanOrEqual(before);
+    await h['task.openInClaude']!({ id: id(1), newThread: true, title: 'Mój  tytuł\n<b>' });
+    const url = new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]);
+    expect(url.searchParams.get('q')).toBe(`Pracuj nad zadaniem CogniFly ${id(1)}. Nazwij tę sesję: „Mój tytuł b”.`);
+    await expect(h['task.openInClaude']!({ id: id(1), title: 5 })).rejects.toMatchObject({ code: 'BAD_TITLE' });
   });
 
-  it('openInClaude returns to the remembered thread unless a new one is asked for', async () => {
+  it('openInClaude returns to the local thread unless a new one is asked for', async () => {
     const w = 'local_1fb5034c-8723-4c40-85c5-981eca105464';
-    const { ports } = setup({ inbox: [{ ...task(1, 'wziete'), watek: w }, { ...task(2, 'wziete'), watek: 'zly' }] });
+    const { ports } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME }), task(2, 'w_trakcie', { ownerSub: ME })] });
     ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: '/Users/m' }));
-    const c = new Controller(ports);
+    const c = controller({ ...ports, readThreads: async () => JSON.stringify({ pilot: { [id(1)]: { sesja: w }, [id(2)]: { sesja: 'zly' } } }) });
     await c.start();
     const h = c.handlers();
     const opened = () => (ports.openUrl as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
@@ -371,34 +839,15 @@ describe('Controller', () => {
     expect(opened()[2]).toMatch(/^claude:\/\/code\/new\?/);
   });
 
-  it('acceptance: state with an acceptor, accept and send back call the API', async () => {
-    const { c, ports } = setup({ inbox: [task(1, 'w_trakcie')] });
-    await c.start();
-    const h = c.handlers();
-    await h['inbox.setState']!({ id: id(1), state: 'do_akceptacji', acceptor: 'bartek' });
-    await h['task.accept']!({ id: id(1) });
-    await h['task.sendBack']!({ id: id(1), reason: 'Brak testów' });
-    const posted = (ports.fetch as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([u]) => /\/(stan|akceptuj|do-poprawy)$/.test(String(u)))
-      .map(([u, i]) => [String(u).replace(/^.*\/zadania\/[^/]+/, ''), (i as RequestInit).body ? JSON.parse(String((i as RequestInit).body)) : undefined]);
-    expect(posted).toEqual([
-      ['/stan', { stan: 'do_akceptacji', akceptujacy: 'bartek' }],
-      ['/akceptuj', undefined],
-      ['/do-poprawy', { powod: 'Brak testów' }],
-    ]);
-    await expect(h['task.sendBack']!({ id: id(1), reason: '' })).rejects.toMatchObject({ code: 'ZLY_POWOD' });
-    await expect(h['inbox.setState']!({ id: id(1), state: 'do_akceptacji', acceptor: 'a b' })).rejects.toMatchObject({ code: 'ZLA_OSOBA' });
-  });
-
   describe('files (Heartwood)', () => {
     const lockId = id(7);
 
     it('after login starts the daemon for the company; disabled does not break the inbox', async () => {
-      const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', inbox: [task(1)] });
+      const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       hw.state = 'disabled';
       hw.startError = 'DISABLED';
       const v = await c.start();
-      expect(ports.heartwood.start).toHaveBeenCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
       expect(v.tasks).toHaveLength(1);
       expect(v.files.info.state).toBe('disabled');
       expect(v.files.status).toBeNull();
@@ -407,23 +856,126 @@ describe('Controller', () => {
       expect(ports.heartwood.start).toHaveBeenCalledTimes(1);
     });
 
+    it('a company without a file server of its own gets the daemon switched off, not another firm\'s address', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.noFileServer.add('pilot');
+      await c.start();
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('an address outside the API Gateway of the build region is never used', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://evil.example.com', wsUrl: hwOf('pilot').wsUrl } }];
+      await c.start();
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('a changed address of the same company restarts the daemon', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://new1.execute-api.eu-central-1.amazonaws.com', wsUrl: hwOf('pilot').wsUrl } }];
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith('https://new1.execute-api.eu-central-1.amazonaws.com', hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('a changed WebSocket address alone restarts the daemon too', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: hwOf('pilot').url, wsUrl: 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod' } }];
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('config.setFilesFolder gives a company a folder of its own: stored, shown, used as the daemon root', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders).toEqual({ pilot: '/Volumes/Dane/pilot' });
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Volumes/Dane/pilot');
+      const account = await c.handlers()['account.get']!({}) as { files: { firma: string; folder: string | null; custom: boolean }[] };
+      expect(account.files.map((r) => [r.firma, r.folder, r.custom])).toEqual([
+        ['acme', '/Users/m/repo/Pliki/acme', false], ['pilot', '/Volumes/Dane/pilot', true],
+      ]);
+    });
+
+    it('config.setFilesFolder with no path goes back to the default folder', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: null });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders).toEqual({});
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
+    it('config.setFilesFolder refuses an unsafe path and a company the person is not in', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      const h = c.handlers();
+      await expect(h['config.setFilesFolder']!({ company: 'pilot', path: 'wzgledny' })).rejects.toMatchObject({ code: 'BAD_FOLDER' });
+      await expect(h['config.setFilesFolder']!({ company: 'pilot', path: '/a/../etc' })).rejects.toMatchObject({ code: 'BAD_FOLDER' });
+      await expect(h['config.setFilesFolder']!({ company: 'obca', path: '/Volumes/x' })).rejects.toMatchObject({ code: 'BAD_COMPANY' });
+      expect(JSON.parse(ports.store.getItem('cognifly.config')!).filesFolders ?? {}).toEqual({});
+    });
+
+    it('a folder chosen for another company does not restart the daemon of the active one', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      await c.start();
+      const before = vi.mocked(ports.heartwood.start).mock.calls.length;
+      await c.handlers()['config.setFilesFolder']!({ company: 'acme', path: '/Volumes/Dane/acme' });
+      await c.poll();
+      expect(vi.mocked(ports.heartwood.start).mock.calls.length).toBe(before);
+    });
+
+    it('files.revealRoot opens the folder of the active company in Finder', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      expect(await c.handlers()['files.revealRoot']!({})).toEqual({ ok: true });
+      expect(ports.revealFolder).toHaveBeenCalledWith('/Users/m/repo/Pliki/pilot');
+    });
+
+    it('files.revealRoot opens the folder chosen for the company', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      await c.handlers()['config.setFilesFolder']!({ company: 'pilot', path: '/Volumes/Dane/pilot' });
+      await c.handlers()['files.revealRoot']!({});
+      expect(ports.revealFolder).toHaveBeenCalledWith('/Volumes/Dane/pilot');
+    });
+
+    it('files.revealRoot without a work folder says there is no folder and opens nothing', async () => {
+      const { c, ports } = setup({ tasks: [] });
+      await c.start();
+      await expect(c.handlers()['files.revealRoot']!({})).rejects.toMatchObject({ code: 'NO_ROOT' });
+      expect(ports.revealFolder).not.toHaveBeenCalled();
+    });
+
+    it('files.revealRoot reports a refusal of the OS as OPEN_FAILED', async () => {
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      vi.mocked(ports.revealFolder).mockRejectedValueOnce(new Error('no such folder'));
+      await expect(c.handlers()['files.revealRoot']!({})).rejects.toMatchObject({ code: 'OPEN_FAILED' });
+    });
+
     it('without a work folder the daemon is not started', async () => {
-      const { c, ports } = setup({ inbox: [] });
+      const { c, ports } = setup({ tasks: [] });
       await c.start();
       expect(ports.heartwood.start).not.toHaveBeenCalled();
     });
 
     it('a work folder change restarts the daemon with the new root', async () => {
-      const { c, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       await c.handlers()['config.setWorkFolder']!({ path: '/Users/m/inne' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki/pilot');
       expect(ports.heartwood.start).toHaveBeenCalledTimes(2);
     });
 
     it('running daemon: status is read at each poll and counted', async () => {
-      const { c } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       const v = await c.start();
       expect(v.files.status?.connected).toBe(true);
       expect(v.files.counts).toEqual({ conflicts: 2, unsent: 7 });
@@ -431,16 +983,16 @@ describe('Controller', () => {
     });
 
     it('a company change restarts the daemon with the new org', async () => {
-      const { c, state, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
-      state.firmy = [{ firma: 'pilot', osoba: 'michal' }, { firma: 'acme', osoba: 'mr' }];
+      const { c, state, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
       await c.start();
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
     });
 
     it('lock refuses paths outside root without calling the daemon', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.calls = [];
       hw.picked = [`${ROOT}/pilot/w1/a.docx`, '/Users/m/Desktop/x.docx'];
@@ -449,20 +1001,20 @@ describe('Controller', () => {
     });
 
     it('lockFiles locks the picked files per space with the work id and keeps no memory', async () => {
-      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const picked = [`${ROOT}/pilot/w1/a.docx`, `${ROOT}/pilot/w2/b.xlsx`];
       hw.picked = picked;
       expect(await c.handlers()['task.lockFiles']!({ id: lockId })).toEqual({ paths: picked });
       expect(daemonCalls(hw)).toEqual([
-        { cmd: 'lock', workId: `cognifly:${lockId}`, paths: [picked[0]] },
-        { cmd: 'lock', workId: `cognifly:${lockId}`, paths: [picked[1]] },
+        { cmd: 'lock', workId: `cdc:${lockId}`, paths: [picked[0]] },
+        { cmd: 'lock', workId: `cdc:${lockId}`, paths: [picked[1]] },
       ]);
       expect(ports.store.getItem('cognifly.heartwood.locks')).toBeNull();
     });
 
     it('lockFiles and releaseFiles send at most 98 paths per request', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.picked = Array.from({ length: 150 }, (_, i) => `${ROOT}/pilot/w1/f${i}.docx`);
       await c.handlers()['task.lockFiles']!({ id: lockId });
@@ -479,7 +1031,7 @@ describe('Controller', () => {
     });
 
     it('a cancelled picker locks nothing; a bad task id is refused', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.calls = [];
       expect(await c.handlers()['task.lockFiles']!({ id: lockId })).toEqual({ paths: [] });
@@ -488,7 +1040,7 @@ describe('Controller', () => {
     });
 
     it('a daemon refusal surfaces as its code', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.picked = [`${ROOT}/pilot/w1/a.docx`];
       hw.reply = () => ({ ok: false, code: 'LOCKED', message: 'Plik blokuje Ania.' });
@@ -496,7 +1048,7 @@ describe('Controller', () => {
     });
 
     it('task.files calls work-files with the work id, merges version pages and returns me', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [], session: sessionOf('u-me') });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [], session: sessionOf('u-me') });
       await c.start();
       hw.reply = (req) => {
         if (req.cmd !== 'work-files') return STATUS_REPLY;
@@ -505,8 +1057,8 @@ describe('Controller', () => {
       };
       const r = await c.handlers()['task.files']!({ id: lockId });
       expect(daemonCalls(hw)).toEqual([
-        { cmd: 'work-files', workId: `cognifly:${lockId}` },
-        { cmd: 'work-files', workId: `cognifly:${lockId}`, cursor: 'p2' },
+        { cmd: 'work-files', workId: `cdc:${lockId}` },
+        { cmd: 'work-files', workId: `cdc:${lockId}`, cursor: 'p2' },
       ]);
       expect(r).toEqual({
         id: lockId,
@@ -516,7 +1068,7 @@ describe('Controller', () => {
     });
 
     it('task.files stops after 20 pages and keeps the cursor; a bad reply is BAD_RESPONSE', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.reply = (req) => (req.cmd === 'work-files' ? workFiles([version(1)], 'more') : STATUS_REPLY);
       const r = await c.handlers()['task.files']!({ id: lockId }) as { files: { versions: unknown[]; cursor?: string }; me: unknown };
@@ -530,7 +1082,7 @@ describe('Controller', () => {
     });
 
     it('releaseFiles without a path releases every visible lock, one call per space', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const locks = [LOCK_W1, { ...LOCK_W1, path: 'Oferty', folder: true }, { ...LOCK_W1, space: 'ws:w2', path: 'b.xlsx' }];
       hw.reply = (req) => {
@@ -546,7 +1098,7 @@ describe('Controller', () => {
     });
 
     it('releaseFiles with space and path releases one lock; a bad path is refused first', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.calls = [];
       const h = c.handlers();
@@ -561,7 +1113,7 @@ describe('Controller', () => {
     });
 
     it('files.tree passes space and folder and returns the parsed level', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const entry = { path: 'Oferty/a.docx', localPath: null, folder: false, state: 'free' };
       hw.reply = (req) => (req.cmd === 'files' ? { ok: true, space: 'ws:w1', folder: 'Oferty', selected: false, entries: [entry, 7] } : STATUS_REPLY);
@@ -578,7 +1130,7 @@ describe('Controller', () => {
     });
 
     it('files.lockFor checks the task id and path before locking with space and work id', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.calls = [];
       const h = c.handlers();
@@ -589,13 +1141,13 @@ describe('Controller', () => {
       expect(await h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: 'Oferty/a.docx' })).toEqual({ ok: true });
       expect(await h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: 'Oferty', folder: true })).toEqual({ ok: true });
       expect(daemonCalls(hw)).toEqual([
-        { cmd: 'lock', space: 'ws:w1', workId: `cognifly:${lockId}`, paths: ['Oferty/a.docx'] },
-        { cmd: 'lock', space: 'ws:w1', workId: `cognifly:${lockId}`, paths: ['Oferty'], folder: true },
+        { cmd: 'lock', space: 'ws:w1', workId: `cdc:${lockId}`, paths: ['Oferty/a.docx'] },
+        { cmd: 'lock', space: 'ws:w1', workId: `cdc:${lockId}`, paths: ['Oferty'], folder: true },
       ]);
     });
 
     it('request release, history and download work with a space path', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.reply = (req) => {
         if (req.cmd === 'history') return { ok: true, versions: [] };
@@ -623,14 +1175,14 @@ describe('Controller', () => {
     });
 
     it('a transport failure (string code from invoke) surfaces as its code', async () => {
-      const { c, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       (ports.heartwood.call as ReturnType<typeof vi.fn>).mockRejectedValueOnce('NOT_RUNNING');
       await expect(c.handlers()['files.history']!({ path: `${ROOT}/pilot/w1/a.docx` })).rejects.toMatchObject({ code: 'NOT_RUNNING' });
     });
 
     it('history, download and restore pass checked params to the daemon', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const path = `${ROOT}/pilot/w1/a.docx`;
       const version = { seq: 3, versionId: 'v3', sha256: 'ab', size: 1, author: 'ania', at: '2026-11-19T10:00:00Z', kind: 'put' };
@@ -649,7 +1201,7 @@ describe('Controller', () => {
     });
 
     it('select and unselect pass space, topics and confirmation', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const h = c.handlers();
       expect(await h['files.select']!({ space: 'w1', topics: ['umowy'] })).toEqual({ ok: true });
@@ -660,7 +1212,7 @@ describe('Controller', () => {
     });
 
     it('pickPath returns a picked file under root, null on cancel', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: null });
       hw.picked = [`${ROOT}/pilot/w1/a.docx`];
@@ -668,7 +1220,7 @@ describe('Controller', () => {
     });
 
     it('a daemon refusal reaches the window with its code and Polish text', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.picked = [`${ROOT}/pilot/w1/a.docx`];
       hw.reply = () => ({ ok: false, code: 'LOCKED', message: 'Plik blokuje Ania.' });
@@ -682,7 +1234,7 @@ describe('Controller', () => {
     });
 
     it('logout during an in-flight start: the next login starts the daemon again', async () => {
-      const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       let open!: () => void;
       hw.startGate = new Promise((r) => { open = r; });
       const starting = c.start();
@@ -701,15 +1253,15 @@ describe('Controller', () => {
     });
 
     it('a company change stops the old daemon; a failed new start shows no old status', async () => {
-      const { c, state, ports, hw } = setup({ workFolder: '/Users/m/repo', inbox: [] });
-      state.firmy = [{ firma: 'pilot', osoba: 'michal' }, { firma: 'acme', osoba: 'mr' }];
+      const { c, state, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
       await c.start();
       expect(c.current().files.counts.conflicts).toBe(2);
       hw.startError = 'NO_EXE';
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
       expect(c.current().files).toMatchObject({ status: null, counts: { conflicts: 0, unsent: 0 } });
       hw.startError = null;
       await c.poll();
@@ -717,7 +1269,7 @@ describe('Controller', () => {
     });
 
     it('files.reveal opens the local folder of a selected space under the root', async () => {
-      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
       hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
       await c.start();
@@ -732,7 +1284,7 @@ describe('Controller', () => {
     });
 
     it('files.reveal refuses bad folders, unselected spaces and paths outside the root', async () => {
-      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'ws:x', folder: '/tmp/x', lastSeq: 1, serverSeq: 1, unsent: 0 }];
       hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
       await c.start();
@@ -747,7 +1299,7 @@ describe('Controller', () => {
     });
 
     it('files.reveal passes on the daemon error instead of NOT_LOCAL', async () => {
-      const { c, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       (ports.heartwood.call as ReturnType<typeof vi.fn>).mockRejectedValueOnce('TIMEOUT');
       await expect(c.handlers()['files.reveal']!({ space: 'ws:w1', folder: '' })).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -757,8 +1309,8 @@ describe('Controller', () => {
     describe('adopt, resolve and conflict copies', () => {
       const W1 = `${ROOT}/pilot/w1`;
       const SPACES = [{ space: 'ws:w1', folder: W1, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'user:u-me', folder: `${ROOT}/pilot/Prywatne`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
-      const mine = { ...task(7, 'wziete'), wlasciciel: 'michal', opis: 'Oferta: Acme/2026' };
-      const notMine = { ...task(8, 'wziete'), wlasciciel: 'ania' };
+      const mine = task(7, 'w_trakcie', { ownerSub: ME, title: 'Oferta: Acme/2026' });
+      const notMine = task(8, 'w_trakcie', { ownerSub: 'sub-ania' });
       const dir = (path: string) => ({ path, localPath: null, folder: true, state: 'free', lockFolder: false });
 
       /**
@@ -766,9 +1318,9 @@ describe('Controller', () => {
        * answers `files` with `zadania` and `adopt` like the contract.
        */
       async function adoptSetup(zadania: unknown = { ok: true, space: 'ws:w1', folder: 'Zadania', selected: true, entries: [] }) {
-        const t = setup({ workFolder: '/Users/m/repo', inbox: [mine, notMine] });
+        const t = setup({ workFolder: '/Users/m/repo', tasks: [mine, notMine] });
         t.hw.reply = (req) => {
-          if (req.cmd === 'status') return { ...STATUS_REPLY, spaces: SPACES };
+          if (req.cmd === 'status') return { ...STATUS_REPLY, spaces: SPACES, conflicts: [DAEMON_CONFLICT] };
           if (req.cmd === 'files') return zadania as HwReply;
           if (req.cmd === 'adopt') {
             const folder = `Zadania/${String(req.taskFolder)}`;
@@ -798,7 +1350,7 @@ describe('Controller', () => {
         const taskFolder = `Oferta Acme-2026 (${mine.id})`;
         expect(daemonCalls(hw)).toEqual([
           { cmd: 'files', space: 'ws:w1', folder: 'Zadania' },
-          { cmd: 'adopt', paths, workId: `cognifly:${mine.id}`, taskFolder },
+          { cmd: 'adopt', paths, workId: `cdc:${mine.id}`, taskFolder },
         ]);
         expect(r).toEqual({ folder: `Zadania/${taskFolder}`, moved: paths.map((from) => ({ from, to: `${W1}/Zadania/${taskFolder}/x` })) });
       });
@@ -853,7 +1405,7 @@ describe('Controller', () => {
         const { c, hw } = await adoptSetup();
         const h = c.handlers();
         expect(await h['files.resolve']!({ space: 'ws:w1', path: 'b.docx' })).toEqual({ ok: true });
-        const copyPath = `${W1}/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx`;
+        const copyPath = COPY_A;
         await h['files.resolve']!({ copyPath });
         expect(daemonCalls(hw)).toEqual([{ cmd: 'resolve', space: 'ws:w1', path: 'b.docx' }, { cmd: 'resolve', copyPath }]);
       });
@@ -869,10 +1421,20 @@ describe('Controller', () => {
         expect(daemonCalls(hw)).toEqual([]);
       });
 
+      it('a copy the daemon did not report is refused even when its name looks like a conflict copy', async () => {
+        const { c, ports, hw } = await adoptSetup();
+        const h = c.handlers();
+        const forged = `${W1}/Kopie konfliktów/wlasna.docx`;
+        await expect(h['files.resolve']!({ copyPath: forged })).rejects.toMatchObject({ code: 'NOT_COPY' });
+        await expect(h['files.revealCopy']!({ copyPath: forged })).rejects.toMatchObject({ code: 'NOT_COPY' });
+        expect(daemonCalls(hw)).toEqual([]);
+        expect(ports.revealFolder).not.toHaveBeenCalled();
+      });
+
       it('revealCopy shows only conflict copies under the root', async () => {
         const { c, ports } = await adoptSetup();
         const h = c.handlers();
-        const copy = `${W1}/Oferty/Kopie konfliktów/b (konflikt 2026-11-19 10-00).docx`;
+        const copy = COPY_B;
         expect(await h['files.revealCopy']!({ copyPath: copy })).toEqual({ ok: true });
         expect(ports.revealFolder).toHaveBeenCalledWith(copy);
         await expect(h['files.revealCopy']!({ copyPath: `${W1}/Oferty/b.docx` })).rejects.toMatchObject({ code: 'NOT_COPY' });
@@ -885,9 +1447,9 @@ describe('Controller', () => {
     });
 
     it('task.focus shows the task in the inbox and checks the id', async () => {
-      const { ports } = setup({ workFolder: '/Users/m/repo', inbox: [task(1)] });
+      const { ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: '/Users/m' }));
-      const c = new Controller(ports);
+      const c = controller(ports);
       await c.start();
       expect(await c.handlers()['task.focus']!({ id: id(1) })).toEqual({ ok: true });
       expect(ports.showScreen).toHaveBeenLastCalledWith('inbox', id(1));
@@ -895,7 +1457,7 @@ describe('Controller', () => {
     });
 
     it('logout stops the daemon and clears the files view', async () => {
-      const { c, ports } = setup({ workFolder: '/Users/m/repo', inbox: [] });
+      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       await c.handlers()['session.logout']!({});
       expect(ports.heartwood.stop).toHaveBeenCalled();
@@ -907,21 +1469,22 @@ describe('Controller', () => {
     /** Paths of all requests so far, in order (Identity and API). */
     const paths = (ports: Ports) => vi.mocked(ports.fetch).mock.calls.map(([u]) => new URL(String(u)).pathname);
     const accessCalls = (ports: Ports) => paths(ports).filter((p) => p === '/access').length;
-    const inboxCalls = (ports: Ports) => paths(ports).filter((p) => p.endsWith('/skrzynka')).length;
+    const inboxCalls = (ports: Ports) => listReads(ports);
 
     it('start_checks_access_before_poll', async () => {
-      const { c, ports } = setup({ inbox: [task(1)] });
+      const { c, ports } = setup({ tasks: [task(1)] });
       await c.start();
       const calls = vi.mocked(ports.fetch).mock.calls;
-      expect(String(calls[0]![0])).toBe(`${DEFAULT_CONFIG.identityUrl}/access?product=cognifly&org=${DEFAULT_CONFIG.company}`);
+      expect(String(calls[0]![0])).toBe(`${DEFAULT_CONFIG.identityUrl}/access?product=cognifly&org=pilot`);
       expect((calls[0]![1].headers as Record<string, string>).Authorization).toBe('Bearer A');
-      expect(paths(ports).slice(1)).toEqual(['/ja', '/skrzynka']);
+      expect(paths(ports)[1]).toBe('/ja');
+      expect(new Set(paths(ports).slice(2))).toEqual(new Set(['/orgs/pilot/tasks', '/orgs/pilot/notifications', '/orgs/pilot/me/context']));
       expect(c.current().blocked).toBeNull();
     });
 
     it('company_change_checks_access_for_the_new_company', async () => {
-      const { c, ports, state } = setup({ inbox: [] });
-      state.firmy = [{ firma: 'pilot', osoba: 'michal' }, { firma: 'acme', osoba: 'mr' }];
+      const { c, ports, state } = setup({ tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
       await c.start();
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
@@ -934,9 +1497,9 @@ describe('Controller', () => {
     const STALE_ACCESS = (ok: string) => (org: string | null) => (org === ok ? { active: true } : { active: false, reason: 'NOT_MEMBER' });
 
     it('stale_company_not_member_moves_to_the_only_company_and_says_so', async () => {
-      const { c, ports, state } = setup({ inbox: [] });
+      const { c, ports, state } = setup({ tasks: [] });
       ports.log = vi.fn();
-      state.firmy = [{ firma: 'acme', osoba: 'mr' }];
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
       state.access = STALE_ACCESS('acme');
       const v = await c.start();
       expect(v).toMatchObject({ loggedIn: true, blocked: null, osoba: 'mr' });
@@ -946,37 +1509,37 @@ describe('Controller', () => {
     });
 
     it('stale_company_with_two_companies_blocks_until_the_person_chooses', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
+      const { c, ports, state } = setup({ tasks: [task(1)] });
       ports.log = vi.fn();
-      state.firmy = [{ firma: 'acme', osoba: 'mr' }, { firma: 'beta', osoba: 'mb' }];
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
       state.access = STALE_ACCESS('beta');
       const v = await c.start();
-      expect(v).toMatchObject({ loggedIn: true, blocked: 'Nie należysz już do firmy pilot — wybierz firmę w Ustawieniach.', tasks: [] });
+      expect(v).toMatchObject({ loggedIn: true, blocked: 'Nie należysz już do firmy pilot — wybierz firmę w Ustawieniach.', tasks: [], chooseCompany: true });
       expect(await ports.vault.read()).not.toBeNull();
-      expect(paths(ports).filter((p) => p.endsWith('/skrzynka'))).toHaveLength(0);
+      expect(paths(ports).filter((p) => p.endsWith('/tasks'))).toHaveLength(0);
       expect(ports.notify).not.toHaveBeenCalled();
       expect(ports.log).toHaveBeenCalledWith('company pilot left; choice needed among 2');
       expect(c.current().blocked).not.toBeNull();
       await c.handlers()['config.setCompany']!({ company: 'beta' });
       const after = await c.poll();
-      expect(after).toMatchObject({ blocked: null, tasks: [task(1)] });
+      expect(after).toMatchObject({ blocked: null, tasks: [task(1)], chooseCompany: false });
       expect(accessOrgs(ports).at(-1)).toBe('beta');
     });
 
     it('stale_company_seen_by_ja_after_a_failed_access_check_blocks_with_two_companies', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
-      state.firmy = [{ firma: 'acme', osoba: 'mr' }, { firma: 'beta', osoba: 'mb' }];
+      const { c, ports, state } = setup({ tasks: [task(1)] });
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
       state.access = new TypeError('offline');
       const v = await c.start();
       expect(v).toMatchObject({ blocked: 'Nie należysz już do firmy pilot — wybierz firmę w Ustawieniach.', tasks: [], offline: false });
-      expect(paths(ports).filter((p) => p.endsWith('/skrzynka'))).toHaveLength(0);
+      expect(paths(ports).filter((p) => p.endsWith('/tasks'))).toHaveLength(0);
     });
 
     it('company_choice_stops_the_files_daemon_and_does_not_start_it_for_the_left_company', async () => {
-      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', inbox: [task(1)] });
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       await c.start();
       expect(ports.heartwood.start).toHaveBeenCalledTimes(1);
-      state.firmy = [{ firma: 'acme', osoba: 'mr' }, { firma: 'beta', osoba: 'mb' }];
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
       state.access = STALE_ACCESS('beta');
       state.now += ACCESS_EVERY_MS;
       await c.poll();
@@ -988,23 +1551,23 @@ describe('Controller', () => {
     });
 
     it('automatic_company_change_cleans_up_like_a_manual_one', async () => {
-      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', inbox: [task(1)] });
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       await c.start();
       expect(c.current().tasks).toHaveLength(1);
-      state.firmy = [{ firma: 'acme', osoba: 'mr' }];
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
       state.access = STALE_ACCESS('acme');
-      state.inbox = [task(2)];
+      state.tasks = [task(2)];
       state.now += ACCESS_EVERY_MS;
       const v = await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki/acme');
       expect(v).toMatchObject({ osoba: 'mr', tasks: [task(2)] });
       // seen memory was cleared: the new company's tasks are counted, not announced
       expect(vi.mocked(ports.notify).mock.calls.map(([t]) => t)).toEqual(['CogniFly — zmiana firmy']);
     });
 
     it('access_checked_every_five_minutes', async () => {
-      const { c, ports, state } = setup({ inbox: [] });
+      const { c, ports, state } = setup({ tasks: [] });
       await c.start();
       state.now += ACCESS_EVERY_MS - 1;
       await c.poll();
@@ -1015,7 +1578,7 @@ describe('Controller', () => {
     });
 
     it('licence_expired_blocks_polling_and_shows_reason', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)], workFolder: '/Users/m/repo' });
+      const { c, ports, state } = setup({ tasks: [task(1)], workFolder: '/Users/m/repo' });
       await c.start();
       state.access = { active: false, reason: 'LICENCE_EXPIRED' };
       state.now += ACCESS_EVERY_MS;
@@ -1025,9 +1588,10 @@ describe('Controller', () => {
       expect(inboxCalls(ports)).toBe(1);
       const h = c.handlers();
       const actions: [keyof typeof h, unknown][] = [
-        ['inbox.take', { id: id(1) }], ['inbox.setState', { id: id(1), state: 'zrobione' }], ['task.accept', { id: id(1) }],
-        ['task.sendBack', { id: id(1), reason: 'x' }], ['task.reject', { id: id(1), reason: 'x' }], ['task.remove', { id: id(1) }],
-        ['task.handOver', { id: id(1), person: 'ania' }], ['review.request', { repo: 'o/r', pr: 1, reviewers: ['ania'] }],
+        ['inbox.take', { id: id(1) }], ['task.finish', { id: id(1) }], ['task.accept', { id: id(1) }],
+        ['task.sendBack', { id: id(1), reason: 'x' }], ['task.release', { id: id(1), note: 'x' }], ['task.cancel', { id: id(1) }],
+        ['task.release', { id: id(1), to: 'sub-ania' }], ['task.setCandidates', { id: id(1), candidates: ['sub-ania'] }],
+        ['task.submit', { id: id(1), result: 'x' }],
         ['task.openInClaude', { id: id(1) }],
       ];
       const before = vi.mocked(ports.fetch).mock.calls.length;
@@ -1037,7 +1601,7 @@ describe('Controller', () => {
     });
 
     it('not_member_logs_out', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
+      const { c, ports, state } = setup({ tasks: [task(1)] });
       state.access = { active: false, reason: 'NOT_MEMBER' };
       const v = await c.start();
       expect(v).toMatchObject({ loggedIn: false, tasks: [], blocked: accessMessage('NOT_MEMBER') });
@@ -1054,7 +1618,7 @@ describe('Controller', () => {
     });
 
     it('access_network_error_does_not_block', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
+      const { c, ports, state } = setup({ tasks: [task(1)] });
       state.access = new TypeError('offline');
       const v = await c.start();
       expect(v).toMatchObject({ loggedIn: true, blocked: null });
@@ -1064,7 +1628,7 @@ describe('Controller', () => {
     });
 
     it('active_again_unblocks_and_polls', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
+      const { c, ports, state } = setup({ tasks: [task(1)] });
       state.access = { active: false, reason: 'NO_LICENCE' };
       expect((await c.start()).blocked).toBe(accessMessage('NO_LICENCE'));
       expect(inboxCalls(ports)).toBe(0);
@@ -1076,17 +1640,17 @@ describe('Controller', () => {
     });
 
     it('api_licence_error_forces_access_check', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
-      await c.start();
-      state.inboxError = { kod: 'LICENCJA_WYGASLA' };
-      state.access = { active: false, reason: 'LICENCE_EXPIRED' };
-      const v = await c.poll();
+      const { c, ports, state } = setup({ tasks: [task(1)] });
+      let checks = 0;
+      state.access = () => (checks++ === 0 ? { active: true } : { active: false, reason: 'LICENCE_EXPIRED' });
+      state.apiError = { kod: 'LICENCJA_WYGASLA' };
+      const v = await c.start();
       expect(accessCalls(ports)).toBe(2);
       expect(v).toMatchObject({ blocked: accessMessage('LICENCE_EXPIRED'), offline: false });
     });
 
     it('concurrent checks share one request', async () => {
-      const { c, ports, state } = setup({ inbox: [] });
+      const { c, ports, state } = setup({ tasks: [] });
       await c.start();
       state.now += ACCESS_EVERY_MS;
       await Promise.all([c.checkAccessIfDue(), c.checkAccessIfDue(true), c.poll()]);
@@ -1094,12 +1658,10 @@ describe('Controller', () => {
     });
 
     it('restored_licence_refreshes_token_and_retries', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
-      await c.start();
-      state.inboxError = { kod: 'BRAK_LICENCJI' };
+      const { c, ports, state } = setup({ tasks: [task(1), task(2)] });
+      state.apiError = { kod: 'BRAK_LICENCJI' };
       state.licensedToken = 'A2';
-      state.inbox = [task(1), task(2)];
-      const v = await c.poll();
+      const v = await c.start();
       expect(state.refreshes).toBe(1);
       expect(v).toMatchObject({ offline: false, blocked: null });
       expect(v.tasks).toHaveLength(2);
@@ -1107,41 +1669,27 @@ describe('Controller', () => {
     });
 
     it('still_refused_after_refresh_blocks_with_licence_text', async () => {
-      const { c, state } = setup({ inbox: [task(1)] });
-      await c.start();
-      state.inboxError = { kod: 'LICENCJA_WYGASLA' };
-      const v = await c.poll();
+      const { c, state } = setup({ tasks: [task(1)] });
+      state.apiError = { kod: 'LICENCJA_WYGASLA' };
+      const v = await c.start();
       expect(state.refreshes).toBe(1);
       expect(v).toMatchObject({ offline: false, blocked: accessMessage('LICENCE_EXPIRED') });
-      expect(v.tasks).toHaveLength(1);
-    });
-
-    it('task action refused for licence refreshes the token and retries once', async () => {
-      const { c, state } = setup({ inbox: [task(1)] });
-      await c.start();
-      state.inboxError = { kod: 'BRAK_LICENCJI' };
-      state.licensedToken = 'A2';
-      expect(await c.handlers()['task.remove']!({ id: id(1) })).toEqual({ ok: true });
-      expect(state.refreshes).toBe(1);
-      state.licensedToken = 'nikt';
-      await expect(c.handlers()['task.remove']!({ id: id(1) })).rejects.toMatchObject({ code: 'BRAK_LICENCJI' });
-      expect(state.refreshes).toBe(2);
-      expect(c.current().blocked).toBe(accessMessage('NO_LICENCE'));
+      expect(v.tasks).toHaveLength(0);
     });
 
     it('unblocking refreshes the token before fetching the inbox', async () => {
-      const { c, ports, state } = setup({ inbox: [task(1)] });
+      const { c, ports, state } = setup({ tasks: [task(1)] });
       state.access = { active: false, reason: 'NO_LICENCE' };
       await c.start();
       state.access = { active: true };
       await c.poll();
       expect(state.refreshes).toBe(1);
-      const inbox = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).endsWith('/skrzynka'))!;
+      const inbox = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).includes('/tasks?mine=1'))!;
       expect((inbox[1].headers as Record<string, string>).Authorization).toBe('Bearer A2');
     });
 
     it('blocking clears offline', async () => {
-      const { c, state } = setup({ inbox: [] });
+      const { c, state } = setup({ tasks: [] });
       state.access = new TypeError('offline');
       state.offline = true;
       await c.start();
@@ -1152,7 +1700,7 @@ describe('Controller', () => {
     });
 
     it('a new session does not reuse an access check of the old one', async () => {
-      const { c, ports, state } = setup({ inbox: [] });
+      const { c, ports, state } = setup({ tasks: [] });
       await c.start();
       let open!: () => void;
       state.accessGate = new Promise((r) => { open = r; });
@@ -1173,5 +1721,140 @@ describe('Controller', () => {
       await c.checkAccessIfDue(true);
       expect(ports.fetch).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('Controller: company status', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+  const status = (c: Controller, force?: boolean) => c.handlers()['company.status']!(force === undefined ? {} : { force });
+  /** Orgs asked in `GET /access`, in order. */
+  const accessOrgs = (ports: Ports) => vi.mocked(ports.fetch).mock.calls.map(([u]) => new URL(String(u)))
+    .filter((u) => u.pathname === '/access').map((u) => u.searchParams.get('org'));
+
+  it('company_status_checks_every_company_and_fills_the_view', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme, beta];
+    state.access = (org: string | null) => (org === 'acme' ? { active: false, reason: 'NO_LICENCE' } : { active: true });
+    await c.start();
+    await status(c);
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'inactive', reason: 'NO_LICENCE' }, beta: { state: 'active' } });
+    expect(c.current().companies.map((m) => m.firma)).toEqual(['pilot', 'acme', 'beta']);
+    expect(c.current().company).toBe('pilot');
+  });
+
+  it('a_company_that_does_not_answer_is_unchecked_and_the_others_are_kept', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    state.access = (org: string | null) => (org === 'acme' ? new TypeError('offline') : { active: true });
+    await c.start();
+    await status(c);
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'unchecked' } });
+  });
+
+  it('company_status_uses_the_cache_for_five_minutes_and_force_skips_it', async () => {
+    const { c, ports, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    const asked = accessOrgs(ports).length;
+    await status(c);
+    expect(accessOrgs(ports)).toHaveLength(asked);
+    await status(c, true);
+    expect(accessOrgs(ports)).toHaveLength(asked + 2);
+    state.now += ACCESS_EVERY_MS;
+    await status(c);
+    expect(accessOrgs(ports)).toHaveLength(asked + 4);
+  });
+
+  it('every_company_shows_pending_until_its_answer_comes', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    let release!: () => void;
+    state.accessGate = new Promise<void>((r) => { release = r; });
+    const running = status(c);
+    await Promise.resolve();
+    expect(c.current().licences).toEqual({ pilot: { state: 'pending' }, acme: { state: 'pending' } });
+    release();
+    await running;
+    expect(c.current().licences).toEqual({ pilot: { state: 'active' }, acme: { state: 'active' } });
+  });
+
+  it('a_company_switch_keeps_the_licence_results_of_every_company', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    expect(c.current()).toMatchObject({ company: 'acme', licences: { pilot: { state: 'active' }, acme: { state: 'active' } } });
+  });
+
+  it('a_result_arriving_after_logout_is_dropped', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    let release!: () => void;
+    state.accessGate = new Promise<void>((r) => { release = r; });
+    const running = status(c);
+    await Promise.resolve();
+    await c.logout();
+    release();
+    await running;
+    expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
+  });
+
+  it('start_with_a_stored_company_not_in_cdc_and_another_in_cdc_asks_for_a_choice', async () => {
+    const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, acme];
+    const v = await c.start();
+    expect(v).toMatchObject({ loggedIn: true, chooseCompany: true, tasks: [], company: 'pilot', blocked: null, offline: false });
+    expect(cdcReads(ports)).toEqual([]);
+    expect(ports.heartwood.stop).toHaveBeenCalled();
+    expect((await c.poll()).offline).toBe(false);
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    const after = await c.poll();
+    expect(after).toMatchObject({ chooseCompany: false, company: 'acme', tasks: [task(1)] });
+  });
+
+  it('start_with_a_stored_company_in_cdc_keeps_it', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    state.firmy = [pilot, acme];
+    expect(await c.start()).toMatchObject({ chooseCompany: false, company: 'pilot', tasks: [task(1)] });
+  });
+
+  it('start_with_several_companies_none_in_cdc_asks_for_a_choice', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, { ...acme, tryb: 'przerwa' }];
+    expect(await c.start()).toMatchObject({ chooseCompany: true, tasks: [], company: 'pilot', offline: false });
+  });
+
+  it('picking_a_company_while_the_choice_is_being_settled_wins', async () => {
+    const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }, acme];
+    let picked = false;
+    vi.mocked(ports.heartwood.stop).mockImplementation(async () => {
+      if (picked) return;
+      picked = true;
+      await c.handlers()['config.setCompany']!({ company: 'acme' });
+    });
+    const v = await c.start();
+    expect(v).toMatchObject({ company: 'acme', chooseCompany: false, offline: false, tasks: [task(1)] });
+  });
+
+  it('start_with_one_company_not_in_cdc_does_not_ask_for_a_choice', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [{ ...pilot, tryb: 'stare' }];
+    expect(await c.start()).toMatchObject({ chooseCompany: false, company: 'pilot' });
+  });
+
+  it('logout_clears_the_company_part_of_the_view', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    await status(c);
+    await c.logout();
+    expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
   });
 });

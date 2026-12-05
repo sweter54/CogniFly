@@ -1,32 +1,27 @@
-// Inbox screen: the user's tasks with "biorę" and state changes.
-// Task text is inserted with textContent only (it is data).
-import type { Person, Task, UserSettableState } from '@cognifly/wspolne/api';
-import { displayOrder, isFinished, selectValue, taskNote } from '../../logic/inbox-view.js';
+// Inbox screen: the person's CDC tasks with role-based buttons, flag
+// labels, unread notifications, the switching state and the autosave
+// indicator. Task text is inserted with textContent only (it is data).
+import type { Person, Task } from '@cognifly/wspolne/api';
+import type { CdcNotification } from '@cognifly/wspolne/cdc';
+import { flagLabels } from '../../logic/actions.js';
+import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
+import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
+import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
-import { byId, flasher, messageFor, setStatus, type Call } from '../ui.js';
-import { acceptorFormOpen, askAcceptor, closeAcceptorForm, wireAcceptor, wireReject, wireReturned, wireThread, type Outcome } from './task-actions.js';
+import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
+import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
-
-/** Polish names of task states. */
-const STATE_NAMES: Record<string, string> = {
-  nowe: 'nowe', eskalowane: 'eskalowane', wziete: 'wzięte', w_trakcie: 'w trakcie',
-  do_akceptacji: 'do akceptacji', zrobione: 'zrobione', odrzucone: 'odrzucone', usuniete: 'usunięte',
-};
-
-/** Badge text per state (what the user sees first). */
-const BADGES: Record<string, string> = {
-  nowe: 'Nowe', eskalowane: 'Eskalacja', wziete: 'Wzięte', w_trakcie: 'W trakcie',
-  do_akceptacji: 'Do akceptacji', zrobione: 'Zrobione ✓', odrzucone: 'Odrzucone', usuniete: 'Usunięte',
-};
 
 /** Handle returned by `mountInbox`. */
 export interface InboxScreen {
   render(view: InboxView): void;
   /** Fetches the inbox now (e.g. when the user comes back). */
   refresh(): void;
-  /** Scrolls to a task and makes its state badge flash. */
+  /** Opens the section of a task, selects it and makes its row flash. */
   highlight(taskId: string): void;
+  /** Shows a section of the sidebar (the selection is cleared). */
+  select(section: SectionId): void;
 }
 
 /**
@@ -34,57 +29,15 @@ export interface InboxScreen {
  *
  * Call: `statusText(view)`.
  * Expects: a view.
- * Output: Polish text: offline, empty or last update time.
+ * Output: Polish text: offline, empty or last update time (the
+ * reason tasks are missing is in the banner).
  */
 function statusText(view: InboxView): string {
   if (view.offline) return 'Brak połączenia — pokazuję ostatnio pobrane zadania.';
+  if (view.tasksNote) return '';
   if (view.tasks.length === 0) return 'Brak zadań. Powiadomimy Cię, gdy coś się pojawi.';
   return view.updatedAt ? `Zaktualizowano ${new Date(view.updatedAt).toLocaleTimeString('pl-PL')}.` : '';
 }
-
-/**
- * Secondary line of a task.
- *
- * Call: `metaText(task)`.
- * Expects: a task.
- * Output: owner and creation time in Polish (the state is shown in
- * the badge).
- */
-function metaText(task: Task): string {
-  const parts: string[] = [];
-  if (task.wlasciciel) parts.push(`osoba: ${task.wlasciciel}`);
-  const created = new Date(task.utworzono);
-  if (!Number.isNaN(created.getTime())) parts.push(created.toLocaleString('pl-PL'));
-  return parts.join(' · ');
-}
-
-/**
- * Takes a task.
- *
- * Call: `await takeTask(call, id)`.
- * Expects: a waiting task id.
- * Output: the message to show; BUSY names who already took it.
- */
-async function takeTask(call: Call, id: string): Promise<Outcome> {
-  const r = await call('inbox.take', { id });
-  if (r.status === 'BUSY') return { text: `To zadanie jest już zajęte przez: ${r.owner}.`, kind: 'error' };
-  return { text: 'Zadanie jest Twoje.', kind: 'ok' };
-}
-
-/**
- * Changes the state of an owned task.
- *
- * Call: `await changeState(call, id, state)`.
- * Expects: a state from the select.
- * Output: the confirmation message.
- */
-async function changeState(call: Call, id: string, state: UserSettableState): Promise<Outcome> {
-  await call('inbox.setState', { id, state });
-  return { text: `Zmieniono stan na: ${STATE_NAMES[state]}.`, kind: 'ok' };
-}
-
-/** States in which the user works on a task (offer "Pracuj w Claude"). */
-const WORKING_STATES = ['wziete', 'w_trakcie', 'do_akceptacji'];
 
 /**
  * Wires the inbox screen.
@@ -94,112 +47,301 @@ const WORKING_STATES = ['wziete', 'w_trakcie', 'do_akceptacji'];
  * Output: a handle whose `render(view)` redraws the list.
  */
 export function mountInbox(call: Call): InboxScreen {
-  let me: string | null = null;
+  let view: InboxView | null = null;
   let filesState: HwState = 'disabled';
   let peopleList: Promise<Person[]> | null = null;
+  const names = new Map<string, string>();
+  let section: SectionId = 'moje';
+  let selectedId: string | null = null;
+  let lostId: string | null = null;
+  let focus: { id: string; until: number } | null = null;
+  /** Tasks whose long description the person opened (kept across redraws). */
+  const openDescriptions = new Set<string>();
 
   /**
-   * Company members for the hand-over select, fetched once.
+   * Company members (with `sub`), fetched once; names fill `names`.
    * Call: `people()`. Expects: nothing.
    * Output: the list (a failed fetch is retried next time).
    */
   function people(): Promise<Person[]> {
-    peopleList ??= call('people.list', {}).then((r) => r.people).catch((e) => {
+    peopleList ??= call('people.list', {}).then((r) => {
+      for (const p of r.people) if (p.sub) names.set(p.sub, p.osoba);
+      if (view) render(view);
+      return r.people;
+    }).catch((e) => {
       peopleList = null;
       throw e;
     });
     return peopleList;
   }
+
+  /**
+   * Name of a person known by `sub` (the `sub` until names load).
+   * Call: `nameOf(sub)`. Output: the name.
+   */
+  const nameOf = (sub: string): string => names.get(sub) ?? sub;
+
   /**
    * Runs an action and shows its outcome.
-   * Call: `await report(action)`. Expects: an rpc action.
-   * Output: none; errors become Polish messages.
+   * Call: `await report(action, onError?)`. Expects: an rpc action;
+   * `onError` returns true when it handled a failure itself.
+   * Output: none; other errors become Polish messages.
    */
-  async function report(action: () => Promise<Outcome>): Promise<void> {
+  async function report(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
     try {
       const outcome = await action();
       setStatus(outcome.text, outcome.kind);
     } catch (e) {
-      setStatus(messageFor(e), 'error');
+      if (!onError?.(e)) setStatus(messageFor(e), 'error');
     }
   }
 
   /**
    * Runs an action that changes tasks, reloads the list, shows outcome.
-   * Call: `await act(action)`. Expects: an rpc action.
-   * Output: none; errors become Polish messages.
+   * Call: `await act(action, onError?)`. Expects: an rpc action.
+   * Output: none; errors become Polish messages (see `report`).
    */
-  function act(action: () => Promise<Outcome>): Promise<void> {
+  function act(action: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
+    const shownId = selectedId;
+    setStatus('Zapisuję zmianę…'); // the answer of CDC and the refresh take a moment: show that something is happening
+    document.body.dataset.busy = 'true'; // CSS locks the action buttons until the answer
     return report(async () => {
       const outcome = await action();
-      render(await call('inbox.refresh', {}));
+      const next = await call('inbox.refresh', {});
+      const task = shownId ? next.tasks.find((t) => t.id === shownId) : undefined;
+      if (task) {
+        section = followSection(section, task, next.sub); // the person's own action moved it: follow it
+        selectedId = task.id; // a background redraw may have cleared the selection meanwhile
+      } else if (shownId) {
+        selectedId = null; // handed over or closed by this action: not "lost", just gone from my list
+      }
+      lostId = null;
+      render(next);
       return outcome;
-    });
+    }, onError).finally(() => { delete document.body.dataset.busy; });
+  }
+
+  /**
+   * Marks the task's notifications read when it has unread ones.
+   * Call: `opened(id)` when the person opens or is shown a task.
+   * Output: none; failures go to the status line.
+   */
+  function opened(taskId: string): void {
+    if (!view?.notifications.some((n) => n.taskId === taskId)) return;
+    call('task.opened', { id: taskId }).then(() => call('inbox.get', {})).then(render, (e) => setStatus(messageFor(e), 'error'));
   }
 
   /**
    * Builds one list item from the template.
-   * Call: `item(task)`. Expects: `#task-template`.
-   * Output: the `<li>`; "biorę" only for waiting tasks, state change
-   * only for tasks with an owner, the select shows the current state,
-   * finished tasks are marked (`data-finished`).
+   * Call: `item(task)`. Expects: `#task-template` and a rendered view.
+   * Output: the `<li>`: badge, title, flag labels, saved-state label,
+   * meta line, buttons of `actionsFor`, files section.
    */
   function item(task: Task): HTMLLIElement {
+    const v = view!;
     const tpl = byId<HTMLTemplateElement>('task-template');
     const li = (tpl.content.firstElementChild as HTMLLIElement).cloneNode(true) as HTMLLIElement;
-    li.dataset.state = task.stan;
+    li.dataset.state = task.state;
     li.dataset.id = task.id;
     li.dataset.finished = String(isFinished(task));
     const badge = li.querySelector('.badge') as HTMLElement;
-    badge.dataset.state = task.stan;
-    badge.textContent = BADGES[task.stan] ?? task.stan;
-    (li.querySelector('.desc') as HTMLElement).textContent = task.opis;
-    (li.querySelector('.progress') as HTMLElement).textContent = taskNote(task) || (task.postep ? `Postęp: ${task.postep}` : '');
-    (li.querySelector('.meta') as HTMLElement).textContent = metaText(task);
-    const take = li.querySelector('.take') as HTMLButtonElement;
-    const state = li.querySelector('.state') as HTMLSelectElement;
-    const mine = me !== null && task.wlasciciel === me;
-    take.hidden = task.stan !== 'nowe' && task.stan !== 'eskalowane';
-    state.hidden = !mine || task.stan === 'odrzucone';
-    state.value = selectValue(task);
-    wireThread(li, task, mine && WORKING_STATES.includes(task.stan), call, report);
-    wireReject(li, task, me, call, act);
-    wireAcceptor(li, task, me, call, act);
-    wireReturned(li, task, mine, people, call, act);
-    wireFiles(li, task.id, filesState, call);
-    take.addEventListener('click', () => void act(() => takeTask(call, task.id)));
-    state.addEventListener('change', () => {
-      if (state.value === 'do_akceptacji') return askAcceptor(li, task, people, call, act, () => (state.value = selectValue(task)));
-      closeAcceptorForm(li, task.id);
-      if (state.value) void act(() => changeState(call, task.id, state.value as UserSettableState));
+    badge.dataset.state = task.state;
+    badge.textContent = STATE_BADGES[task.state];
+    (li.querySelector('.desc') as HTMLElement).textContent = task.title;
+    const description = li.querySelector('.description') as HTMLElement;
+    description.textContent = descriptionText(task); // free text from CDC: text only
+    description.classList.toggle('muted', !hasOwnDescription(task)); // nothing of its own to read
+    wireDescription(li, task);
+    (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
+    (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
+    (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf);
+    wireActions(li, task, {
+      sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
-    if (mine && WORKING_STATES.includes(task.stan) && acceptorFormOpen(task.id)) {
-      state.value = 'do_akceptacji';
-      askAcceptor(li, task, people, call, act, () => (state.value = selectValue(task)));
+    wireFiles(li, task.id, filesState, call);
+    li.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('button, input, select, textarea, details')) opened(task.id);
+    });
+    return li;
+  }
+
+  /**
+   * Folds a long description behind "Pokaż więcej".
+   * Call: `wireDescription(li, task)`. Expects: the task template.
+   * Output: none; a short description has no toggle; the choice is kept
+   * per task across redraws.
+   */
+  function wireDescription(li: HTMLElement, task: Task): void {
+    const description = li.querySelector('.description') as HTMLElement;
+    const toggle = li.querySelector('.description-toggle') as HTMLButtonElement;
+    const long = hasOwnDescription(task) && needsExpand(description.textContent ?? '');
+    const apply = (): void => {
+      const open = openDescriptions.has(task.id);
+      description.dataset.folded = String(long && !open);
+      toggle.textContent = open ? 'Pokaż mniej' : 'Pokaż więcej';
+    };
+    toggle.hidden = !long;
+    toggle.addEventListener('click', () => {
+      if (openDescriptions.has(task.id)) openDescriptions.delete(task.id);
+      else openDescriptions.add(task.id);
+      apply();
+    });
+    apply();
+  }
+
+  /**
+   * One line of the notification list.
+   * Call: `notificationItem(entry)`. Expects: an unread entry.
+   * Output: the `<li>` (title as text); a task entry shows its task,
+   * any entry can be marked read.
+   */
+  function notificationItem(n: CdcNotification): HTMLLIElement {
+    const li = document.createElement('li');
+    const read = button('Przeczytane', 'secondary');
+    read.addEventListener('click', () => void report(async () => {
+      await call('notifications.read', { ids: [n.id] });
+      render(await call('inbox.get', {}));
+      return { text: '', kind: 'ok' };
+    }));
+    li.append(el('span', n.title), read);
+    if (n.taskId) {
+      const show = button('Pokaż zadanie', 'secondary');
+      show.addEventListener('click', () => highlight(n.taskId!));
+      li.insertBefore(show, read);
     }
     return li;
   }
 
   /**
-   * Redraws both lists and the status line.
-   * Call: `render(view)`. Expects: a logged-in view.
-   * Output: none; open tasks on top, finished ones under
-   * "Zakończone (n)".
+   * One row of the list.
+   * Call: `row(task)`. Expects: a rendered view.
+   * Output: the `<li>`: title (2 lines), badge, flags, Claude session mark.
    */
-  function render(view: InboxView): void {
-    me = view.osoba;
-    filesState = view.files.info.state;
-    const ordered = displayOrder(view.tasks);
-    const done = ordered.filter(isFinished);
-    const active = document.activeElement?.matches('.reason') ? document.activeElement : null;
-    const typing = active ? { id: (active.closest('.task') as HTMLElement | null)?.dataset.id, form: active.closest('form')?.classList[0] } : null;
-    byId('list').replaceChildren(...ordered.filter((t) => !isFinished(t)).map(item));
-    if (typing?.id && typing.form) taskElement(typing.id)?.querySelector<HTMLInputElement>(`.${typing.form} .reason`)?.focus(); // keep typing
-    byId('done-list').replaceChildren(...done.map(item));
-    const title = byId('done-title');
-    title.hidden = done.length === 0;
-    title.textContent = `Zakończone (${done.length})`;
-    setStatus(statusText(view), view.offline ? 'error' : 'info');
+  function row(task: Task): HTMLLIElement {
+    const v = view!;
+    const li = document.createElement('li');
+    li.className = 'row-task';
+    li.dataset.id = task.id;
+    li.dataset.finished = String(isFinished(task));
+    li.dataset.selected = String(task.id === selectedId);
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'row-main';
+    main.title = task.title;
+    const badge = el('span', STATE_BADGES[task.state], 'badge');
+    badge.dataset.state = task.state;
+    const hasThread = v.threads[task.id] !== undefined;
+    const session = el('span', hasThread ? '● Claude' : '○ brak sesji', 'session');
+    session.dataset.has = String(hasThread);
+    const line = el('span', '', 'line');
+    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session);
+    main.append(el('span', task.title, 'title'), line);
+    main.addEventListener('click', () => {
+      selectedId = task.id;
+      lostId = null;
+      opened(task.id);
+      render(view!);
+    });
+    li.append(main);
+    return li;
+  }
+
+  /**
+   * Opens the section of a task that was asked for (tray, notification).
+   * Call: inside `render`, before drawing. Expects: `focus` set by `highlight`.
+   * Output: none; waits (up to 15 s) until the task is in the view.
+   */
+  function reveal(next: InboxView): void {
+    if (!focus) return;
+    if (Date.now() > focus.until) { focus = null; return; }
+    const task = next.tasks.find((t) => t.id === focus!.id);
+    if (!task) return;
+    section = sectionFor(task, next.sub);
+    selectedId = task.id;
+    lostId = null;
+    focus = null;
+  }
+
+  /**
+   * Fills the sidebar counters and marks the open section.
+   * Call: `renderSidebar(counts)`. Output: none.
+   */
+  function renderSidebar(counts: Record<SectionId, number>, unread: number): void {
+    const notes = document.querySelector<HTMLElement>('#sidebar [data-section="nowe"] .notes');
+    if (notes) notes.textContent = unread > 0 ? `✉ ${unread}` : '';
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
+      const id = b.dataset.section as SectionId;
+      b.dataset.active = String(id === section);
+      b.dataset.attention = counts[id] > 0 && id === 'nowe' ? 'true' : counts[id] > 0 && id === 'alarmy' ? 'alarm' : 'false';
+      (b.querySelector('.count') as HTMLElement).textContent = counts[id] > 0 ? String(counts[id]) : '';
+    }
+  }
+
+  /**
+   * Draws the detail pane: the selected task's card, a note when it left
+   * the section, or the "choose a task" hint.
+   * Call: `renderDetail(next, visible)`. Output: none.
+   */
+  function renderDetail(next: InboxView, visible: Task[]): void {
+    if (lostId && visible.some((t) => t.id === lostId)) { selectedId = lostId; lostId = null; } // it came back, or we followed it
+    const keep = keepSelection(selectedId, visible.map((t) => t.id));
+    if (keep.lost) { lostId = selectedId; selectedId = null; }
+    const note = byId('detail-note');
+    const goto = byId<HTMLButtonElement>('detail-goto');
+    const detail = byId('detail');
+    const panes = byId('panes');
+    const task = keep.id ? visible.find((t) => t.id === keep.id) : undefined;
+    closeActionDialogUnless(task?.id ?? null);
+    const gone = lostId ? next.tasks.find((t) => t.id === lostId) : undefined;
+    goto.hidden = true;
+    note.hidden = task !== undefined;
+    if (task) {
+      detail.replaceChildren(item(task)); // forms live in the dialog, so a redraw loses no typing
+    } else {
+      detail.replaceChildren();
+      if (lostId) {
+        note.textContent = gone ? 'To zadanie nie jest już w tej sekcji.' : 'To zadanie zniknęło z Twojej listy (przekazane, zamknięte lub cofnięte).';
+        if (gone) {
+          const target = sectionFor(gone, next.sub);
+          goto.textContent = `Pokaż w: ${SECTION_TITLES[target]}`;
+          goto.onclick = () => { section = target; selectedId = gone.id; lostId = null; render(view!); };
+          goto.hidden = false;
+        }
+      } else note.textContent = 'Wybierz zadanie z listy.';
+    }
+    panes.dataset.detail = String(task !== undefined || lostId !== null);
+  }
+
+  /**
+   * Redraws the banner, sidebar counters, notifications, the list of
+   * the open section, the detail pane and the status.
+   * Call: `render(view)`. Expects: a logged-in view.
+   * Output: none; without tasks the reason (switching to CDC, CDC
+   * problem) is shown in the banner.
+   */
+  function render(next: InboxView): void {
+    view = next;
+    filesState = next.files.info.state;
+    if (names.size === 0 && next.tasks.length) void people().catch(() => undefined);
+    const note = byId('tasks-note');
+    note.textContent = next.tasksNote ?? '';
+    note.hidden = !next.tasksNote;
+    const autosave = byId('autosave');
+    autosave.textContent = next.autosave ?? '';
+    autosave.hidden = !next.autosave;
+    reveal(next);
+    const visible = sectionTasks(section, next.tasks, next.sub);
+    renderSidebar(sectionCounts(next.tasks, next.sub), next.notifications.length);
+    byId('section-title').textContent = SECTION_TITLES[section];
+    const showNotes = section === 'nowe' && next.notifications.length > 0;
+    byId('notifications-title').hidden = !showNotes;
+    byId('notifications').replaceChildren(...(showNotes ? next.notifications.map(notificationItem) : []));
+    const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
+    byId('rows').replaceChildren(...visible.map(row));
+    if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was
+    byId('rows-empty').hidden = visible.length > 0;
+    renderDetail(next, visible);
+    setStatus(statusText(next), next.offline ? 'error' : 'info');
     flash.apply();
   }
 
@@ -213,27 +355,61 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   /**
-   * Finds the list element of a task.
+   * Finds the card of a task in the detail pane.
    * Call: `taskElement(id)`. Expects: a task id.
-   * Output: the element or undefined when it is not on the list.
+   * Output: the element or undefined when the task is not shown.
    */
   function taskElement(taskId: string): HTMLElement | undefined {
     return Array.from(document.querySelectorAll<HTMLElement>('.task')).find((el) => el.dataset.id === taskId);
   }
 
-  const flash = flasher(taskElement, '.task.flash');
+  /** The list row of a task (the flash goes there). */
+  const rowElement = (taskId: string): HTMLElement | undefined =>
+    Array.from(document.querySelectorAll<HTMLElement>('.row-task')).find((el) => el.dataset.id === taskId);
+
+  const flash = flasher(rowElement, '.row-task.flash');
 
   /**
-   * Draws attention to one task for 5 s.
+   * Shows a task that was asked for: opens its section, selects it and
+   * makes its row flash for 5 s; marks its notifications read (its
+   * flags stay).
    * Call: `highlight(id)` when the app was opened on a task.
-   * Expects: a task id; a task not on the list yet is highlighted
-   * when it appears (up to 15 s; the inbox is fetched at once).
+   * Expects: a task id; a task not on the list yet is shown when it
+   * appears (up to 15 s; the inbox is fetched at once).
    * Output: none.
    */
   function highlight(taskId: string): void {
+    focus = { id: taskId, until: Date.now() + 15_000 };
+    if (view) render(view);
     if (!flash.request(taskId)) refresh();
+    opened(taskId);
+  }
+
+  /**
+   * Opens a section of the sidebar.
+   * Call: `select(section)`. Output: none; the selection is cleared.
+   */
+  function select(next: SectionId): void {
+    section = next;
+    selectedId = null;
+    lostId = null;
+    if (view) render(view);
   }
 
   byId('refresh').addEventListener('click', refresh);
-  return { render, refresh, highlight };
+  byId('rows').addEventListener('keydown', (e) => {
+    const key = (e as KeyboardEvent).key;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+    const mains = Array.from(byId('rows').querySelectorAll<HTMLElement>('.row-main'));
+    const at = mains.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    mains[Math.max(0, Math.min(mains.length - 1, at + (key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  });
+  byId('detail-back').addEventListener('click', () => {
+    selectedId = null;
+    lostId = null;
+    if (view) render(view);
+  });
+  return { render, refresh, highlight, select };
 }

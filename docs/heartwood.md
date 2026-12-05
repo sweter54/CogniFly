@@ -42,7 +42,7 @@ Heartwood i pokazuje zakładkę „Pliki”.
 | D7 | mapowanie zdarzeń na zadania i powiadomienia (wyżej) |
 | D8 | `token_command` = `[<binarka CogniFly>, "heartwood-token"]`; token ≥ 60 s, odświeżanie przy ≤ 5 min |
 | D9 | wyszukiwanie binarki `heartwood` (niżej) |
-| D10 | adresy serwera wbudowane w aplikację; konfiguracja w Application Support; folder plików = `<folder pracy>/Pliki` (ustala CogniFly) |
+| D10 | adresy serwera wbudowane w aplikację; konfiguracja w Application Support; folder plików = `<folder pracy>/Pliki/<firma>` (ustala CogniFly, osobny na firmę) |
 | D11 | „Pliki zadania” z prawdy serwera (`work-files`), nie z lokalnej pamięci blokad |
 | D12 | licznik przy zegarze: `<zadania> ⚠<konflikty> ↑<niewysłane>` |
 
@@ -52,8 +52,15 @@ Bez kontekstu `heartwood` stos CDK nie tworzy strumienia ani reguły zdarzeń
 (`infra/lib/stos.ts`, `kontekstHeartwood`). Z kontekstem:
 
 ```
-cdk deploy -c heartwood='{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."}'
+cdk deploy -c heartwood='{"pilot":{"intUrl":"https://...","intApiArn":"arn:aws:execute-api:..."},"druga":{...}}'
 ```
+
+Kontekst to mapa **firma → jej Heartwood** (każda firma ma własny serwer
+plików). Funkcje dostają `HEARTWOOD_INT` (firma → adres `/int`), a prawo
+`execute-api:Invoke` tylko na API wymienionych firm. Firma spoza mapy:
+`GET /zadania/{id}/pliki` odpowiada 503 `PLIKI_WYLACZONE`, a strumień pomija jej
+stan pracy (wpis w logu). Nowa firma = wpis w kontekście + wdrożenie serwera
+(prawo IAM jest statyczne) oraz parametr SSM dla aplikacji (niżej).
 
 Powstają: strumień tabeli (`NEW_AND_OLD_IMAGES`), Lambda `HeartwoodPraca`,
 Lambda `HeartwoodZdarzenia` i reguła `cognifly-test-heartwood-hub` na hubie
@@ -126,17 +133,33 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   pliku wykonywalnego aplikacji, `~/.cargo/bin/heartwood`. Bez niej zakładka
   pokazuje „Heartwood nie jest zainstalowany”. Pakowanie do `.app` zostaje na
   wydanie (repo Heartwood jest prywatne).
-- **Konfiguracja** (D10): adresy w `DEFAULT_CONFIG.heartwoodUrl/heartwoodWsUrl`
-  (`aplikacja/src/logic/config.ts`; dziś instancja `heartwood-test`). Aplikacja
-  pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
+- **Konfiguracja** (D10, zmieniona 2026-12-05): adres serwera plików jest
+  **per firma** i pochodzi z serwisu, nie z aplikacji. `GET /ja` zwraca przy
+  każdej firmie `heartwood: {url, wsUrl}`, serwer czyta go z SSM
+  `/cognifly/<etap>/heartwood/<firma>` (JSON `{"url":"https://…","wsUrl":"wss://…"}`,
+  pamięć podręczna 30 s). Aplikacja przyjmuje adres tylko na hoście
+  `<id>.execute-api.<region>.amazonaws.com` (region budowy), inaczej pliki tej
+  firmy są wyłączone („Pliki tej firmy nie są jeszcze włączone.”). **Nowa firma
+  = jedno polecenie:**
+  `aws ssm put-parameter --name /cognifly/test/heartwood/<firma> --type String --overwrite --value '{"url":"https://…","wsUrl":"wss://…/prod"}'`
+  (adresy: `aws apigatewayv2 get-apis`, stosy `heartwood-test-<firma>-http` i
+  `-ws`). Kolejność wdrożenia: serwer i parametry, potem aplikacja. Zaufanie:
+  filtr hosta w aplikacji chroni przed literówką i obcą domeną, ale nie przed
+  złośliwą wartością na bramce innego konta AWS; prawdziwym punktem zaufania
+  jest SSM i rola, która może go zapisać. Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
 - **Folder plików ustala CogniFly** (Michał, 2026-11-19): `root` =
-  `<folder pracy z Ustawień>/Pliki`, np. `~/Documents/CogniFlyWorkspace/Pliki/
+  `<folder pracy z Ustawień>/Pliki/<firma>` (od 2026-12-05 osobny na firmę, domyślnie w tym miejscu, a w Ustawieniach → „Pliki firm” można wskazać inny folder (zapis `filesFolders` w ustawieniach aplikacji; „Domyślny” wraca do `Pliki/<firma>`); osobny na firmę:
+  firmy nie dzielą plików ani stanu synchronizacji; Ustawienia → „Pliki firm”
+  pokazują serwer i folder każdej firmy), np. `~/Documents/CogniFlyWorkspace/Pliki/pilot/
   wspolne/…`. Bez folderu pracy demon nie startuje; zmiana folderu pracy
   restartuje demona z nowym `root`. Gdy folder pracy jest repozytorium git,
-  `/Pliki/` trafia do `.git/info/exclude`. Ścieżka gniazda
+  `/Pliki/` (cały katalog firm) trafia do `.git/info/exclude`. Ścieżka gniazda
   (`<root>/.heartwood/heartwood.sock`) musi mieć ≤ 103 znaki (`ROOT_TOO_LONG`).
   Zmienna `COGNIFLY_HEARTWOOD_CONFIG=<config.toml>`
   używa gotowego pliku bez zmian (testy lokalne).
+- **Wstrzymana synchronizacja:** gdy demon wstrzyma pracę (licencja, konto,
+  token), `status` niesie `paused` z kodem powodu; aplikacja pokazuje „Synchronizacja
+  wstrzymana: <powód po polsku>” w pasku stanu zamiast „zsynchronizowane”.
 - **Zakładka „Pliki”**: blokowanie ścieżek pod `root` (spoza `root` odmowa
   `OUTSIDE`/`BAD_REQUEST` po polsku), licznik (D12) i przeglądarka przestrzeni
   (niżej).
@@ -224,8 +247,9 @@ leżą w folderze `Kopie konfliktów/` tematu pliku (dla plików z korzenia
 przestrzeni: w jej korzeniu), także `.heartwood-kopie`.
 
 - „Pokaż kopię” (`files.revealCopy`) zaznacza najnowszą kopię w Finderze;
-  błędy: `OUTSIDE` (poza `root`), `NOT_COPY` (ścieżka nie jest kopią
-  konfliktu, `isConflictCopy`), `OPEN_FAILED`.
+  błędy: `OUTSIDE` (poza `root`), `NOT_COPY` (demon nie podał tej ścieżki jako
+  kopii konfliktu w `status`; aplikacja nie ma własnej reguły nazw tych
+  folderów), `OPEN_FAILED`.
 - „Oznacz jako rozwiązane” (`files.resolve`) pyta: „Usunąć kopie konfliktu?
   Upewnij się, że przepisałeś zmiany.” i usuwa wszystkie kopie pliku (`space` +
   `path`); wariant z pojedynczą `copyPath` też wymaga ścieżki będącej kopią.
@@ -236,8 +260,8 @@ przestrzeni: w jej korzeniu), także `.heartwood-kopie`.
 zamkniete, blokady[], zmiany[]}` z `work-files` Heartwood, z osobami jako id
 CogniFly (po `sub`). Dostęp mają kandydat, właściciel i akceptujący zadania
 (inni: 403 `BRAK_DOSTEPU`; brak zadania: 404 `NIE_ZNALEZIONO`). Wpisy z cudzych
-przestrzeni prywatnych `user:` są pomijane. Bez Heartwood (brak
-`HEARTWOOD_INT_URL`, czyli bez kontekstu `heartwood`) trasa daje 503
+przestrzeni prywatnych `user:` są pomijane. Bez Heartwood firmy (brak jej
+wpisu w `HEARTWOOD_INT`, czyli w kontekście `heartwood`) trasa daje 503
 `PLIKI_WYLACZONE`.
 
 `zasil-heartwood` zawsze dodaje temat `Zadania` (obok `--tematy`), bo tam

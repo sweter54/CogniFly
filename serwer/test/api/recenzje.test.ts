@@ -26,6 +26,9 @@ beforeAll(async () => {
   await zapiszOsobe('f1', 'ania', { email: 'a@x.pl', rola: 'czlonek' });
   await zapiszOsobe('f2', 'obca', { email: 'o@x.pl', rola: 'czlonek' });
   await zapiszLoginGithub('f1', 'Ania-GH', 'ania');
+  await zapiszTozsamosc('sub-kasia', 'f3', 'kasia');
+  await zapiszOsobe('f3', 'kasia', { email: 'k@x.pl', rola: 'czlonek', sub: 'sub-kasia' });
+  await zapiszOsobe('f3', 'bezsub', { email: 'b@x.pl', rola: 'czlonek' });
 });
 afterAll(() => tabela.usun());
 beforeEach(() => {
@@ -48,6 +51,13 @@ describe('GET /osoby', () => {
   test('lists company members with GitHub logins, without e-mails or other companies', async () => {
     const r = await wywolaj('GET /osoby');
     expect(r).toEqual({ status: 200, body: { osoby: [{ osoba: 'ania', github: 'ania-gh' }, { osoba: 'michal' }] } });
+  });
+});
+
+describe('GET /osoby sub', () => {
+  test('osoby_returns_sub', async () => {
+    const r = await wywolaj('GET /osoby', { sub: 'sub-kasia' });
+    expect(r).toEqual({ status: 200, body: { osoby: [{ osoba: 'bezsub' }, { osoba: 'kasia', sub: 'sub-kasia' }] } });
   });
 });
 

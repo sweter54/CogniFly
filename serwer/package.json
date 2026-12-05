@@ -13,6 +13,7 @@
     "@aws-sdk/client-scheduler": "^3.1169.0",
     "@aws-sdk/client-secrets-manager": "^3.1169.0",
     "@aws-sdk/client-sesv2": "^3.1169.0",
+    "@aws-sdk/client-ssm": "^3.1169.0",
     "@aws-sdk/credential-provider-node": "^3.972.97",
     "@aws-sdk/lib-dynamodb": "^3.1169.0",
     "@aws-sdk/util-dynamodb": "^3.996.9",

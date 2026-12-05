@@ -1,85 +1,29 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { describe, expect, it } from 'vitest';
-import { loadSeen, notificationBody, notificationTitle, pickNew, saveSeen, trayTitle, trayTooltip } from '../src/logic/notify.js';
+import { clearSeen, loadSeen, notificationBody, oneLine, pickNewNotifications, saveSeen, trayTitle, trayTooltip } from '../src/logic/notify.js';
 import { memoryStore } from '../src/logic/storage.js';
 
-const t = (n: number, stan: Task['stan'] = 'nowe'): Task => ({
-  id: `zad_${String(n).padStart(12, '0')}`, firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis: `Zadanie ${n}`,
+const entry = (n: number, taskId?: string): CdcNotification => ({
+  id: `n${n}`, type: 'task.assigned', title: `Powiadomienie ${n}`, createdAt: '2026-12-01T10:00:00Z', ...(taskId ? { taskId } : {}),
 });
 
-describe('pickNew', () => {
-  it('first run records 10 old tasks without notifying', () => {
-    const tasks = Array.from({ length: 10 }, (_, i) => t(i));
-    const r = pickNew(tasks, null);
+describe('pickNewNotifications', () => {
+  it('first_poll_only_remembers', () => {
+    const r = pickNewNotifications([entry(1), entry(2)], null);
     expect(r.fresh).toEqual([]);
-    expect(r.seen.size).toBe(10);
+    expect(r.seen).toEqual(new Set(['n1', 'n2']));
   });
 
-  it('notifies a task once across polls', () => {
-    const first = pickNew([t(1)], new Set());
-    expect(first.fresh.map((x) => x.id)).toEqual([t(1).id]);
-    expect(pickNew([t(1)], first.seen).fresh).toEqual([]);
+  it('new_notification_toasts_once_by_id', () => {
+    const first = pickNewNotifications([entry(1)], new Set());
+    expect(first.fresh.map((e) => e.id)).toEqual(['n1']);
+    const second = pickNewNotifications([entry(1), entry(2)], first.seen);
+    expect(second.fresh.map((e) => e.id)).toEqual(['n2']);
+    expect(pickNewNotifications([entry(1), entry(2)], second.seen).fresh).toEqual([]);
   });
 
-  it('notifies again when the same task escalates', () => {
-    const { seen } = pickNew([t(1)], new Set());
-    const r = pickNew([t(1, 'eskalowane')], seen);
-    expect(r.fresh).toHaveLength(1);
-    expect(notificationTitle(r.fresh[0]!)).toBe('CogniFly — eskalacja');
-  });
-
-  it('ignores tasks that are taken or done and forgets them', () => {
-    const r = pickNew([t(1, 'wziete'), t(2, 'zrobione')], new Set([`${t(1).id}#nowe`]));
-    expect(r.fresh).toEqual([]);
-    expect(r.seen.size).toBe(0);
-  });
-});
-
-describe('returned tasks', () => {
-  it('a task rejected back to me notifies once and counts as waiting', async () => {
-    const { pickNew, notificationTitle, waitingTasks } = await import('../src/logic/notify.js');
-    const back = { id: 'zad_000000000001', firma: 'f', zdarzenieId: 'e', kandydaci: ['m'], stan: 'odrzucone' as const, utworzono: '', opis: 'X' };
-    const first = pickNew([back], new Set());
-    expect(first.fresh).toHaveLength(1);
-    expect(pickNew([back], first.seen).fresh).toHaveLength(0);
-    expect(waitingTasks([back])).toHaveLength(1);
-    expect(notificationTitle(back)).toBe('CogniFly — zadanie odrzucone');
-    expect(waitingTasks([{ ...back, stan: 'usuniete' }])).toHaveLength(0);
-  });
-});
-
-describe('acceptance', () => {
-  const base = { id: 'zad_000000000002', firma: 'f', zdarzenieId: 'e', kandydaci: ['ania', 'bartek'], utworzono: '', opis: 'Zrób X', wlasciciel: 'ania' };
-  it('a task waiting for my acceptance notifies me, not the owner', async () => {
-    const { pickNew, notificationTitle, waitingTasks } = await import('../src/logic/notify.js');
-    const t = { ...base, stan: 'do_akceptacji' as const, akceptujacy: 'bartek' };
-    expect(waitingTasks([t], 'bartek')).toHaveLength(1);
-    expect(waitingTasks([t], 'ania')).toHaveLength(0);
-    expect(pickNew([t], new Set(), 'bartek').fresh).toHaveLength(1);
-    expect(notificationTitle(t)).toBe('CogniFly — do akceptacji');
-  });
-  it('a task sent back for fixes notifies its owner', async () => {
-    const { pickNew, notificationTitle, waitingTasks } = await import('../src/logic/notify.js');
-    const t = { ...base, stan: 'w_trakcie' as const, uwagi: { osoba: 'bartek', powod: 'Brak testów' } };
-    expect(waitingTasks([t], 'ania')).toHaveLength(1);
-    expect(waitingTasks([t], 'bartek')).toHaveLength(0);
-    expect(pickNew([t], new Set(), 'ania').fresh).toHaveLength(1);
-    expect(notificationTitle(t)).toBe('CogniFly — do poprawy');
-  });
-});
-
-describe('repeated acceptance rounds', () => {
-  it('a new round of fixes or a new submission notifies again', async () => {
-    const { pickNew } = await import('../src/logic/notify.js');
-    const base = { id: 'zad_000000000003', firma: 'f', zdarzenieId: 'e', kandydaci: ['ania', 'bartek'], utworzono: '', opis: 'X', wlasciciel: 'ania' };
-    const fix1 = { ...base, stan: 'w_trakcie' as const, uwagi: { osoba: 'bartek', powod: 'a', czas: '2026-11-18T10:00:00Z' } };
-    const fix2 = { ...fix1, uwagi: { ...fix1.uwagi, czas: '2026-11-18T11:00:00Z' } };
-    const seen = pickNew([fix1], new Set(), 'ania').seen;
-    expect(pickNew([fix2], seen, 'ania').fresh).toHaveLength(1);
-    const sub1 = { ...base, stan: 'do_akceptacji' as const, akceptujacy: 'bartek', oddano: '2026-11-18T10:00:00Z' };
-    const seenB = pickNew([sub1], new Set(), 'bartek').seen;
-    expect(pickNew([{ ...sub1, oddano: '2026-11-18T12:00:00Z' }], seenB, 'bartek').fresh).toHaveLength(1);
-    expect(pickNew([sub1], seenB, 'bartek').fresh).toHaveLength(0);
+  it('forgets ids that are no longer unread, so the memory stays small', () => {
+    expect(pickNewNotifications([entry(3)], new Set(['n1', 'n2', 'n3'])).seen).toEqual(new Set(['n3']));
   });
 });
 
@@ -95,43 +39,59 @@ describe('notificationBody', () => {
   });
 
   it('falls back to a generic text', () => {
-    expect(notificationBody(' \n ')).toBe('Masz nowe zadanie.');
+    expect(notificationBody(' \n ')).toBe('Masz nowe powiadomienie.');
+  });
+});
+
+describe('oneLine', () => {
+  it('strips_unicode_format_characters_such_as_bidi_controls', () => {
+    expect(oneLine('Plik\u202Excod.exe\u202C gotowy')).toBe('Plikxcod.exe gotowy');
+    expect(oneLine('a\u200Bb\u2066c\u2069\uFEFF d')).toBe('abc d');
+    expect(notificationBody('\u202E\u2067')).toBe('Masz nowe powiadomienie.');
   });
 });
 
 describe('trayTitle', () => {
   it.each([
-    [{ loggedIn: false, offline: false, waiting: 3, conflicts: 1, unsent: 1 }, ''],
-    [{ loggedIn: true, offline: false, waiting: 0, conflicts: 0, unsent: 0 }, ''],
-    [{ loggedIn: true, offline: true, waiting: 0, conflicts: 0, unsent: 0 }, '!'],
-    [{ loggedIn: true, offline: true, waiting: 2, conflicts: 0, unsent: 0 }, '2'],
-    [{ loggedIn: true, offline: false, waiting: 150, conflicts: 0, unsent: 0 }, '99+'],
-    [{ loggedIn: true, offline: false, waiting: 3, conflicts: 2, unsent: 5 }, '3 ⚠2 ↑5'],
-    [{ loggedIn: true, offline: false, waiting: 0, conflicts: 1, unsent: 0 }, '⚠1'],
-    [{ loggedIn: true, offline: false, waiting: 0, conflicts: 0, unsent: 4 }, '↑4'],
-    [{ loggedIn: true, offline: true, waiting: 0, conflicts: 0, unsent: 4 }, '! ↑4'],
+    [{ loggedIn: false, offline: false, unread: 3, conflicts: 1, unsent: 1 }, ''],
+    [{ loggedIn: true, offline: false, unread: 0, conflicts: 0, unsent: 0 }, ''],
+    [{ loggedIn: true, offline: true, unread: 0, conflicts: 0, unsent: 0 }, '!'],
+    [{ loggedIn: true, offline: true, unread: 2, conflicts: 0, unsent: 0 }, '2'],
+    [{ loggedIn: true, offline: false, unread: 150, conflicts: 0, unsent: 0 }, '99+'],
+    [{ loggedIn: true, offline: false, unread: 3, conflicts: 2, unsent: 5 }, '3 ⚠2 ↑5'],
+    [{ loggedIn: true, offline: false, unread: 0, conflicts: 1, unsent: 0 }, '⚠1'],
+    [{ loggedIn: true, offline: false, unread: 0, conflicts: 0, unsent: 4 }, '↑4'],
+    [{ loggedIn: true, offline: true, unread: 0, conflicts: 0, unsent: 4 }, '! ↑4'],
   ])('%j → %s', (state, title) => expect(trayTitle(state)).toBe(title));
 });
 
 describe('trayTooltip', () => {
-  const base = { loggedIn: true, offline: false, waiting: 0, conflicts: 0, unsent: 0 };
+  const base = { loggedIn: true, offline: false, unread: 0, conflicts: 0, unsent: 0 };
   it.each([
-    [{ ...base, loggedIn: false, waiting: 3 }, 'CogniFly: niezalogowano'],
+    [{ ...base, loggedIn: false, unread: 3 }, 'CogniFly: niezalogowano'],
     [base, 'CogniFly: wszystko załatwione'],
     [{ ...base, offline: true }, 'CogniFly: brak połączenia z serwerem'],
-    [{ ...base, waiting: 3, conflicts: 1, unsent: 2 }, 'CogniFly: 3 zadania czekają · 1 konflikt pliku · 2 pliki do wysłania'],
-    [{ ...base, waiting: 1, conflicts: 2, unsent: 1 }, 'CogniFly: 1 zadanie czeka · 2 konflikty plików · 1 plik do wysłania'],
-    [{ ...base, waiting: 5, conflicts: 5, unsent: 12 }, 'CogniFly: 5 zadań czeka · 5 konfliktów plików · 12 plików do wysłania'],
-    [{ ...base, offline: true, waiting: 22 }, 'CogniFly: brak połączenia z serwerem · 22 zadania czekają'],
-    [{ ...base, blocked: 'Brak dostępu do CogniFly: firma jest zawieszona.', waiting: 1 }, 'CogniFly: Brak dostępu do CogniFly: firma jest zawieszona. · 1 zadanie czeka'],
+    [{ ...base, summary: '2 do akceptacji, 3 nieprzeczytane', conflicts: 1, unsent: 2 }, 'CogniFly: 2 do akceptacji, 3 nieprzeczytane · 1 konflikt pliku · 2 pliki do wysłania'],
+    [{ ...base, conflicts: 2, unsent: 1 }, 'CogniFly: 2 konflikty plików · 1 plik do wysłania'],
+    [{ ...base, conflicts: 5, unsent: 12 }, 'CogniFly: 5 konfliktów plików · 12 plików do wysłania'],
+    [{ ...base, offline: true, summary: '1 alarm' }, 'CogniFly: brak połączenia z serwerem · 1 alarm'],
+    [{ ...base, blocked: 'Brak dostępu do CogniFly: firma jest zawieszona.', summary: '1 do wzięcia' }, 'CogniFly: Brak dostępu do CogniFly: firma jest zawieszona. · 1 do wzięcia'],
   ])('%j → %s', (state, text) => expect(trayTooltip(state)).toBe(text));
 });
 
 describe('seen persistence', () => {
-  it('returns null before the first save and the set afterwards', () => {
+  it('returns null before the first save and the set afterwards; clear forgets it', () => {
     const store = memoryStore();
     expect(loadSeen(store)).toBeNull();
-    saveSeen(store, new Set(['a#nowe']));
-    expect(loadSeen(store)).toEqual(new Set(['a#nowe']));
+    saveSeen(store, new Set(['n1']));
+    expect(loadSeen(store)).toEqual(new Set(['n1']));
+    clearSeen(store);
+    expect(loadSeen(store)).toBeNull();
+  });
+
+  it('ignores the v1 memory of task keys (the first v2 poll only remembers)', () => {
+    const store = memoryStore();
+    store.setItem('cognifly.seen', JSON.stringify(['zad_1#nowe']));
+    expect(loadSeen(store)).toBeNull();
   });
 });

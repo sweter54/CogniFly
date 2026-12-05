@@ -4,8 +4,7 @@
 import { defaultWindowIcon } from '@tauri-apps/api/app';
 import { Menu, MenuItem, PredefinedMenuItem } from '@tauri-apps/api/menu';
 import { TrayIcon, type TrayIconEvent } from '@tauri-apps/api/tray';
-import { attentionEntries, attentionQueue, menuText, type AttentionAction, type AttentionEntry } from '../../logic/attention.js';
-import { waitingCount } from '../../logic/controller.js';
+import { attentionEntries, attentionQueue, menuText, taskSummary, type AttentionAction, type AttentionEntry } from '../../logic/attention.js';
 import { trayTitle, trayTooltip, type TrayState } from '../../logic/notify.js';
 import type { InboxView, Screen } from '../protocol.js';
 
@@ -167,11 +166,15 @@ function runAction(actions: TrayActions, action: AttentionAction): void {
  *
  * Call: `trayState(view)`.
  * Expects: a view.
- * Output: session, offline flag, waiting tasks, file counts and
- * the reason work is stopped.
+ * Output: session, offline flag, unread notifications (the icon
+ * number), task counts by the queue's rules, file counts and the
+ * reason work is stopped.
  */
 function trayState(view: InboxView): TrayState {
-  return { loggedIn: view.loggedIn, offline: view.offline, waiting: waitingCount(view), ...view.files.counts, blocked: view.blocked };
+  return {
+    loggedIn: view.loggedIn, offline: view.offline, unread: view.unread, summary: taskSummary(view.tasks, view.sub, view.unread),
+    ...view.files.counts, blocked: view.blocked,
+  };
 }
 
 /**
@@ -190,10 +193,11 @@ function isLeftClick(event: TrayIconEvent): boolean {
  *
  * Call: `statusFor(view)`.
  * Expects: a view.
- * Output: Polish status: logged out, offline, or count + e-mail.
+ * Output: Polish status: logged out, offline, or unread count +
+ * e-mail.
  */
 function statusFor(view: InboxView): string {
   if (!view.loggedIn) return 'Niezalogowano';
   if (view.offline) return `Brak połączenia — ${view.email ?? ''}`.trim();
-  return `Czeka: ${waitingCount(view)} — ${view.email ?? ''}`.trim();
+  return `Nieprzeczytane: ${view.unread} — ${view.email ?? ''}`.trim();
 }

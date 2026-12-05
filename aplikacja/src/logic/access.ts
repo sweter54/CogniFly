@@ -57,11 +57,11 @@ const REASON_TEXTS: Record<string, string> = {
  * than 200 or a body without a boolean `active`.
  */
 export async function checkAccess(
-  fetchFn: FetchFn, identityUrl: string, accessToken: string, company: string,
+  fetchFn: FetchFn, identityUrl: string, accessToken: string, company: string, timeoutMs?: number,
 ): Promise<Access> {
   const query = new URLSearchParams({ product: 'cognifly', org: company });
   const r = await requestJson(fetchFn, `${identityUrl}/access?${query}`, {
-    method: 'GET', headers: { Authorization: `Bearer ${accessToken}` },
+    method: 'GET', headers: { Authorization: `Bearer ${accessToken}` }, ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
   if (r.status !== 200) throw new NetworkError();
   return parseAccess(r.json);
@@ -93,7 +93,19 @@ function parseAccess(json: unknown): Access {
  * `odmowa dostępu (<code>).` for an unknown code.
  */
 export function accessMessage(reason: string): string {
-  return PREFIX + (REASON_TEXTS[reason] ?? `odmowa dostępu (${reason}).`);
+  return PREFIX + reasonText(reason);
+}
+
+/**
+ * Polish text of a reason, without the prefix.
+ *
+ * Call: `reasonText('NO_LICENCE')`.
+ * Expects: a reason code.
+ * Output: the reason's text, or `odmowa dostępu (<code>).` for an
+ * unknown code.
+ */
+export function reasonText(reason: string): string {
+  return REASON_TEXTS[reason] ?? `odmowa dostępu (${reason}).`;
 }
 
 /**

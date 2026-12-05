@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clip, plural, shortPath } from '../src/logic/text.js';
+import { clip, plural, shortName, shortPath } from '../src/logic/text.js';
 
 describe('plural', () => {
   it.each([
@@ -49,5 +49,52 @@ describe('clip', () => {
     expect(clip('krótki', 10)).toBe('krótki');
     expect(clip('bardzo długi opis zadania', 10)).toBe('bardzo dł…');
     expect(clip('ab   cd', 4)).toBe('ab…');
+  });
+});
+
+describe('shortName', () => {
+  it('a_name_that_fits_is_left_alone', () => {
+    expect(shortName('cennik.xlsx', 50)).toBe('cennik.xlsx');
+    expect(shortName('x'.repeat(50), 50)).toBe('x'.repeat(50));
+  });
+
+  it('a_long_name_is_cut_in_the_middle_and_keeps_its_extension_and_the_limit', () => {
+    const name = 'Oferta_klient_ABC_wersja_koncowa_po_uwagach_dzialu_prawnego_i_zakupow.docx';
+    const out = shortName(name, 50);
+    expect(Array.from(out).length).toBe(50);
+    expect(out.endsWith('.docx')).toBe(true);
+    expect(out.startsWith('Oferta_klient_ABC')).toBe(true);
+    expect(out).toContain('…');
+  });
+
+  it('the_tail_of_the_stem_before_the_extension_stays_visible', () => {
+    const out = shortName('Raport_roczny_2025_wersja_robocza_do_konsultacji_z_zarzadem_FINAL.pdf', 40);
+    expect(out.endsWith('FINAL.pdf')).toBe(true);
+  });
+
+  it('a_long_name_without_an_extension_keeps_head_and_tail', () => {
+    const out = shortName(`${'a'.repeat(40)}${'b'.repeat(40)}`, 30);
+    expect(Array.from(out).length).toBe(30);
+    expect(out.startsWith('aaa')).toBe(true);
+    expect(out.endsWith('bbb')).toBe(true);
+    expect(out).toContain('…');
+  });
+
+  it('a_huge_or_odd_extension_is_not_treated_as_one', () => {
+    const out = shortName(`a.${'x'.repeat(100)}`, 20);
+    expect(Array.from(out).length).toBe(20);
+    expect(shortName(`.${'h'.repeat(80)}`, 20).length).toBe(20); // a dotfile has no extension
+  });
+
+  it('a_folder_name_keeps_its_slash_and_emoji_are_not_split', () => {
+    expect(shortName('Oferty/2026/Q4/', 50)).toBe('Oferty/2026/Q4/');
+    const out = shortName('😀'.repeat(60), 11);
+    expect(Array.from(out).length).toBe(11);
+    expect(out).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/); // no lone surrogate
+  });
+
+  it('a_tiny_limit_still_gives_something_short', () => {
+    expect(Array.from(shortName('abcdefghij.txt', 3)).length).toBeLessThanOrEqual(3);
+    expect(shortName('abc', 0)).toBe('…');
   });
 });

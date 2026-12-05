@@ -1,8 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import type { Zdarzenie } from '@cognifly/wspolne';
+import { taskMode, type TaskMode } from '../cdc/mode.js';
+import { oznaczOpublikowane, zapiszZdarzenie } from '../dane/historia.js';
 import { CI_ONLY_EVENTS, deliverySignal } from '../dostarczenia/sygnal.js';
 import { mapujGithub } from './mapuj-github.js';
+import { platformEntry } from './koperta.js';
 
 const eb = new EventBridgeClient({});
 const sm = new SecretsManagerClient({});
@@ -43,6 +47,32 @@ interface Zadanie {
   headers?: Record<string, string | undefined>;
   body?: string | null;
   isBase64Encoded?: boolean;
+}
+
+/**
+ * Records an event outside mode `stare` and publishes it in mode `cdc`.
+ *
+ * Call: `await recordAndPublish(zdarzenie, 'cdc')`.
+ * Expects: a mapped event and a mode other than `stare`.
+ * Output: true when the event is safe (a duplicate delivery counts: the
+ * `EVT` marker means it was handled once; mode `przerwa` only records).
+ * False when the publish to the Platforma bus failed; the history entry
+ * then stays `opublikowano: false` for replay. In `cdc` the entry turns
+ * `true` after a successful publish.
+ */
+async function recordAndPublish(z: Zdarzenie, mode: Exclude<TaskMode, 'stare'>): Promise<boolean> {
+  if ((await zapiszZdarzenie(z, 90, false)) === 'DUPLIKAT' || mode === 'przerwa') return true;
+  try {
+    const szyna = process.env.PLATFORMA_SZYNA;
+    if (!szyna) throw new Error('brak PLATFORMA_SZYNA');
+    const wynik = await eb.send(new PutEventsCommand({ Entries: [platformEntry(z, szyna)] }));
+    if ((wynik.FailedEntryCount ?? 0) > 0) throw new Error('PutEvents: FailedEntryCount > 0');
+  } catch (e) {
+    console.error('github webhook: publikacja na szynę Platformy nieudana', { firma: z.firma, zdarzenie: z.id, blad: String(e) });
+    return false;
+  }
+  await oznaczOpublikowane(z).catch((e) => console.error('github webhook: znacznik opublikowano nie zapisany', { firma: z.firma, zdarzenie: z.id, blad: String(e) }));
+  return true;
 }
 
 const odp = (statusCode: number, tresc = '') => ({ statusCode, body: tresc });
@@ -87,8 +117,21 @@ export async function handler(z: Zadanie): Promise<{ statusCode: number; body: s
   const zdarzenie = CI_ONLY_EVENTS.includes(nazwa) ? null : mapujGithub(nazwa, idDostawy, payload, firma);
   const sygnal = deliverySignal(nazwa, payload, firma);
   const szyna = process.env.COGNIFLY_SZYNA ?? 'cognifly-test-szyna';
+
+  let tryb: TaskMode = 'stare';
+  if (zdarzenie) {
+    try {
+      tryb = await taskMode(firma);
+    } catch (e) {
+      console.error('github webhook: nie odczytano trybu zadań', { firma, blad: String(e) });
+      return odp(500); // nic jeszcze nie zapisano; dostawa może być ponowiona
+    }
+  }
+  // Poza `stare` zdarzenie nie idzie na szynę CogniFly (stare przetwarzanie i tak nic by z nim nie zrobiło).
+  if (zdarzenie && tryb !== 'stare' && !(await recordAndPublish(zdarzenie, tryb))) return odp(500);
+
   const wpisy = [
-    ...(zdarzenie ? [{ EventBusName: szyna, Source: 'cognifly.github', DetailType: zdarzenie.typ, Detail: JSON.stringify(zdarzenie) }] : []),
+    ...(zdarzenie && tryb === 'stare' ? [{ EventBusName: szyna, Source: 'cognifly.github', DetailType: zdarzenie.typ, Detail: JSON.stringify(zdarzenie) }] : []),
     ...(sygnal ? [{ EventBusName: szyna, Source: 'dostarczenia.github', DetailType: 'sygnal', Detail: JSON.stringify(sygnal) }] : []),
   ];
   if (!wpisy.length) return odp(202);

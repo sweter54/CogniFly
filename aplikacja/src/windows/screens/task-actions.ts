@@ -1,24 +1,70 @@
-// Extra task controls of the inbox: Claude thread, rejection and the
-// sender's choices for a rejected task ("Pliki zadania" are in
-// task-files.ts). Person text (the reason) is shown with textContent
-// only: it is data.
+// Actions of one task, built from `actionsFor` (spec §3.5): a list of
+// rows (label + what it does), and one dialog for the forms: a reason,
+// a person, and "Oddaj do akceptacji" with an optional "Wynik" and,
+// after `ZLY_AKCEPTUJACY`, the acceptor picker. The dialog is outside
+// the redrawn list, so a refresh never clears what is typed.
+// Person text is shown with textContent only: it is data.
 import type { Person, Task } from '@cognifly/wspolne/api';
-import { canReject, isAcceptor } from '../../logic/inbox-view.js';
-import { armed, type Call } from '../ui.js';
+import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
+import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
+import { type IconName } from '../../logic/action-icons.js';
+import { cleanSessionTitle } from '../../logic/claude-link.js';
+import { RpcError } from '../../logic/rpc.js';
+import { armed, button, byId, el, icon, messageFor, setStatus, type Call } from '../ui.js';
 
 /** Outcome message of a user action. */
 export type Outcome = { text: string; kind: 'ok' | 'error' };
-/** Runs an action that changes tasks (reloads the list). */
-export type Act = (action: () => Promise<Outcome>) => Promise<void>;
+/**
+ * Runs an action that changes tasks (reloads the list); `onError`
+ * may handle a failure itself (returns true) instead of the message.
+ */
+export type Act = (action: () => Promise<Outcome>, onError?: (e: unknown) => boolean) => Promise<void>;
 /** Runs an action that only shows its outcome. */
 export type Report = (action: () => Promise<Outcome>) => Promise<void>;
 
-/** Unsent rejection reasons, kept across redraws of the list. */
-const drafts = new Map<string, string>();
+/** What the buttons of one task need. */
+export interface CardContext {
+  /** The person's `sub` (null when unknown). */
+  sub: string | null;
+  /** Claude session id of the task on this computer, if any. */
+  thread: string | undefined;
+  /** The task was taken with "Biorę" in this app run. */
+  takenHere: boolean;
+  call: Call;
+  act: Act;
+  report: Report;
+  /** Company people (with `sub`), fetched once per window. */
+  people: () => Promise<Person[]>;
+}
+
+/** The open form of a task (shown in the dialog). */
+interface Draft {
+  form: 'reason' | 'person' | 'submit' | 'session';
+  action: Action;
+  /** Session form: open a new session (not the remembered thread). */
+  newThread?: boolean;
+  /** Session form: dialog heading when it differs from the action's label. */
+  heading?: string;
+  text: string;
+  /** Chosen person(s) (`sub`s). */
+  picked: string[];
+  /** The acceptor picker is shown (after `ZLY_AKCEPTUJACY`). */
+  askAcceptor: boolean;
+}
+
+/** Open forms by task id. */
+const drafts = new Map<string, Draft>();
+/** Task whose form the dialog shows now. */
+let dialogTask: string | null = null;
+
+/** Confirmation questions of the final one-click actions. */
+const CONFIRM: Partial<Record<Action, string>> = {
+  zakoncz: 'Na pewno zakończyć?', zaakceptuj: 'Na pewno zaakceptować?', anuluj: 'Na pewno anulować zadanie?',
+};
 
 /**
  * Finds a control inside a task item.
- * Call: `part(li, '.reject')`. Expects: the task template markup.
+ * Call: `part(li, '.action-list')`. Expects: the task template markup.
  * Output: the element.
  */
 function part<T extends HTMLElement>(li: HTMLElement, selector: string): T {
@@ -26,221 +72,362 @@ function part<T extends HTMLElement>(li: HTMLElement, selector: string): T {
 }
 
 /**
- * Sets up "Wróć do wątku w Claude" next to "Pracuj w Claude".
+ * Closes the action dialog when it belongs to a task that is no longer shown.
  *
- * Call: `wireThread(li, task, show, call, report)`.
- * Expects: `show` = the user works on the task now.
- * Output: none; with a remembered thread the main button returns to
- * it and the second one opens a new thread.
+ * Call: `closeActionDialogUnless(shownTaskId)` after every redraw of the detail pane.
+ * Output: none.
  */
-export function wireThread(li: HTMLElement, task: Task, show: boolean, call: Call, report: Report): void {
-  const thread = part<HTMLButtonElement>(li, '.thread');
-  const claude = part<HTMLButtonElement>(li, '.claude');
-  claude.hidden = !show;
-  thread.hidden = !show || !task.watek;
-  if (task.watek) claude.textContent = 'Nowy wątek';
-  const open = (newThread: boolean) => report(async () => {
-    await call('task.openInClaude', { id: task.id, newThread });
-    return { text: newThread ? 'Otwieram nowy wątek w Claude — wyślij polecenie.' : 'Wracam do wątku w Claude.', kind: 'ok' };
-  });
-  thread.addEventListener('click', () => void open(false));
-  claude.addEventListener('click', () => void open(true));
-}
-
-/** One button that opens a reason form and sends the reason. */
-interface ReasonForm {
-  /** Button that opens the form, e.g. `.reject`. */
-  button: string;
-  /** The form, e.g. `.reject-form` (holds `.reason` and `.cancel`). */
-  form: string;
-  /** Whether the button is offered for this task. */
-  show: boolean;
-  /** Sends the reason; returns the outcome message. */
-  send: (reason: string) => Promise<Outcome>;
+export function closeActionDialogUnless(shownTaskId: string | null): void {
+  if (dialogStillValid(dialogTask, shownTaskId)) return;
+  if (dialogTask) drafts.delete(dialogTask);
+  byId<HTMLDialogElement>('action-dialog').close();
 }
 
 /**
- * Wires a button + reason form pair.
+ * Shows a message inside the dialog (the status line is behind the backdrop).
  *
- * Call: `wireReasonForm(li, task, spec, act)`.
- * Expects: the template markup named in `spec`.
- * Output: none; an open form and its unsent text survive redraws of
- * the list (kept per task and form).
+ * Call: `dialogError(text)`; `dialogError('')` clears it. Output: none.
  */
-function wireReasonForm(li: HTMLElement, task: Task, spec: ReasonForm, act: Act): void {
-  const button = part<HTMLButtonElement>(li, spec.button);
-  const form = part<HTMLFormElement>(li, spec.form);
-  const reason = part<HTMLInputElement>(form, '.reason');
-  const key = `${spec.form}:${task.id}`;
-  button.hidden = !spec.show;
-  const toggle = (open: boolean) => {
-    form.hidden = !open;
-    button.hidden = open || !spec.show;
-    if (open) {
-      drafts.set(key, reason.value); // the open form survives redraws
-      reason.focus();
-    } else drafts.delete(key);
-  };
-  if (drafts.has(key) && spec.show) {
-    reason.value = drafts.get(key) ?? '';
-    form.hidden = false;
-    button.hidden = true;
+function dialogError(text: string): void {
+  const p = byId('dlg-error');
+  p.textContent = text;
+  p.hidden = text === '';
+}
+
+/**
+ * Sends from the dialog with the send button locked until the answer
+ * (a double click must not send twice); errors stay inside the dialog.
+ *
+ * Call: `send(ctx, work)` where `work` returns the outcome. Output: none.
+ */
+function sendFromDialog(ctx: CardContext, work: () => Promise<Outcome>, onError?: (e: unknown) => boolean): Promise<void> {
+  const btn = byId<HTMLButtonElement>('dlg-send');
+  btn.disabled = true;
+  dialogError('');
+  return ctx.act(work, (e) => {
+    if (onError?.(e)) return true;
+    dialogError(messageFor(e));
+    return true;
+  }).finally(() => { btn.disabled = false; });
+}
+
+/**
+ * Builds the action rows of a task.
+ *
+ * Call: `wireActions(li, task, ctx)` for the card of the selected task.
+ * Expects: the task template markup with `.action-list`.
+ * Output: none; one row per action of `actionsFor` in table order;
+ * "Pracuj w Claude" with a local thread gets a second row "Nowy
+ * wątek". An open dialog stays open (and is closed when its action is
+ * no longer allowed for the task).
+ */
+export function wireActions(li: HTMLElement, task: Task, ctx: CardContext): void {
+  const actions = actionsFor(task, ctx.sub, { hasThread: ctx.thread !== undefined, takenHere: ctx.takenHere });
+  part<HTMLElement>(li, '.action-list').replaceChildren(...actions.flatMap((a) => rowsFor(task, a, ctx)));
+  const draft = drafts.get(task.id);
+  if (draft && !actions.includes(draft.action)) {
+    drafts.delete(task.id);
+    if (dialogTask === task.id) byId<HTMLDialogElement>('action-dialog').close();
   }
-  button.addEventListener('click', () => toggle(true));
-  part<HTMLButtonElement>(form, '.cancel').addEventListener('click', () => toggle(false));
-  reason.addEventListener('input', () => drafts.set(key, reason.value));
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = reason.value;
-    void act(async () => {
-      const outcome = await spec.send(text);
-      drafts.delete(key);
-      return outcome;
+}
+
+/**
+ * One row of the action list: the button (label only: a final action
+ * swaps it for its question) and what it does under it.
+ *
+ * Call: `actionRow(b, hint)`. Output: the `<li>`.
+ */
+function actionRow(b: HTMLButtonElement, hint: string): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'action-item';
+  b.title = hint; // what the action does: in the tooltip, not under the button
+  li.append(b);
+  return li;
+}
+
+/**
+ * An action button: icon and label (the label is its own element, so the
+ * "are you sure?" question can replace it without losing the icon).
+ *
+ * Call: `actionButton('przekaz', 'Przekaż…', true)`. Output: the button.
+ */
+function actionButton(name: IconName, label: string, primary: boolean): HTMLButtonElement {
+  const b = button('', primary ? 'action-btn' : 'action-btn secondary');
+  b.append(icon(name), el('span', label, 'label'));
+  if (name === 'anuluj') b.dataset.kind = 'danger';
+  return b;
+}
+
+/**
+ * The row(s) of one action.
+ *
+ * Call: `rowsFor(task, action, ctx)`.
+ * Output: one row (two for "Pracuj w Claude" with a thread).
+ */
+function rowsFor(task: Task, action: Action, ctx: CardContext): HTMLLIElement[] {
+  const primary = action === 'biore' || action === 'zaakceptuj' || action === 'oddaj_do_akceptacji';
+  const b = actionButton(action, actionLabel(action, ctx.thread !== undefined), primary);
+  const question = CONFIRM[action];
+  if (question) armed(b, question, () => ctx.act(() => runFinal(task, action, ctx.call)));
+  else b.addEventListener('click', () => start(task, action, ctx));
+  const rows = [actionRow(b, ACTION_HINTS[action])];
+  if (action === 'pracuj_w_claude' && ctx.thread !== undefined) {
+    const fresh = actionButton('nowy_watek', 'Nowy wątek', false);
+    fresh.addEventListener('click', () => openSessionForm(task, 'pracuj_w_claude', 'Nowy wątek', ctx));
+    rows.push(actionRow(fresh, NEW_THREAD_HINT));
+  }
+  return rows;
+}
+
+/**
+ * Runs a final one-click action (after its confirmation).
+ *
+ * Call: `await runFinal(task, 'zakoncz', call)`.
+ * Output: the message to show.
+ */
+async function runFinal(task: Task, action: Action, call: Call): Promise<Outcome> {
+  if (action === 'zakoncz') await call('task.finish', { id: task.id });
+  else if (action === 'zaakceptuj') await call('task.accept', { id: task.id });
+  else await call('task.cancel', { id: task.id });
+  const texts: Partial<Record<Action, string>> = { zakoncz: 'Zadanie zakończone.', zaakceptuj: 'Zaakceptowano — zadanie zrobione.' };
+  return { text: texts[action] ?? 'Zadanie anulowane.', kind: 'ok' };
+}
+
+/**
+ * Handles a click on a button without confirmation.
+ *
+ * Call: `start(task, action, ctx)`.
+ * Output: none; "Biorę" and the Claude buttons run at once, the
+ * others open their form in the dialog.
+ */
+function start(task: Task, action: Action, ctx: CardContext): void {
+  if (action === 'biore') {
+    void ctx.act(async () => {
+      await ctx.call('inbox.take', { id: task.id });
+      return { text: 'Zadanie jest Twoje.', kind: 'ok' };
     });
-  });
+    return;
+  }
+  if (action === 'pracuj_w_claude' || action === 'kontynuuj_tutaj') {
+    if (action === 'pracuj_w_claude' && ctx.thread !== undefined) void openClaude(task, false, ctx); // back to the thread: nothing to name
+    else openSessionForm(task, action, undefined, ctx);
+    return;
+  }
+  const form: Draft['form'] = action === 'oddaj_do_akceptacji' ? 'submit' : action === 'przekaz' || action === 'zmien_kandydatow' ? 'person' : 'reason';
+  const draft: Draft = { form, action, text: '', picked: action === 'zmien_kandydatow' ? [...task.candidates] : [], askAcceptor: action === 'oddaj_do_akceptacji' && acceptorFirst(task, ctx.sub) };
+  drafts.set(task.id, draft);
+  openForm(task, draft, ctx);
 }
 
 /**
- * Sets up "Odrzuć" with its reason form.
+ * Asks for a session title before a new Claude session is opened.
  *
- * Call: `wireReject(li, task, me, call, act)`.
- * Expects: the user's person id (null when unknown).
- * Output: none; the button shows only when `canReject`.
+ * Call: `openSessionForm(task, action, heading, ctx)`.
+ * Output: none; the dialog opens with the task's title as the proposed
+ * name (the person may change or clear it).
  */
-export function wireReject(li: HTMLElement, task: Task, me: string | null, call: Call, act: Act): void {
-  wireReasonForm(li, task, {
-    button: '.reject', form: '.reject-form', show: canReject(task, me),
-    send: async (reason) => {
-      await call('task.reject', { id: task.id, reason });
-      return { text: 'Odrzucono — zadanie wróciło do nadawcy.', kind: 'ok' };
-    },
-  }, act);
+function openSessionForm(task: Task, action: Action, heading: string | undefined, ctx: CardContext): void {
+  const draft: Draft = { form: 'session', action, text: cleanSessionTitle(task.title), picked: [], askAcceptor: false, newThread: true, ...(heading ? { heading } : {}) };
+  drafts.set(task.id, draft);
+  openForm(task, draft, ctx);
 }
 
 /**
- * Sets up the acceptor's "Akceptuj" and "Do poprawy".
+ * Wires the session form ("Kontynuuj w Edytorze", "Pracuj w Claude", "Nowy wątek").
  *
- * Call: `wireAcceptor(li, task, me, call, act)`.
- * Expects: the user's person id.
- * Output: none; both show only for the named acceptor of a
- * `do_akceptacji` task; "Akceptuj" asks twice, "Do poprawy" asks
- * what to fix.
+ * Call: `sessionForm(form, task, draft, ctx, close)`.
+ * Output: none; an empty title opens the session without a name request.
  */
-export function wireAcceptor(li: HTMLElement, task: Task, me: string | null, call: Call, act: Act): void {
-  const show = isAcceptor(task, me);
-  const approve = part<HTMLButtonElement>(li, '.approve');
-  approve.hidden = !show;
-  armed(approve, 'Na pewno zaakceptować?', () => act(async () => {
-    await call('task.accept', { id: task.id });
-    return { text: 'Zaakceptowano — zadanie zrobione.', kind: 'ok' };
-  }));
-  wireReasonForm(li, task, {
-    button: '.fix', form: '.fix-form', show,
-    send: async (reason) => {
-      await call('task.sendBack', { id: task.id, reason });
-      return { text: 'Odesłano do poprawy.', kind: 'ok' };
-    },
-  }, act);
-}
-
-/**
- * Opens the "who accepts it" form for the owner's task.
- *
- * Call: `askAcceptor(li, task, people, call, act, reset)` when the
- * user picks "Do akceptacji" in the state select.
- * Expects: `people` resolves to company members; `reset` puts the
- * state select back.
- * Output: none; the sender is preselected; sending sets the state
- * with the chosen person; the open form survives redraws.
- */
-export function askAcceptor(
-  li: HTMLElement, task: Task, people: () => Promise<Person[]>, call: Call, act: Act, reset: () => void,
-): void {
-  const form = part<HTMLFormElement>(li, '.accept-form');
-  const select = part<HTMLSelectElement>(form, '.acceptor');
-  const key = `.accept-form:${task.id}`;
-  const preset = drafts.get(key) ?? (task.nadawca && task.nadawca !== task.wlasciciel ? task.nadawca : '');
-  drafts.set(key, preset); // the open form survives redraws
-  form.hidden = false;
-  void people().then((list) => {
-    select.replaceChildren(new Option('Wybierz osobę…', ''));
-    for (const p of list.filter((x) => x.osoba !== task.wlasciciel)) select.add(new Option(p.osoba, p.osoba));
-    select.value = preset;
-  }).catch(() => undefined);
-  select.onchange = () => drafts.set(key, select.value);
-  part<HTMLButtonElement>(form, '.cancel').onclick = () => {
-    drafts.delete(key);
-    form.hidden = true;
-    reset();
-  };
+function sessionForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = 'Tytuł sesji (Claude zostanie poproszony o nazwanie sesji)';
+  byId('dlg-title').textContent = draft.heading ?? actionLabel(draft.action, false);
+  text.maxLength = 80;
+  text.required = false;
+  text.rows = 2;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
+  byId<HTMLButtonElement>('dlg-send').textContent = 'Otwórz w Edytorze';
   form.onsubmit = (e) => {
     e.preventDefault();
-    const acceptor = select.value;
-    if (!acceptor) return;
-    void act(async () => {
-      await call('inbox.setState', { id: task.id, state: 'do_akceptacji', acceptor });
-      drafts.delete(key);
-      return { text: `Wysłano do akceptacji: ${acceptor}.`, kind: 'ok' };
+    const title = text.value;
+    void sendFromDialog(ctx, async () => {
+      await ctx.call('task.openInClaude', { id: task.id, newThread: true, title });
+      close();
+      return { text: 'Otwieram nowy wątek w Edytorze — wyślij polecenie.', kind: 'ok' };
     });
   };
 }
 
 /**
- * Sets up the sender's choices for a task rejected back to them.
+ * Opens Claude for the task (the remembered thread).
  *
- * Call: `wireReturned(li, task, mine, people, call, act)`.
- * Expects: `mine` = the user owns the task; `people` resolves to the
- * company members (fetched once per window).
- * Output: none; "Usuń" (asks twice) and a person select with a
- * "Przekaż: <osoba>" button.
+ * Call: `await openClaude(task, newThread, ctx)`.
+ * Output: none; the outcome goes to the status line.
  */
-export function wireReturned(
-  li: HTMLElement, task: Task, mine: boolean, people: () => Promise<Person[]>, call: Call, act: Act,
-): void {
-  const returned = mine && task.stan === 'odrzucone';
-  const remove = part<HTMLButtonElement>(li, '.remove');
-  const handover = part<HTMLSelectElement>(li, '.person');
-  remove.hidden = !returned;
-  handover.hidden = !returned;
-  part<HTMLButtonElement>(li, '.handover').hidden = true;
-  if (!returned) return;
-  void people().then((list) => {
-    for (const p of list.filter((x) => x.osoba !== task.wlasciciel)) handover.add(new Option(p.osoba, p.osoba));
-  }).catch(() => undefined);
-  armed(remove, 'Na pewno usunąć?', () => act(async () => {
-    await call('task.remove', { id: task.id });
-    return { text: 'Zadanie usunięte.', kind: 'ok' };
-  }));
-  const confirm = part<HTMLButtonElement>(li, '.handover');
-  handover.addEventListener('change', () => {
-    confirm.hidden = !handover.value;
-    confirm.textContent = `Przekaż: ${handover.value}`;
+function openClaude(task: Task, newThread: boolean, ctx: CardContext): Promise<void> {
+  return ctx.report(async () => {
+    await ctx.call('task.openInClaude', { id: task.id, newThread });
+    return { text: newThread ? 'Otwieram nowy wątek w Claude — wyślij polecenie.' : 'Wracam do wątku w Claude.', kind: 'ok' };
   });
-  confirm.addEventListener('click', () => {
-    const person = handover.value;
-    if (!person) return;
-    void act(async () => {
-      await call('task.handOver', { id: task.id, person });
-      return { text: `Przekazano: ${person}.`, kind: 'ok' };
+}
+
+/**
+ * Shows the form of a draft in the dialog and wires it.
+ *
+ * Call: `openForm(task, draft, ctx)`.
+ * Output: none; the dialog opens (or is reconfigured when open).
+ */
+function openForm(task: Task, draft: Draft, ctx: CardContext): void {
+  const dlg = byId<HTMLDialogElement>('action-dialog');
+  const form = byId<HTMLFormElement>('dlg-form');
+  const close = () => dlg.close();
+  dlg.onclose = () => {
+    drafts.delete(task.id);
+    if (dialogTask === task.id) dialogTask = null;
+  };
+  dialogError('');
+  byId<HTMLButtonElement>('dlg-send').disabled = false;
+  byId('dlg-title').textContent = actionLabel(draft.action, false);
+  byId<HTMLButtonElement>('dlg-cancel').onclick = close;
+  for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row']) byId(id).hidden = true;
+  byId<HTMLTextAreaElement>('dlg-text').required = false; // a hidden required field would block the submit
+  byId<HTMLTextAreaElement>('dlg-text').rows = 3;
+  if (draft.form === 'reason') reasonForm(form, task, draft, ctx, close);
+  else if (draft.form === 'person') personForm(form, task, draft, ctx, close);
+  else if (draft.form === 'session') sessionForm(form, task, draft, ctx, close);
+  else submitForm(form, task, draft, ctx, close);
+  dialogTask = task.id;
+  if (!dlg.open) dlg.showModal();
+  const first = form.querySelector<HTMLElement>('label:not([hidden]) textarea, label:not([hidden]) select');
+  if (first && !dlg.contains(document.activeElement?.closest('label') ?? null)) first.focus();
+}
+
+/**
+ * Wires the reason form ("Nie mogę", "Do poprawy").
+ *
+ * Call: `reasonForm(form, task, draft, ctx, close)`.
+ * Output: none; the reason is required (CDC also refuses without
+ * one: `WYMAGA_POWODU`).
+ */
+function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const fix = draft.action === 'do_poprawy';
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = fix ? 'Co poprawić' : 'Dlaczego nie możesz (powód)';
+  text.maxLength = 500;
+  text.required = true;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
+  byId<HTMLButtonElement>('dlg-send').textContent = fix ? 'Odeślij do poprawy' : 'Zwróć jako wolne';
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const reason = text.value;
+    void sendFromDialog(ctx, async () => {
+      if (fix) await ctx.call('task.sendBack', { id: task.id, reason });
+      else await ctx.call('task.release', { id: task.id, note: reason });
+      close();
+      return { text: fix ? 'Odesłano do poprawy.' : 'Zwrócono jako wolne.', kind: 'ok' };
     });
+  };
+}
+
+/**
+ * Wires the person form ("Przekaż…", "Zmień kandydatów…").
+ *
+ * Call: `personForm(form, task, draft, ctx, close)`.
+ * Output: none; people come from `people.list` (only those with a
+ * `sub`: CDC knows people by it); candidates are a multiple choice.
+ */
+function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const select = byId<HTMLSelectElement>('dlg-person');
+  const many = draft.action === 'zmien_kandydatow';
+  byId('dlg-person-row').hidden = false;
+  select.multiple = many;
+  byId('dlg-person-label').textContent = many ? 'Kandydaci' : 'Komu';
+  byId<HTMLButtonElement>('dlg-send').textContent = many ? 'Zapisz kandydatów' : 'Przekaż';
+  fillPeople(select, ctx, draft.picked, many ? null : ctx.sub);
+  select.onchange = () => (draft.picked = Array.from(select.selectedOptions).map((o) => o.value).filter(Boolean));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const picked = [...draft.picked];
+    if (!picked.length) return dialogError('Wybierz osobę z listy.');
+    const who = Array.from(select.selectedOptions).map((o) => o.textContent ?? '').filter(Boolean).join(', '); // names for the confirmation
+    void sendFromDialog(ctx, async () => {
+      if (many) await ctx.call('task.setCandidates', { id: task.id, candidates: picked });
+      else await ctx.call('task.release', { id: task.id, to: picked[0]! });
+      close();
+      return { text: many ? `Zmieniono kandydatów: ${who}.` : `Przekazano: ${who}.`, kind: 'ok' };
+    });
+  };
+}
+
+/**
+ * Fills a select with company people that have a `sub`.
+ *
+ * Call: `fillPeople(select, ctx, picked, skip, empty?)`.
+ * Expects: `skip` = a `sub` to leave out (me), or null.
+ * Output: none; options are text (names are data), `picked` stays
+ * selected.
+ */
+function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[], skip: string | null, empty = 'Wybierz osobę…'): void {
+  void ctx.people().then((list) => {
+    const options = list.filter((p) => p.sub && p.sub !== skip).map((p) => new Option(p.osoba, p.sub, false, picked.includes(p.sub!)));
+    select.replaceChildren(...(select.multiple ? [] : [new Option(empty, '')]), ...options);
+  }).catch(() => dialogError('Nie udało się pobrać listy osób. Zamknij okno i spróbuj ponownie.'));
+}
+
+/**
+ * Wires "Oddaj do akceptacji": optional "Wynik", then the acceptor.
+ *
+ * Call: `submitForm(form, task, draft, ctx, close)`.
+ * Output: none; the person list is always shown. Without a choice the
+ * send goes without an acceptor (CDC picks the requester); when that
+ * cannot work (no requester, or the person is the requester) a choice is
+ * required, and so after `ZLY_AKCEPTUJACY` (the controller does not send
+ * the same result twice).
+ */
+function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardContext, close: () => void): void {
+  const text = byId<HTMLTextAreaElement>('dlg-text');
+  const row = byId('dlg-acceptor-row');
+  const select = byId<HTMLSelectElement>('dlg-acceptor');
+  byId('dlg-text-row').hidden = false;
+  byId('dlg-text-label').textContent = 'Wynik (opcjonalnie)';
+  text.maxLength = 4000;
+  text.required = false;
+  text.value = draft.text;
+  text.oninput = () => (draft.text = text.value);
+  row.hidden = false; // the list is always there: the default (the requester) is only the first entry when it can accept
+  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: zlecający');
+  select.onchange = () => (draft.picked = select.value ? [select.value] : []);
+  byId<HTMLButtonElement>('dlg-send').textContent = 'Oddaj do akceptacji';
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const acceptor = draft.picked[0];
+    if (draft.askAcceptor && !acceptor) return dialogError('Wybierz, kto ma zaakceptować.');
+    void sendSubmit(task, draft, ctx, close, acceptor);
+  };
+}
+
+/**
+ * Sends "Oddaj do akceptacji" and handles the acceptor refusal.
+ *
+ * Call: `await sendSubmit(task, draft, ctx, close, acceptor)`.
+ * Output: none; success closes the dialog and reloads the list;
+ * `ZLY_AKCEPTUJACY` shows the picker with the refusal text; other
+ * errors show their text.
+ */
+function sendSubmit(task: Task, draft: Draft, ctx: CardContext, close: () => void, acceptor?: string): Promise<void> {
+  return sendFromDialog(ctx, async () => {
+    await ctx.call('task.submit', { id: task.id, result: draft.text, ...(acceptor ? { acceptor } : {}) });
+    close();
+    return { text: 'Oddano do akceptacji.', kind: 'ok' };
+  }, (e) => {
+    if (!(e instanceof RpcError && needsAcceptorChoice(e.code))) return false;
+    draft.askAcceptor = true;
+    openForm(task, draft, ctx);
+    dialogError(messageFor(e));
+    return true;
   });
-}
-
-/**
- * Tells whether the "who accepts it" form is open for a task.
- * Call: `acceptorFormOpen(id)` while building the list.
- * Expects: a task id. Output: true when it should be reopened.
- */
-export function acceptorFormOpen(taskId: string): boolean {
-  return drafts.has(`.accept-form:${taskId}`);
-}
-
-/**
- * Closes the "who accepts it" form and forgets it.
- * Call: `closeAcceptorForm(li, id)` when another state is picked.
- * Expects: a task item. Output: none.
- */
-export function closeAcceptorForm(li: HTMLElement, taskId: string): void {
-  drafts.delete(`.accept-form:${taskId}`);
-  part<HTMLFormElement>(li, '.accept-form').hidden = true;
 }

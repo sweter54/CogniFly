@@ -1,11 +1,13 @@
 import type { Zdarzenie } from '@cognifly/wspolne';
-import type { EventSummary, Task } from '@cognifly/wspolne/api';
+import type { EventSummary } from '@cognifly/wspolne/api';
+import type { TaskV1 as Task } from '@cognifly/wspolne/v1';
 import { zdarzenieZadania } from '../dane/historia.js';
 import { LOGIN_GITHUB, osobaPoLoginie, osobyFirmy } from '../dane/konfiguracja.js';
 import { doAkceptacji, odrzuc as odrzucZadanie, rozstrzygnij, pobierzZadanie, przekaz as przekazZadanie, ustawStan, usunOdrzucone, wez, type StanZadania, type WynikAkceptacji, type WynikOdrzuc } from '../dane/kolejka.js';
 import { zapiszWatek } from '../dane/watki.js';
 import { HttpBlad, obiektJson, type Kontekst, type Odpowiedz } from './kontekst.js';
-import { TASK_ID_PATTERN as ID, THREAD_PATTERN, USER_SETTABLE_STATES as DOZWOLONE } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN as ID, THREAD_PATTERN } from '@cognifly/wspolne/api';
+import { USER_SETTABLE_STATES_V1 as DOZWOLONE } from '@cognifly/wspolne/v1';
 // ID: 12 hex = utworzZadanie bez id; 24 hex = id ze zdarzenia (przetwarzanie)
 
 export function sprawdzId(id: string | undefined): string {

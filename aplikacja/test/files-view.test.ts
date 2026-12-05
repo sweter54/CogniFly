@@ -1,8 +1,8 @@
-import type { Task } from '@cognifly/wspolne/api';
+import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
   adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
-  taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
+  splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
   DISABLED_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
@@ -17,7 +17,7 @@ const running = (status: unknown = STATUS_REPLY) => filesView(info('running'), p
 describe('filesViewModel', () => {
   it('shows the D10 banner when files are disabled', () => {
     const m = filesViewModel(filesView(DISABLED_INFO, null));
-    expect(m.banner).toBe('Pliki nie są jeszcze włączone w tej wersji CogniFly.');
+    expect(m.banner).toBe('Pliki tej firmy nie są jeszcze włączone.');
     expect(m.ready).toBe(false);
     expect(m.spaces).toEqual([]);
   });
@@ -108,20 +108,22 @@ describe('adoptErrorText', () => {
 });
 
 describe('canLockFiles', () => {
-  const task = (stan: Task['stan'], extra: Partial<Task> = {}): Task => ({
-    id: 'zad_000000000001', firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis: 'x', wlasciciel: 'anna', ...extra,
+  const task = (state: TaskState, extra: Partial<Task> = {}): Task => ({
+    id: 'zad_000000000001', org: 'pilot', title: 'x', description: '', state, version: 1, candidates: [], ownerSub: 'anna',
+    createdAt: '', updatedAt: '', ...extra,
   });
 
-  it.each(['wziete', 'w_trakcie'] as const)('allows the owner in %s', (stan) => expect(canLockFiles(task(stan), 'anna', 'running')).toBe(true));
+  it('allows the owner of a task in progress', () => expect(canLockFiles(task('w_trakcie'), 'anna', 'running')).toBe(true));
 
   it('allows the acceptor of a task waiting for acceptance', () => {
-    expect(canLockFiles(task('do_akceptacji', { akceptujacy: 'jan' }), 'jan', 'running')).toBe(true);
-    expect(canLockFiles(task('do_akceptacji', { akceptujacy: 'jan' }), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('do_akceptacji', { acceptorSub: 'jan' }), 'jan', 'running')).toBe(true);
+    expect(canLockFiles(task('do_akceptacji', { acceptorSub: 'jan' }), 'anna', 'running')).toBe(false);
   });
 
   it('refuses others, other states and unusable files', () => {
     expect(canLockFiles(task('w_trakcie'), 'jan', 'running')).toBe(false);
-    expect(canLockFiles(task('nowe'), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('wolne'), 'anna', 'running')).toBe(false);
+    expect(canLockFiles(task('zrobione'), 'anna', 'running')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), null, 'running')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), 'anna', 'disabled')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), 'anna', 'not_installed')).toBe(false);
@@ -130,7 +132,7 @@ describe('canLockFiles', () => {
 
 const AT = '2026-11-19T10:00:00Z';
 const lock = (path: string, folder = false): HwWorkLock => ({
-  space: 'ws:w1', path, folder, by: 'u1', at: AT, workId: 'cognifly:zad_0123456789ab', writer: 'u1', localPath: null,
+  space: 'ws:w1', path, folder, by: 'u1', at: AT, workId: 'cdc:zad_0123456789ab', writer: 'u1', localPath: null,
 });
 const ver = (path: string, seq: number, kind: HwWorkVersion['kind'] = 'put', extra: Partial<HwWorkVersion> = {}): HwWorkVersion => ({
   space: 'ws:w1', path, seq, author: 'u1', at: AT, kind, localPath: null, ...extra,
@@ -215,7 +217,7 @@ const entry = (path: string, state: HwBrowseEntry['state'], extra: Partial<HwBro
 const browse = (entries: HwBrowseEntry[], extra: Partial<HwBrowse> = {}): HwBrowse => ({
   space: 'ws:w1', folder: 'T', selected: true, entries, ...extra,
 });
-const TASKS = [{ id: 'zad_0123456789ab', workId: 'cognifly:zad_0123456789ab', title: 'Oferta' }];
+const TASKS = [{ id: 'zad_0123456789ab', workId: 'cdc:zad_0123456789ab', title: 'Oferta' }];
 
 describe('treeViewModel', () => {
   it('names rows and their states', () => {
@@ -267,8 +269,8 @@ describe('treeViewModel', () => {
 
   it('links locks to CogniFly tasks', () => {
     const m = treeViewModel(browse([
-      entry('T/a.txt', 'writable', { workId: 'cognifly:zad_0123456789ab' }),
-      entry('T/b.txt', 'locked', { workId: 'cognifly:zad_aaaaaaaaaaaa' }),
+      entry('T/a.txt', 'writable', { workId: 'cdc:zad_0123456789ab' }),
+      entry('T/b.txt', 'locked', { workId: 'cdc:zad_aaaaaaaaaaaa' }),
       entry('T/c.txt', 'locked', { workId: 'cognifly:zle' }),
       entry('T/d.txt', 'locked', { workId: 'inny:zad_aaaaaaaaaaaa' }),
       entry('T/e.txt', 'free'),
@@ -288,7 +290,7 @@ describe('versionLine of a work version', () => {
 describe('tree filter "Tylko zablokowane"', () => {
   const m = treeViewModel(browse([
     entry('T/a.txt', 'free'), entry('T/b.txt', 'writable'), entry('T/c.txt', 'locked'),
-    entry('T/d.txt', 'local_changed', { workId: 'cognifly:zad_0123456789ab' }), entry('T/X', 'free', { folder: true }),
+    entry('T/d.txt', 'local_changed', { workId: 'cdc:zad_0123456789ab' }), entry('T/X', 'free', { folder: true }),
   ]), TASKS);
 
   it('marks locked rows', () => expect(m.rows.map((r) => r.locked)).toEqual([false, true, true, true, false]));
@@ -313,14 +315,14 @@ describe('folderCrumbs', () => {
 });
 
 describe('task refs of the browser', () => {
-  const task = (n: number, stan: Task['stan'], wlasciciel?: string): Task => ({
-    id: `zad_00000000000${n}`, firma: 'pilot', zdarzenieId: 'e', kandydaci: [], stan, utworzono: '', opis: `Zadanie ${n}`,
-    ...(wlasciciel ? { wlasciciel } : {}),
+  const task = (n: number, state: TaskState, ownerSub?: string): Task => ({
+    id: `zad_00000000000${n}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
+    createdAt: '', updatedAt: '', ...(ownerSub ? { ownerSub } : {}),
   });
-  const tasks = [task(1, 'w_trakcie', 'anna'), task(2, 'nowe'), task(3, 'wziete', 'jan')];
+  const tasks = [task(1, 'w_trakcie', 'anna'), task(2, 'wolne'), task(3, 'w_trakcie', 'jan')];
 
   it('maps every task to its work id and title', () => {
-    expect(taskRefs(tasks)[0]).toEqual({ id: 'zad_000000000001', workId: 'cognifly:zad_000000000001', title: 'Zadanie 1' });
+    expect(taskRefs(tasks)[0]).toEqual({ id: 'zad_000000000001', workId: 'cdc:zad_000000000001', title: 'Zadanie 1' });
     expect(taskRefs(tasks)).toHaveLength(3);
   });
 
@@ -356,8 +358,8 @@ describe('untrackedRows', () => {
   it('one row per untracked file with its local path, label and reason', () => {
     const rows = untrackedRows(status(STATUS_REPLY.untracked));
     expect(rows).toEqual([
-      { path: `${R}/Oferty/nowy.docx`, label: 'w1/Oferty/nowy.docx', reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1' },
-      { path: `${R}/luzem.txt`, label: 'w1/luzem.txt', reasonText: 'poza tematem — przenieś do zadania', space: 'ws:w1' },
+      { path: `${R}/Oferty/nowy.docx`, relPath: 'Oferty/nowy.docx', label: 'w1/Oferty/nowy.docx', reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1' },
+      { path: `${R}/luzem.txt`, relPath: 'luzem.txt', label: 'w1/luzem.txt', reasonText: 'poza tematem — przenieś do zadania', space: 'ws:w1' },
     ]);
   });
 
@@ -392,4 +394,64 @@ describe('copiesLabel', () => {
   it.each([[1, '1 kopia'], [2, '2 kopie'], [4, '4 kopie'], [5, '5 kopii'], [12, '12 kopii'], [22, '22 kopie']])(
     '%i → %s', (n, text) => expect(copiesLabel(n)).toBe(text),
   );
+});
+
+describe('splitLabel', () => {
+  it('puts_the_file_name_first_and_its_folder_apart', () => {
+    expect(splitLabel('wspolne/Oferty/2026/umowa.docx')).toEqual({ name: 'umowa.docx', dir: 'wspolne/Oferty/2026', note: '' });
+    expect(splitLabel('w1/a.txt')).toEqual({ name: 'a.txt', dir: 'w1', note: '' });
+  });
+
+  it('a_folder_lock_names_the_folder_and_says_it_covers_all_files', () => {
+    expect(splitLabel('w1/Oferty/2026/ — cały folder (wszystkie pliki w środku)')).toEqual({
+      name: '2026/', dir: 'w1/Oferty', note: 'cały folder (wszystkie pliki w środku)',
+    });
+  });
+
+  it('a_label_without_a_path_shows_the_space_as_the_name', () => {
+    expect(splitLabel('w1/')).toEqual({ name: 'w1', dir: '', note: '' });
+    expect(splitLabel('luzem.txt')).toEqual({ name: 'luzem.txt', dir: '', note: '' });
+  });
+});
+
+describe('a paused sync', () => {
+  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', restarts: 0, lastError: null }, parseStatus({ ...STATUS_REPLY, paused: code })));
+
+  it('is_the_banner_with_the_reason_in_polish_and_wins_over_a_synced_look', () => {
+    const m = paused('NO_LICENCE');
+    expect(m.banner).toBe('Synchronizacja wstrzymana: firma nie ma licencji na CogniFly.');
+    expect(syncSummary(m)).toEqual({ state: 'off', text: 'Synchronizacja wstrzymana: firma nie ma licencji na CogniFly.' });
+  });
+
+  it('an_unknown_code_still_says_it_is_paused', () => {
+    expect(paused('NIEZNANY_POWOD').banner).toBe('Synchronizacja wstrzymana: odmowa dostępu (NIEZNANY_POWOD).');
+  });
+});
+
+describe('syncSummary', () => {
+  const model = (over: Partial<ReturnType<typeof filesViewModel>>): ReturnType<typeof filesViewModel> => ({
+    banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over,
+  });
+  const sp = (over: Record<string, unknown> = {}) => ({ label: 'ws:w1', folder: 'wspolne', synced: true, unsent: 0, ...over });
+
+  it('a_reason_for_files_not_working_wins', () => {
+    expect(syncSummary(model({ banner: 'Brak połączenia z serwerem plików.' }))).toEqual({ state: 'off', text: 'Brak połączenia z serwerem plików.' });
+  });
+
+  it('no_status_yet_means_starting', () => {
+    expect(syncSummary(model({ ready: false }))).toEqual({ state: 'busy', text: 'Uruchamianie plików…' });
+  });
+
+  it('unsent_changes_are_counted_over_all_spaces', () => {
+    expect(syncSummary(model({ spaces: [sp({ unsent: 2 }), sp({ label: 'user:u', unsent: 3 })] }))).toEqual({ state: 'busy', text: 'Wysyłanie: 5' });
+  });
+
+  it('a_space_that_is_behind_the_server_means_fetching', () => {
+    expect(syncSummary(model({ spaces: [sp({ synced: false })] }))).toEqual({ state: 'busy', text: 'Pobieranie zmian…' });
+  });
+
+  it('everything_in_sync_is_ok_even_with_no_space_selected', () => {
+    expect(syncSummary(model({ spaces: [sp()] }))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
+    expect(syncSummary(model({}))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
+  });
 });

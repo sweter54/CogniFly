@@ -1,0 +1,1315 @@
+#!/usr/bin/env node
+// Generated from cli/cognifly.mjs by `npm run build -w wtyczka`. Do not edit.
+
+// cli/lib/api.mjs
+import { readFileSync as readFileSync2 } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// cli/lib/sesja.mjs
+import { lstatSync, mkdirSync, chmodSync, readFileSync, writeFileSync, renameSync, unlinkSync, openSync, closeSync, constants } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { randomBytes } from "node:crypto";
+var Stan = class extends Error {
+  constructor(stan, dane = {}) {
+    super(stan);
+    this.stan = stan;
+    this.dane = dane;
+  }
+};
+var katalog = (env = process.env) => env.COGNIFLY_KATALOG || join(homedir(), ".cognifly");
+function przygotujKatalog(kat) {
+  let st = null;
+  try {
+    st = lstatSync(kat);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  if (st && (st.isSymbolicLink() || !st.isDirectory())) throw new Stan("ODMOWA");
+  if (!st) mkdirSync(kat, { recursive: true, mode: 448 });
+  chmodSync(kat, 448);
+}
+function sprawdz(plik) {
+  try {
+    const st = lstatSync(plik);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Stan("ODMOWA");
+    return true;
+  } catch (e) {
+    if (e instanceof Stan) throw e;
+    if (e.code === "ENOENT") return false;
+    throw e;
+  }
+}
+function czytaj(kat, nazwa) {
+  const plik = join(kat, nazwa);
+  if (!sprawdz(plik)) return null;
+  try {
+    return JSON.parse(readFileSync(plik, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function zapisz(kat, nazwa, obj) {
+  przygotujKatalog(kat);
+  const plik = join(kat, nazwa);
+  sprawdz(plik);
+  const tmp = join(kat, `.${nazwa}.${randomBytes(6).toString("hex")}.tmp`);
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 384);
+  try {
+    writeFileSync(fd, JSON.stringify(obj));
+  } finally {
+    closeSync(fd);
+  }
+  chmodSync(tmp, 384);
+  renameSync(tmp, plik);
+}
+function usun(kat, nazwa) {
+  const plik = join(kat, nazwa);
+  if (sprawdz(plik)) unlinkSync(plik);
+}
+function punktCognito(konf, env = process.env) {
+  return env.COGNIFLY_COGNITO_ENDPOINT || `https://cognito-idp.${konf.region}.amazonaws.com/`;
+}
+async function cognito(endpoint, operacja, body, signal) {
+  let r;
+  try {
+    r = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-amz-json-1.1", "X-Amz-Target": `AWSCognitoIdentityProviderService.${operacja}` },
+      body: JSON.stringify(body),
+      signal
+    });
+  } catch {
+    throw new Stan("BLAD_SIECI");
+  }
+  let json = {};
+  try {
+    json = await r.json();
+  } catch {
+    if (r.ok) throw new Stan(signal?.aborted ? "BLAD_SIECI" : "BLAD", signal?.aborted ? {} : { kod: "ZLA_ODPOWIEDZ" });
+  }
+  if (!r.ok) {
+    const typ = String(json.__type ?? "").split("#").pop();
+    return { blad: typ || `HTTP_${r.status}` };
+  }
+  return { ok: json };
+}
+var TRZY_MIN = 3 * 6e4;
+async function zaloguj({ kat, konf, endpoint, email, signal }) {
+  if (!email) throw new Stan("BLAD", { kod: "BRAK_EMAIL" });
+  const r = await cognito(endpoint, "InitiateAuth", {
+    AuthFlow: "USER_AUTH",
+    ClientId: konf.klientCognito,
+    AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" }
+  }, signal);
+  if (r.blad) throw new Stan("BLAD", { kod: r.blad });
+  if (r.ok.ChallengeName !== "EMAIL_OTP" || !r.ok.Session) throw new Stan("BLAD", { kod: "NIEOCZEKIWANE_WYZWANIE" });
+  zapisz(kat, "oczekujace.json", { email, session: r.ok.Session, wygasa: Date.now() + TRZY_MIN });
+  return { stan: "KOD_WYSLANY" };
+}
+function sesjaZWyniku(w, stara, klient) {
+  return {
+    klient,
+    accessToken: w.AccessToken,
+    idToken: w.IdToken ?? stara?.idToken,
+    refreshToken: w.RefreshToken ?? stara?.refreshToken,
+    wygasa: Date.now() + (Number(w.ExpiresIn) || 3600) * 1e3
+  };
+}
+async function kod({ kat, konf, endpoint, kod: k, signal }) {
+  const p = czytaj(kat, "oczekujace.json");
+  if (!p || !p.session || !(p.wygasa > Date.now())) {
+    usun(kat, "oczekujace.json");
+    throw new Stan("WYMAGA_LOGOWANIA");
+  }
+  if (!k) throw new Stan("ZLY_KOD");
+  const r = await cognito(endpoint, "RespondToAuthChallenge", {
+    ChallengeName: "EMAIL_OTP",
+    ClientId: konf.klientCognito,
+    Session: p.session,
+    ChallengeResponses: { USERNAME: p.email, EMAIL_OTP_CODE: String(k) }
+  }, signal);
+  if (r.blad) {
+    if (r.blad === "CodeMismatchException" || r.blad === "ExpiredCodeException") throw new Stan("ZLY_KOD");
+    usun(kat, "oczekujace.json");
+    if (r.blad === "NotAuthorizedException") throw new Stan("WYMAGA_LOGOWANIA");
+    throw new Stan("BLAD", { kod: r.blad });
+  }
+  if (!r.ok.AuthenticationResult?.AccessToken) throw new Stan("ZLY_KOD");
+  zapisz(kat, "sesja.json", sesjaZWyniku(r.ok.AuthenticationResult, void 0, konf.klientCognito));
+  usun(kat, "oczekujace.json");
+  return { stan: "ZALOGOWANO", osoba: p.email, firmy: konf.firmaDomyslna ? [konf.firmaDomyslna] : [] };
+}
+async function odswiez({ kat, konf, endpoint, sesja, signal }) {
+  const r = await cognito(endpoint, "InitiateAuth", {
+    AuthFlow: "REFRESH_TOKEN_AUTH",
+    ClientId: konf.klientCognito,
+    AuthParameters: { REFRESH_TOKEN: sesja.refreshToken }
+  }, signal);
+  if (r.blad) {
+    if (r.blad === "NotAuthorizedException" || r.blad === "UserNotFoundException") {
+      usun(kat, "sesja.json");
+      throw new Stan("WYMAGA_LOGOWANIA");
+    }
+    throw new Stan("BLAD", { kod: r.blad });
+  }
+  if (!r.ok.AuthenticationResult?.AccessToken) throw new Stan("BLAD", { kod: "ZLA_ODPOWIEDZ" });
+  const nowa = sesjaZWyniku(r.ok.AuthenticationResult, sesja, konf.klientCognito);
+  zapisz(kat, "sesja.json", nowa);
+  return nowa;
+}
+function wyloguj(kat) {
+  usun(kat, "sesja.json");
+  usun(kat, "oczekujace.json");
+  return { stan: "WYLOGOWANO" };
+}
+
+// cli/lib/dostep.mjs
+var PLIK = "dostep.json";
+var WAZNOSC_MS = 3e5;
+var POWODY_WYLOGOWANIA = ["TOKEN_REVOKED", "ACCOUNT_DISABLED", "NOT_MEMBER"];
+var KODY_LICENCJI = { BRAK_LICENCJI: "NO_LICENCE", LICENCJA_WYGASLA: "LICENCE_EXPIRED" };
+var WZOR_POWODU = /^[A-Z][A-Z0-9_]{0,63}$/;
+var PREFIKS = "Brak dost\u0119pu do CogniFly: ";
+var TEKSTY = {
+  TOKEN_REVOKED: "sesja wygas\u0142a lub zosta\u0142a uniewa\u017Cniona \u2014 zaloguj si\u0119 ponownie.",
+  ACCOUNT_DISABLED: "konto jest wy\u0142\u0105czone.",
+  NOT_MEMBER: "nie nale\u017Cysz ju\u017C do firmy.",
+  ORG_SUSPENDED: "firma jest zawieszona.",
+  NO_LICENCE: "firma nie ma licencji na CogniFly.",
+  LICENCE_EXPIRED: "licencja firmy na CogniFly wygas\u0142a.",
+  ORG_REQUIRED: "nale\u017Cysz do kilku firm \u2014 wybierz firm\u0119 (`--firma`) w konfiguracji wtyczki.",
+  MACHINE_REVOKED: "dost\u0119p tego urz\u0105dzenia zosta\u0142 cofni\u0119ty."
+};
+function firmaPolecenia(ctx) {
+  return ctx.opcje?.firma || ctx.konf?.firmaDomyslna || "";
+}
+function komunikatDostepu(powod) {
+  return PREFIKS + (Object.hasOwn(TEKSTY, powod) ? TEKSTY[powod] : `odmowa dost\u0119pu (${powod}).`);
+}
+function subZTokenu(token) {
+  try {
+    const sub = JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8")).sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
+var BUDZET_TOZSAMOSCI_MS = 500;
+function zPamieci(kat, sub, firma) {
+  const z = czytaj(kat, PLIK);
+  const wiek = Date.now() - Number(z?.czas);
+  if (!sub || z?.sub !== sub || z.firma !== firma) return null;
+  if (typeof z.aktywny !== "boolean" || !(wiek >= 0 && wiek < WAZNOSC_MS)) return null;
+  if (z.aktywny) return { aktywny: true };
+  return { aktywny: false, powod: WZOR_POWODU.test(z.powod ?? "") ? z.powod : "UNKNOWN" };
+}
+function zapomnijDostep(kat) {
+  usun(kat, PLIK);
+}
+function adresDostepu(adres, firma) {
+  const q = new URLSearchParams({ product: "cognifly" });
+  if (firma) q.set("org", firma);
+  return `${adres}/access?${q}`;
+}
+async function sprawdzDostep({ kat, konf, sesja, firma = "", signal }) {
+  const adres = String(konf?.adresTozsamosci ?? "").replace(/\/+$/, "");
+  if (!adres) return { aktywny: true };
+  const sub = subZTokenu(sesja.accessToken);
+  const pamiec = zPamieci(kat, sub, firma);
+  if (pamiec) return pamiec;
+  let json;
+  try {
+    const r = await fetch(adresDostepu(adres, firma), { headers: { Authorization: `Bearer ${sesja.accessToken}` }, signal });
+    if (r.status !== 200) return { aktywny: true };
+    json = await r.json();
+  } catch {
+    return { aktywny: true };
+  }
+  if (typeof json?.active !== "boolean") return { aktywny: true };
+  const wynik = json.active ? { aktywny: true } : { aktywny: false, powod: WZOR_POWODU.test(json.reason ?? "") ? json.reason : "UNKNOWN" };
+  if (sub) zapisz(kat, PLIK, { sub, firma, ...wynik, czas: Date.now() });
+  return wynik;
+}
+function odmowaDostepu(kat, powod) {
+  if (POWODY_WYLOGOWANIA.includes(powod)) {
+    usun(kat, "sesja.json");
+    zapomnijDostep(kat);
+  }
+  return new Stan("BRAK_DOSTEPU_FIRMY", { powod, komunikat: komunikatDostepu(powod) });
+}
+async function wymagajDostepu(ctx, sesja) {
+  const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(BUDZET_TOZSAMOSCI_MS)]);
+  const d = await sprawdzDostep({ kat: ctx.kat, konf: ctx.konf, sesja, firma: firmaPolecenia(ctx), signal });
+  if (!d.aktywny) throw odmowaDostepu(ctx.kat, d.powod);
+}
+
+// ../wspolne/src/api.ts
+var TASK_STATES = ["wolne", "w_trakcie", "do_akceptacji", "zrobione", "anulowane"];
+var THREAD_PATTERN = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// ../wspolne/src/odpowiedzi.ts
+var ERROR_CODES = [
+  "ZAJETE",
+  "ZLY_STAN",
+  "NIE_KANDYDAT",
+  "TYLKO_OSOBA",
+  "BRAK_UPRAWNIEN",
+  "WYMAGA_POWODU",
+  "ZLY_AKCEPTUJACY",
+  "ZLY_ADRESAT",
+  "NIEAKTUALNE",
+  "WYMAGA_ZGODY",
+  "BRAK_DOSTEPU_FIRMY",
+  "NIE_ZNALEZIONO",
+  "PRZERWA",
+  "WYMAGA_AKTUALIZACJI",
+  "CDC_NIEDOSTEPNE",
+  "CDC_NIEZGODNE",
+  "ZA_DUZO",
+  "ZA_DLUGI",
+  "BRAK_MAGAZYNU"
+];
+var TEXTS = {
+  ZAJETE: (r) => r.wlasciciel ? `${r.wlasciciel} ju\u017C to wzi\u0119\u0142a/wzi\u0105\u0142.` : "Zadanie jest ju\u017C zaj\u0119te.",
+  ZLY_STAN: (r, cel) => {
+    const head = r.stan ? `Zadanie jest teraz \xAB${r.stan}\xBB` : "Zadanie jest w innym stanie";
+    if (cel) return r.stan ? `${head}, z tego stanu nie przejdzie do \xAB${cel}\xBB.` : `${head}, nie przejdzie do \xAB${cel}\xBB.`;
+    return `${head}. Ta zmiana nie jest teraz mo\u017Cliwa.`;
+  },
+  NIE_KANDYDAT: () => "To zadanie jest przypisane do innych os\xF3b.",
+  TYLKO_OSOBA: () => "Maszyna mo\u017Ce tylko wzi\u0105\u0107 zadanie, pracowa\u0107 i odda\u0107 do akceptacji.",
+  BRAK_UPRAWNIEN: (r) => r.wymagana_rola ? `Tego mo\u017Ce dokona\u0107: ${r.wymagana_rola}.` : "Nie masz uprawnie\u0144 do tej zmiany.",
+  WYMAGA_POWODU: () => "Podaj pow\xF3d.",
+  ZLY_AKCEPTUJACY: () => "Akceptowa\u0107 mo\u017Ce admin, prowadz\u0105cy przestrzeni albo zlecaj\u0105cy (nie w\u0142a\u015Bciciel). Wska\u017C, kto ma zaakceptowa\u0107.",
+  ZLY_ADRESAT: () => "Przekaza\u0107 mo\u017Cna tylko osobie.",
+  NIEAKTUALNE: () => "Kto\u015B to zmieni\u0142; od\u015Bwie\u017C.",
+  WYMAGA_ZGODY: () => "Najpierw poka\u017C, co ma si\u0119 sta\u0107; po zgodzie osoby powt\xF3rz polecenie ze zgod\u0105.",
+  BRAK_DOSTEPU_FIRMY: () => "Nie masz dost\u0119pu do tej firmy w CDC.",
+  NIE_ZNALEZIONO: () => "Nie znaleziono tego zadania (mog\u0142o znikn\u0105\u0107 albo go nie widzisz).",
+  PRZERWA: () => "Trwa przenoszenie zada\u0144 do CDC (przerwa w dzia\u0142aniu). Spr\xF3buj za kilkana\u015Bcie minut.",
+  WYMAGA_AKTUALIZACJI: () => "Ta wersja CogniFly jest za stara. Zaktualizuj aplikacj\u0119 lub wtyczk\u0119.",
+  CDC_NIEDOSTEPNE: () => "CDC nie odpowiada (mo\u017Ce si\u0119 dopiero budzi\u0107). Spr\xF3buj ponownie za chwil\u0119.",
+  CDC_NIEZGODNE: () => "Serwer CDC jeszcze nie na v2.",
+  ZA_DUZO: () => "Masz zapisanych za du\u017Co kontekst\xF3w. Usu\u0144 kt\xF3ry\u015B i spr\xF3buj ponownie.",
+  ZA_DLUGI: () => "Tekst jest za d\u0142ugi.",
+  BRAK_MAGAZYNU: () => "Serwer CDC nie ma jeszcze magazynu kontekstu pracy.",
+  BLAD: (r) => r.status ? `Co\u015B posz\u0142o nie tak (b\u0142\u0105d serwera ${r.status}).` : "Co\u015B posz\u0142o nie tak. Spr\xF3buj ponownie."
+};
+function komunikat(r, cel) {
+  const text = Object.hasOwn(TEXTS, r.kod) ? TEXTS[r.kod] : TEXTS.BLAD;
+  return text(r, cel);
+}
+
+// ../wspolne/src/cdc.ts
+var CDC_TIMEOUT_MS = 25e3;
+var CONTEXT_MAX_CHARS = 2e4;
+var MACHINE_MAX_CHARS = 60;
+var MAX_PAGES = 100;
+var CdcError = class extends Error {
+  status;
+  code;
+  powod;
+  dane;
+  /**
+   * Call: `new CdcError(409, { code: 'CONFLICT', powod: 'ZAJETE', dane })`.
+   * Expects: the HTTP status (0 when none) and the parsed body parts.
+   */
+  constructor(status, init = {}) {
+    super(`CDC ${status}${init.powod ? ` ${init.powod}` : init.code ? ` ${init.code}` : ""}`);
+    this.name = "CdcError";
+    this.status = status;
+    this.code = init.code;
+    this.powod = init.powod;
+    this.dane = init.dane ?? {};
+  }
+};
+function local(powod, code) {
+  return new CdcError(0, { powod, code });
+}
+function isObject(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function codePoints(text) {
+  return text.length <= CONTEXT_MAX_CHARS ? text.length : Array.from(text).length;
+}
+function resolveBase(cdcUrl, allowedHost) {
+  let url;
+  try {
+    url = new URL(cdcUrl);
+  } catch {
+    return void 0;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return void 0;
+  if (url.host !== allowedHost.trim().toLowerCase()) return void 0;
+  return url.origin + url.pathname.replace(/\/+$/, "");
+}
+function parseJson(text) {
+  if (text === "") return { ok: true };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+function failure(status, text) {
+  const parsed = parseJson(text).value;
+  if (!isObject(parsed)) return new CdcError(status);
+  const { code, powod, ...dane } = parsed;
+  return new CdcError(status, {
+    code: typeof code === "string" ? code : void 0,
+    powod: typeof powod === "string" ? powod : void 0,
+    dane
+  });
+}
+async function exchange(fetchFn, url, init, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchFn(url, { ...init, signal: controller.signal });
+    return { status: response.status, text: await response.text() };
+  } catch {
+    throw local("CDC_NIEDOSTEPNE");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function headersOf(token, call) {
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+  if (call.body !== void 0) headers["Content-Type"] = "application/json";
+  if (call.version !== void 0) headers["If-Match"] = `"${call.version}"`;
+  return headers;
+}
+function assertKnownState(t) {
+  if (!isObject(t) || !TASK_STATES.includes(t.state)) {
+    throw local("CDC_NIEZGODNE");
+  }
+  return t;
+}
+function itemsOf(body) {
+  if (isObject(body) && Array.isArray(body.items)) return body.items;
+  throw local("CDC_NIEZGODNE");
+}
+function listOf(body) {
+  if (Array.isArray(body) && body.every(isObject)) return body;
+  throw local("CDC_NIEZGODNE");
+}
+async function orMissing(run, fallback) {
+  try {
+    return await run();
+  } catch (e) {
+    if (e instanceof CdcError && (e.status === 404 || e.status === 501)) return fallback;
+    throw e;
+  }
+}
+function cdcClient(opts) {
+  const base = resolveBase(opts.cdcUrl, opts.allowedHost);
+  const fetchFn = opts.fetchFn ?? ((url, init) => fetch(url, init));
+  const timeoutMs = opts.timeoutMs ?? CDC_TIMEOUT_MS;
+  const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
+  const taskPath = (id) => `${orgPath}/tasks/${encodeURIComponent(id)}`;
+  const ctxPath = (id, slot) => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  async function attempt(token, call) {
+    const init = {
+      method: call.method,
+      headers: headersOf(token, call),
+      body: call.body === void 0 ? void 0 : JSON.stringify(call.body),
+      redirect: "manual"
+    };
+    return exchange(fetchFn, `${base}${call.path}`, init, timeoutMs);
+  }
+  async function send(call) {
+    if (base === void 0) throw new CdcError(0, { code: "ADRES_CDC" });
+    let out = await attempt(await opts.token(), call);
+    if (out.status === 401) out = await attempt(await opts.token(), call);
+    if (out.status < 200 || out.status > 299) throw failure(out.status, out.text);
+    const parsed = parseJson(out.text);
+    if (!parsed.ok) throw local("CDC_NIEZGODNE");
+    return { status: out.status, body: parsed.value };
+  }
+  const taskCall = async (call) => assertKnownState((await send(call)).body);
+  async function retag(call, tags) {
+    try {
+      return await send(call);
+    } catch (e) {
+      if (!(e instanceof CdcError) || tags[e.status] === void 0) throw e;
+      throw new CdcError(e.status, { code: e.code, powod: tags[e.status], dane: e.dane });
+    }
+  }
+  return {
+    async mine() {
+      const byId = /* @__PURE__ */ new Map();
+      let cursor;
+      const seen = /* @__PURE__ */ new Set();
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const query = cursor === void 0 ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+        const { body } = await send({ method: "GET", path: `${orgPath}/tasks?mine=1${query}` });
+        for (const item of itemsOf(body)) {
+          const t = assertKnownState(item);
+          const prev = byId.get(t.id);
+          if (prev === void 0 || t.version >= prev.version) byId.set(t.id, t);
+        }
+        const next = isObject(body) && typeof body.next === "string" ? body.next : void 0;
+        if (next === void 0 || seen.has(next)) break;
+        seen.add(next);
+        cursor = next;
+      }
+      return [...byId.values()];
+    },
+    create: (body) => taskCall({ method: "POST", path: `${orgPath}/tasks`, body }),
+    task: (id) => taskCall({ method: "GET", path: taskPath(id) }),
+    take: (id, version) => taskCall({ method: "POST", path: `${taskPath(id)}/take`, version }),
+    state: (id, body, version) => taskCall({ method: "POST", path: `${taskPath(id)}/state`, body, version }),
+    release: (id, body, version) => taskCall({ method: "POST", path: `${taskPath(id)}/release`, body, version }),
+    async patch(id, body, version) {
+      if (typeof version !== "number") throw new TypeError("patch requires the task version (If-Match)");
+      return taskCall({ method: "PATCH", path: taskPath(id), body, version });
+    },
+    async addResult(id, body) {
+      const { body: out } = await send({ method: "POST", path: `${taskPath(id)}/results`, body });
+      if (!isObject(out)) throw local("CDC_NIEZGODNE");
+      return out;
+    },
+    async results(id) {
+      return listOf((await send({ method: "GET", path: `${taskPath(id)}/results` })).body);
+    },
+    async events(id) {
+      return listOf((await send({ method: "GET", path: `${taskPath(id)}/events` })).body);
+    },
+    async contextPut(taskId, slot, body) {
+      if (codePoints(body.tekst) > CONTEXT_MAX_CHARS) throw local("ZA_DLUGI");
+      const maszyna = Array.from(body.maszyna).slice(0, MACHINE_MAX_CHARS).join("");
+      await retag(
+        { method: "PUT", path: ctxPath(taskId, slot), body: { tekst: body.tekst, maszyna } },
+        { 404: "BRAK_MAGAZYNU", 501: "BRAK_MAGAZYNU", 409: "ZA_DUZO" }
+      );
+    },
+    contextGet: (taskId, slot) => orMissing(async () => {
+      const { body } = await send({ method: "GET", path: ctxPath(taskId, slot) });
+      if (!isObject(body) || typeof body.tekst !== "string") throw local("CDC_NIEZGODNE");
+      return { tekst: body.tekst, zapisano: String(body.zapisano ?? ""), maszyna: String(body.maszyna ?? "") };
+    }, null),
+    contextDelete: (taskId, slot) => orMissing(async () => {
+      await send({ method: "DELETE", path: ctxPath(taskId, slot) });
+    }, void 0),
+    contextList: () => orMissing(async () => {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me/context` });
+      const items = itemsOf(body).filter(isObject).map((m) => ({
+        zadanie: String(m.zadanie),
+        slot: m.slot,
+        zapisano: String(m.zapisano),
+        maszyna: String(m.maszyna)
+      }));
+      return { items };
+    }, { items: [] }),
+    async notifications() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/notifications?unread=1` });
+      const items = itemsOf(body);
+      const unread = isObject(body) && typeof body.unread === "number" ? body.unread : items.length;
+      return { items, unread };
+    },
+    async markRead(ids) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
+      return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
+    }
+  };
+}
+function str(dane, key) {
+  const v = dane[key];
+  return typeof v === "string" ? v : void 0;
+}
+function refusalData(dane) {
+  const out = {};
+  for (const key of ["stan", "wlasciciel", "wymagana_rola", "pole"]) {
+    const v = str(dane, key);
+    if (v !== void 0) out[key] = v;
+  }
+  const allowed = dane.dozwolone;
+  if (Array.isArray(allowed) && allowed.every((x) => typeof x === "string")) out.dozwolone = allowed;
+  if (typeof dane.wersja === "number" && Number.isInteger(dane.wersja)) out.wersja = dane.wersja;
+  return out;
+}
+function refusalOf(e) {
+  const known = ERROR_CODES.find((c) => c === e.powod);
+  if (known !== void 0) return { kod: known, ...refusalData(e.dane) };
+  if (e.status === 403 && e.code === "NO_ACCESS") return { kod: "BRAK_DOSTEPU_FIRMY" };
+  if (e.status === 404) return { kod: "NIE_ZNALEZIONO" };
+  return e.status > 0 ? { kod: "BLAD", status: e.status } : { kod: "BLAD" };
+}
+
+// cli/lib/cdc-session.mjs
+var NO_CDC_HOST = "Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-api \u2026 --klient \u2026 --adres-cdc <host>.";
+var NO_CDC_URL = "CogniFly nie zna adresu CDC (serwer go nie poda\u0142); nic nie wys\u0142ano. Spr\xF3buj p\xF3\u017Aniej albo daj zna\u0107 prowadz\u0105cemu.";
+var FOREIGN_HOST = "Adres CDC podany przez serwer nie zgadza si\u0119 z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wys\u0142ano.";
+function refusalState(refusal) {
+  const { kod: kod2, status, ...fields } = refusal;
+  const text = komunikat(refusal);
+  if (kod2 === "BLAD") return { stan: "BLAD", kod: status ? `HTTP_${status}` : "CDC", komunikat: text };
+  return { stan: kod2, ...fields, komunikat: text };
+}
+function apiFailure(r) {
+  const kod2 = typeof r.json?.kod === "string" ? r.json.kod : "";
+  if (ERROR_CODES.includes(kod2)) {
+    const { kod: _k, komunikat: _t, ...dane } = r.json;
+    return refusalState(refusalOf(new CdcError(r.status, { powod: kod2, dane })));
+  }
+  if (r.status === 426) return refusalState({ kod: "WYMAGA_AKTUALIZACJI" });
+  return { stan: "BLAD", kod: kod2 || `HTTP_${r.status}` };
+}
+function asStan(e) {
+  if (e instanceof Stan) return e;
+  if (!(e instanceof CdcError)) return new Stan("BLAD", { kod: "NIEOCZEKIWANY" });
+  if (e.status === 401) return new Stan("WYMAGA_LOGOWANIA");
+  if (e.code === "ADRES_CDC") return new Stan("BLAD", { kod: "ADRES_CDC", komunikat: FOREIGN_HOST });
+  const { stan, ...dane } = refusalState(refusalOf(e));
+  return new Stan(stan, dane);
+}
+function pickCompany(firmy, chosen) {
+  const list = Array.isArray(firmy) ? firmy.filter((f) => f && typeof f.firma === "string") : [];
+  if (chosen) return list.find((f) => f.firma === chosen);
+  return list.length === 1 ? list[0] : void 0;
+}
+function tokenSource(deps) {
+  const base = deps.fetchFn ?? ((url, init) => fetch(url, init));
+  let current = null, refreshed = null, saw401 = false;
+  const fetchFn = async (url, init) => {
+    const response = await base(url, init);
+    if (response.status === 401) saw401 = true;
+    return response;
+  };
+  const token = async () => {
+    current ??= deps.session();
+    const { sesja, odswiezono } = await current;
+    if (!saw401) return sesja.accessToken;
+    refreshed ??= odswiezono ? Promise.reject(new Stan("WYMAGA_LOGOWANIA")) : deps.refresh(sesja);
+    return (await refreshed).accessToken;
+  };
+  return { token, fetchFn };
+}
+async function openCdc(deps, { timeoutMs } = {}) {
+  const r = await deps.api("GET", "/ja");
+  if (r.status === 403) throw new Stan("BRAK_DOSTEPU");
+  if (r.status !== 200) {
+    const { stan, ...dane } = apiFailure(r);
+    throw new Stan(stan, dane);
+  }
+  const entry = pickCompany(r.json?.firmy, deps.company);
+  if (!entry) throw new Stan("BRAK_DOSTEPU_FIRMY", { komunikat: komunikat({ kod: "BRAK_DOSTEPU_FIRMY" }) });
+  if (entry.tryb !== "cdc") throw new Stan("PRZELACZANIE", { komunikat: komunikat({ kod: "PRZERWA" }) });
+  if (!deps.cdcHost) throw new Stan("BRAK_KONFIGURACJI", { komunikat: NO_CDC_HOST });
+  const cdcUrl = typeof r.json.cdcUrl === "string" ? r.json.cdcUrl.trim() : "";
+  if (!cdcUrl) throw new Stan("BLAD", { kod: "ADRES_CDC", komunikat: NO_CDC_URL });
+  const { token, fetchFn } = tokenSource(deps);
+  const client = cdcClient({
+    cdcUrl,
+    allowedHost: deps.cdcHost,
+    token,
+    org: entry.firma,
+    fetchFn,
+    ...timeoutMs !== void 0 ? { timeoutMs } : {}
+  });
+  return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.firma };
+}
+
+// cli/lib/autosave.mjs
+import { closeSync as closeSync3, fstatSync, lstatSync as lstatSync2, openSync as openSync3, readdirSync, readSync } from "node:fs";
+import { join as join3 } from "node:path";
+
+// cli/lib/threads.mjs
+import { closeSync as closeSync2, constants as constants2, openSync as openSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join2 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
+var THREADS_FILE = "watki.json";
+var CLI_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var isPlain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function readThreads(kat) {
+  const all = czytaj(kat, THREADS_FILE);
+  return isPlain(all) ? all : {};
+}
+function withEntry(all, firma, taskId, entry) {
+  const company = isPlain(all[firma]) ? all[firma] : {};
+  return { ...all, [firma]: { ...company, [taskId]: entry } };
+}
+function writeMerged(kat, merge, hooks = {}) {
+  przygotujKatalog(kat);
+  const first = readThreads(kat);
+  hooks.afterFirstRead?.();
+  const tmp = join2(kat, `.${THREADS_FILE}.${randomBytes2(6).toString("hex")}.tmp`);
+  const fd = openSync2(tmp, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL, 384);
+  try {
+    try {
+      writeFileSync2(fd, JSON.stringify(merge(first)));
+    } finally {
+      closeSync2(fd);
+    }
+    const fresh = readThreads(kat);
+    if (JSON.stringify(fresh) !== JSON.stringify(first)) writeFileSync2(tmp, JSON.stringify(merge(fresh)));
+    renameSync2(tmp, join2(kat, THREADS_FILE));
+  } catch (e) {
+    try {
+      unlinkSync2(tmp);
+    } catch {
+    }
+    throw e;
+  }
+}
+function rememberThread(kat, firma, taskId, env, now = /* @__PURE__ */ new Date(), hooks = {}) {
+  const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;
+  if (typeof sesja !== "string" || !THREAD_PATTERN.test(sesja)) return "NIEZNANY";
+  try {
+    const cli = CLI_SESSION_PATTERN.test(String(env.CLAUDE_CODE_SESSION_ID)) ? { cli: env.CLAUDE_CODE_SESSION_ID } : {};
+    writeMerged(kat, (all) => withEntry(all, firma, taskId, { sesja, czas: now.toISOString(), ...cli }), hooks);
+    return "ZAPISANO";
+  } catch (e) {
+    return e instanceof Stan ? e.stan : "BLAD";
+  }
+}
+
+// cli/lib/work.mjs
+import { hostname } from "node:os";
+
+// ../wspolne/src/podsumowanie.ts
+var SUMMARY_MAX_CHARS = 160;
+var COUNT_CAP = 999;
+function classifyTasks(tasks, sub) {
+  const open = (t) => t.state !== "zrobione" && t.state !== "anulowane";
+  return {
+    doWziecia: tasks.filter((t) => t.state === "wolne" && sub !== "" && t.candidates.includes(sub)),
+    doAkceptacji: tasks.filter((t) => t.state === "do_akceptacji" && sub !== "" && t.acceptorSub === sub),
+    zwrocone: tasks.filter((t) => t.state === "wolne" && t.returned !== void 0 && sub !== "" && t.requester === sub),
+    alarmy: tasks.filter((t) => t.alarm !== void 0 && open(t)),
+    doPoprawy: tasks.filter((t) => t.state === "w_trakcie" && t.review !== void 0 && sub !== "" && t.ownerSub === sub)
+  };
+}
+function alarmWord(n) {
+  if (n === 1) return "alarm";
+  const last = n % 10;
+  const tens = n % 100;
+  return last >= 2 && last <= 4 && (tens < 12 || tens > 14) ? "alarmy" : "alarm\xF3w";
+}
+function clean(n) {
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+function summaryLine(c) {
+  const n = {
+    doWziecia: clean(c.doWziecia),
+    doAkceptacji: clean(c.doAkceptacji),
+    zwrocone: clean(c.zwrocone),
+    alarmy: clean(c.alarmy),
+    nieprzeczytane: clean(c.nieprzeczytane)
+  };
+  const shown = (v) => v > COUNT_CAP ? `${COUNT_CAP}+` : String(v);
+  const parts = [
+    [n.doWziecia, "do wzi\u0119cia"],
+    [n.doAkceptacji, "do akceptacji"],
+    [n.zwrocone, "zwr\xF3cone"],
+    [n.alarmy, alarmWord(n.alarmy)],
+    [n.nieprzeczytane, "nieprzeczytane"]
+  ];
+  const text = parts.filter(([v]) => v > 0).map(([v, label]) => `${shown(v)} ${label}`).join(", ");
+  return text === "" ? "" : `CogniFly: ${text}`.slice(0, SUMMARY_MAX_CHARS);
+}
+
+// cli/lib/work.mjs
+var MAX_OUTPUT_CHARS = 3e4;
+var LAST_RESULTS = 5;
+var LAST_EVENTS = 10;
+var EVENT_ID = /^evt_[0-9a-f]{24}$/;
+var MAX_STDIN = 2e5;
+function isLoud(e) {
+  if (!(e instanceof Stan)) return false;
+  return ["WYMAGA_LOGOWANIA", "ODMOWA"].includes(e.stan) || e.stan === "BRAK_DOSTEPU_FIRMY" && Boolean(e.dane?.powod);
+}
+function odchudz(z) {
+  if (!z || typeof z !== "object") return z;
+  const { dane, podmiot, ...reszta } = z;
+  const wynik = {};
+  for (const k of ["id", "czas", "typ", "zrodlo", "opis"]) if (k in reszta) wynik[k] = reszta[k];
+  if (podmiot && typeof podmiot === "object") {
+    const { galaz, ...p } = podmiot;
+    wynik.podmiot = p;
+  }
+  if ("wymagaPracy" in reszta) wynik.wymagaPracy = reszta.wymagaPracy;
+  return wynik;
+}
+async function cdc(run) {
+  try {
+    return await run();
+  } catch (e) {
+    throw asStan(e);
+  }
+}
+async function optional(run, fallback, missing, name) {
+  try {
+    return await run();
+  } catch {
+    missing.push(name);
+    return fallback;
+  }
+}
+async function inbox(deps) {
+  const { client, sub } = await openCdc(deps);
+  const zadania = await cdc(() => client.mine());
+  const groups = classifyTasks(zadania, sub);
+  const grupy = Object.fromEntries(Object.entries(groups).map(([k, list]) => [k, list.map((t) => t.id)]));
+  return { stan: "OK", zadania, grupy };
+}
+function byDeadline(promise, deadline) {
+  let timer;
+  const late = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Stan("BLAD_SIECI")), Math.max(0, deadline - Date.now()));
+    timer.unref?.();
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+async function summary(deps, deadline) {
+  try {
+    const { client, sub } = await openCdc(deps, { timeoutMs: Math.max(1, deadline - Date.now()) });
+    const [tasks, inboxState] = await byDeadline(Promise.all([client.mine(), client.notifications()]), deadline);
+    const g = classifyTasks(tasks, sub);
+    const linia = summaryLine({
+      doWziecia: g.doWziecia.length,
+      doAkceptacji: g.doAkceptacji.length,
+      zwrocone: g.zwrocone.length,
+      alarmy: g.alarmy.length,
+      nieprzeczytane: inboxState.unread
+    });
+    return { stan: "OK", linia };
+  } catch (e) {
+    if (isLoud(e)) throw e;
+    return { stan: "OK", linia: "" };
+  }
+}
+function eventIdOf(task) {
+  if (typeof task?.sourceKey !== "string") return null;
+  const id = task.sourceKey.split(":").pop();
+  return EVENT_ID.test(id) ? id : null;
+}
+async function eventSummary(deps, id) {
+  const r = await deps.api("GET", `/zdarzenia/${id}`);
+  if (r.status === 200) return odchudz(r.json);
+  if (r.status === 404) return null;
+  throw new Stan("BLAD", { kod: `HTTP_${r.status}` });
+}
+function changedSince(events, zapisano) {
+  const saved = Date.parse(zapisano);
+  if (Number.isNaN(saved)) return false;
+  return events.some((e) => {
+    const at2 = Date.parse(e?.at);
+    return e?.kind === "state_changed" && !Number.isNaN(at2) && at2 > saved;
+  });
+}
+async function contextOf(client, id, slot, events, missing, name) {
+  const entry = await optional(() => client.contextGet(id, slot), null, missing, name);
+  return entry ? { ...entry, starszy: changedSince(events, entry.zapisano) } : null;
+}
+var size = (v) => JSON.stringify(v).length;
+var CUT_MARK = "\n[uci\u0119to]";
+function shrinkField(out, holder, field, max) {
+  if (!holder || typeof holder[field] !== "string") return false;
+  while (size(out) > max && holder[field].length > 0) {
+    const keep = Math.max(0, holder[field].length - (size(out) - max) - CUT_MARK.length - 16);
+    holder[field] = keep > 0 ? holder[field].slice(0, keep) + CUT_MARK : "";
+  }
+  return true;
+}
+function shrinkSlot(out, key, max) {
+  if (!shrinkField(out, out[key], "tekst", max)) return;
+  if (out[key].tekst === "" && size(out) > max) out[key] = null;
+}
+function capOutput(out, max = MAX_OUTPUT_CHARS) {
+  const cut = /* @__PURE__ */ new Set();
+  const note = (name) => {
+    cut.add(name);
+    out.obcieto = [...cut];
+  };
+  const over = () => size(out) > max;
+  while (over() && out.historia.length) {
+    out.historia.shift();
+    note("historia");
+  }
+  if (over() && out.autozapis) {
+    note("autozapis");
+    shrinkSlot(out, "autozapis", max);
+  }
+  while (over() && out.wyniki.length) {
+    out.wyniki.shift();
+    note("wyniki");
+  }
+  if (over() && out.pakiet) {
+    note("pakiet");
+    shrinkSlot(out, "pakiet", max);
+  }
+  if (over() && shrinkField(out, out.zadanie, "description", max)) note("opis_zadania");
+  if (over() && shrinkField(out, out.zdarzenie, "opis", max)) note("zdarzenie");
+  if (over() && out.zdarzenie) {
+    out.zdarzenie = null;
+    note("zdarzenie");
+  }
+  return out;
+}
+async function taskDetails(deps, id, env) {
+  const { client, firma } = await openCdc(deps);
+  const zadanie = await cdc(() => client.task(id));
+  const missing = [];
+  const eventId = eventIdOf(zadanie);
+  const [results, events, zdarzenie] = await Promise.all([
+    optional(() => client.results(id), [], missing, "wyniki"),
+    optional(() => client.events(id), [], missing, "historia"),
+    eventId ? optional(() => eventSummary(deps, eventId), null, missing, "zdarzenie") : null
+  ]);
+  const [pakiet, autozapis] = await Promise.all([
+    contextOf(client, id, "package", events, missing, "pakiet"),
+    contextOf(client, id, "snapshot", events, missing, "autozapis")
+  ]);
+  const watek = rememberThread(deps.kat, firma, id, env);
+  const out = {
+    stan: "OK",
+    zadanie,
+    wyniki: results.slice(-LAST_RESULTS),
+    historia: events.slice(-LAST_EVENTS),
+    pakiet,
+    autozapis,
+    ...pakiet ? {} : { kontekst: "BRAK_PAKIETU" },
+    zdarzenie,
+    watek,
+    ...missing.length ? { niepobrane: missing } : {}
+  };
+  return capOutput(out);
+}
+async function readStdin(stream) {
+  if (!stream || stream.isTTY) return "";
+  let text = "";
+  stream.setEncoding("utf8");
+  for await (const chunk of stream) {
+    text += chunk;
+    if (text.length > MAX_STDIN) {
+      stream.destroy();
+      return text.slice(0, MAX_STDIN + 1);
+    }
+  }
+  return text;
+}
+async function packageSave(deps, id, text) {
+  if (typeof text !== "string" || text.trim() === "") throw new Stan("ZLE_PARAMETRY");
+  const { client } = await openCdc(deps);
+  const maszyna = hostname();
+  await cdc(() => client.contextPut(id, "package", { tekst: text, maszyna }));
+  return { stan: "ZAPISANO", zadanie: id, maszyna };
+}
+async function packageShow(deps, id) {
+  const { client } = await openCdc(deps);
+  const [pakiet, autozapis] = await Promise.all([
+    cdc(() => client.contextGet(id, "package")),
+    cdc(() => client.contextGet(id, "snapshot"))
+  ]);
+  if (!pakiet && !autozapis) return { stan: "BRAK_PAKIETU" };
+  return { stan: "OK", pakiet, autozapis };
+}
+async function packageDelete(deps, id, snapshot) {
+  const { client } = await openCdc(deps);
+  const slot = snapshot ? "snapshot" : "package";
+  await cdc(() => client.contextDelete(id, slot));
+  return { stan: "USUNIETO", zadanie: id, slot };
+}
+
+// cli/lib/autosave.mjs
+var SETTINGS_FILE = "ustawienia.json";
+var STATE_DIR = "autozapis";
+var STATE_TTL_MS = 90 * 864e5;
+var PRUNE_LIMIT = 50;
+var isPlain2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function readSettings(kat) {
+  const settings = czytaj(kat, SETTINGS_FILE);
+  return isPlain2(settings) ? settings : {};
+}
+function setAutosave(kat, on) {
+  zapisz(kat, SETTINGS_FILE, { ...readSettings(kat), autozapis: on });
+  return { stan: "OK", wlaczony: on };
+}
+function readStates(kat) {
+  const dir = join3(kat, STATE_DIR);
+  let st;
+  try {
+    st = lstatSync2(dir);
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stan("ODMOWA");
+  const states = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json") || name.startsWith(".")) continue;
+    try {
+      const state = czytaj(dir, name);
+      if (isPlain2(state)) states.push({ name, state });
+    } catch {
+    }
+  }
+  return states;
+}
+function pruneStates(kat, states, now) {
+  let deleted = 0;
+  for (const { name, state } of states) {
+    if (deleted >= PRUNE_LIMIT) break;
+    const last = at(state.proba);
+    if (last === -Infinity || now.getTime() - last <= STATE_TTL_MS) continue;
+    try {
+      usun(join3(kat, STATE_DIR), name);
+      deleted++;
+    } catch {
+    }
+  }
+  return deleted;
+}
+function at(value) {
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? -Infinity : ms;
+}
+function newest(states, field) {
+  return states.filter((s) => at(s[field]) > -Infinity).sort((a, b) => at(b[field]) - at(a[field]))[0];
+}
+function autosaveStatus(kat, now = /* @__PURE__ */ new Date()) {
+  const wlaczony = readSettings(kat).autozapis === true;
+  const files = readStates(kat);
+  pruneStates(kat, files, now);
+  const states = files.map((f) => f.state).filter((st) => at(st.proba) === -Infinity || now.getTime() - at(st.proba) <= STATE_TTL_MS);
+  const success = newest(states, "ostatniSukces")?.ostatniSukces;
+  const error = newest(states, "proba")?.ostatniBlad;
+  return {
+    stan: "OK",
+    wlaczony,
+    ...typeof success === "string" ? { ostatniSukces: success } : {},
+    ...typeof error === "string" && error ? { ostatniBlad: error } : {}
+  };
+}
+async function clearSnapshots(deps) {
+  const { client } = await openCdc(deps);
+  const { items } = await cdc(() => client.contextList());
+  let usunieto = 0;
+  try {
+    for (const item of items.filter((i) => i.slot === "snapshot")) {
+      await cdc(() => client.contextDelete(item.zadanie, "snapshot"));
+      usunieto++;
+    }
+  } catch (e) {
+    if (e instanceof Stan) throw new Stan(e.stan, { ...e.dane, usunieto });
+    throw e;
+  }
+  return { stan: "OK", usunieto };
+}
+
+// cli/lib/api.mjs
+var DOBA = 864e5;
+var ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
+var REPO = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_.-]+$/;
+var SHA = /^[0-9a-f]{40}$/;
+var DOMYSLNA_KONF = fileURLToPath(new URL("../../konfiguracja.json", import.meta.url));
+function wczytajKonfiguracje(env = process.env) {
+  let k = {};
+  try {
+    k = JSON.parse(readFileSync2(env.COGNIFLY_KONFIGURACJA || DOMYSLNA_KONF, "utf8"));
+  } catch {
+  }
+  const pole = (v) => typeof v === "string" ? v.trim() : "";
+  const wtyczki = { adresApi: pole(k.adresApi), region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
+  const zEnv = { adresApi: pole(env.COGNIFLY_ADRES_API), region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
+  let u = {};
+  if (Object.keys(wtyczki).some((n) => !zEnv[n] && !wtyczki[n])) {
+    const z = czytaj(katalog(env), "konfiguracja.json");
+    if (z && typeof z === "object") u = z;
+  }
+  return {
+    adresApi: pole(env.COGNIFLY_ADRES_API) || wtyczki.adresApi || pole(u.adresApi),
+    region: pole(env.COGNIFLY_REGION) || wtyczki.region || pole(u.region) || "eu-central-1",
+    klientCognito: pole(env.COGNIFLY_KLIENT) || wtyczki.klientCognito || pole(u.klientCognito),
+    firmaDomyslna: pole(env.COGNIFLY_FIRMA) || wtyczki.firmaDomyslna || pole(u.firmaDomyslna),
+    adresTozsamosci: zEnv.adresTozsamosci || wtyczki.adresTozsamosci || pole(u.adresTozsamosci),
+    cdcHost: (zEnv.cdcHost || wtyczki.cdcHost || pole(u.cdcHost)).toLowerCase()
+  };
+}
+var ADRES = /^https?:\/\/[^\s]+$/;
+var ADRES_TOZSAMOSCI = /^https:\/\/[^\s]+$/;
+var HOST_CDC = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+function konfiguruj(kat, opcje) {
+  const adres = opcje["adres-api"], klient = opcje.klient, region = opcje.region ?? "eu-central-1", firma = opcje.firma ?? "";
+  const tozsamosc = opcje["adres-tozsamosci"] ?? "";
+  const cdc2 = typeof opcje["adres-cdc"] === "string" ? opcje["adres-cdc"].trim().toLowerCase() : opcje["adres-cdc"] ?? "";
+  if (typeof cdc2 !== "string" || cdc2 !== "" && !HOST_CDC.test(cdc2)) throw new Stan("BLAD", { kod: "ZLE_PARAMETRY_KONFIGURACJI" });
+  if (typeof adres !== "string" || !ADRES.test(adres) || typeof klient !== "string" || !/^[A-Za-z0-9]{1,128}$/.test(klient) || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma) || typeof tozsamosc !== "string" || tozsamosc !== "" && !ADRES_TOZSAMOSCI.test(tozsamosc)) {
+    throw new Stan("BLAD", { kod: "ZLE_PARAMETRY_KONFIGURACJI" });
+  }
+  zapisz(kat, "konfiguracja.json", {
+    adresApi: adres.replace(/\/+$/, ""),
+    region,
+    klientCognito: klient,
+    firmaDomyslna: firma,
+    ...tozsamosc ? { adresTozsamosci: tozsamosc.replace(/\/+$/, "") } : {},
+    ...cdc2 ? { cdcHost: cdc2 } : {}
+  });
+  return { stan: "KONFIGURACJA_ZAPISANA" };
+}
+var FLAGI = ["dane", "autozapis"];
+function parsuj(argv) {
+  const poz = [], opcje = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--")) {
+      const n = argv[i].slice(2);
+      if (FLAGI.includes(n)) opcje[n] = true;
+      else {
+        opcje[n] = argv[i + 1];
+        i++;
+      }
+    } else poz.push(argv[i]);
+  }
+  return { poz, opcje };
+}
+function data(v) {
+  if (!/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(v ?? "")) throw new Stan("ZLY_PRZEDZIAL");
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw new Stan("ZLY_PRZEDZIAL");
+  return d;
+}
+function przedzial(opcje, teraz = /* @__PURE__ */ new Date()) {
+  let od, doC;
+  if (opcje.od !== void 0 || opcje.do !== void 0) {
+    doC = opcje.do !== void 0 ? data(opcje.do) : teraz;
+    od = opcje.od !== void 0 ? data(opcje.od) : new Date(doC.getTime() - DOBA);
+  } else {
+    const m = /^(\d{1,4})([hd])$/.exec(opcje.ostatnie ?? "24h");
+    if (!m) throw new Stan("ZLY_PRZEDZIAL");
+    doC = teraz;
+    od = new Date(teraz.getTime() - Number(m[1]) * (m[2] === "h" ? 36e5 : DOBA));
+  }
+  if (od.getTime() > doC.getTime() || doC.getTime() - od.getTime() > 31 * DOBA) throw new Stan("ZLY_PRZEDZIAL");
+  return { od: od.toISOString(), do: doC.toISOString() };
+}
+async function wywolaj(url, metoda, sesja, firma, body, signal) {
+  const naglowki = { Authorization: `Bearer ${sesja.accessToken}` };
+  if (firma) naglowki["X-Cognifly-Firma"] = firma;
+  if (body !== void 0) naglowki["Content-Type"] = "application/json";
+  let r;
+  try {
+    r = await fetch(url, { method: metoda, headers: naglowki, body: body === void 0 ? void 0 : JSON.stringify(body), signal });
+  } catch {
+    throw new Stan("BLAD_SIECI");
+  }
+  let json = {};
+  try {
+    json = await r.json();
+  } catch {
+    if (r.status >= 200 && r.status < 300) throw new Stan(signal?.aborted ? "BLAD_SIECI" : "BLAD", signal?.aborted ? {} : { kod: "ZLA_ODPOWIEDZ" });
+  }
+  return { status: r.status, json };
+}
+async function sesjaAktualna(ctx) {
+  const sesja = czytaj(ctx.kat, "sesja.json");
+  if (!sesja || !sesja.accessToken || !sesja.refreshToken) throw new Stan("WYMAGA_LOGOWANIA");
+  if (sesja.klient !== ctx.konf.klientCognito) {
+    usun(ctx.kat, "sesja.json");
+    throw new Stan("WYMAGA_LOGOWANIA");
+  }
+  if (sesja.wygasa - Date.now() > 6e4) return { sesja, odswiezono: false };
+  return { sesja: await odswiez({ ...daneOdswiezenia(ctx), sesja }), odswiezono: true };
+}
+var daneOdswiezenia = (ctx) => ({ kat: ctx.kat, konf: ctx.konf, endpoint: ctx.endpoint, signal: ctx.signal });
+var odmowaLicencji = (r) => r.status === 403 && Object.hasOwn(KODY_LICENCJI, r.json?.kod ?? "");
+async function poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono) {
+  zapomnijDostep(ctx.kat);
+  await wymagajDostepu(ctx, sesja);
+  if (odswiezono) throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r.json.kod]);
+  const r2 = await wyslij(await odswiez({ ...daneOdswiezenia(ctx), sesja }));
+  if (r2.status === 401) throw new Stan("WYMAGA_LOGOWANIA");
+  if (odmowaLicencji(r2)) {
+    zapomnijDostep(ctx.kat);
+    throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r2.json.kod]);
+  }
+  return r2;
+}
+async function zSesja(ctx, metoda, sciezka, body) {
+  let { sesja, odswiezono } = await sesjaAktualna(ctx);
+  const url = ctx.konf.adresApi.replace(/\/+$/, "") + sciezka;
+  const firma = firmaPolecenia(ctx);
+  const wyslij = (s) => wywolaj(url, metoda, s, firma, body, ctx.signal);
+  let r = await wyslij(sesja);
+  if (r.status === 401) {
+    if (odswiezono) throw new Stan("WYMAGA_LOGOWANIA");
+    sesja = await odswiez({ ...daneOdswiezenia(ctx), sesja });
+    odswiezono = true;
+    r = await wyslij(sesja);
+    if (r.status === 401) throw new Stan("WYMAGA_LOGOWANIA");
+  }
+  if (odmowaLicencji(r)) return poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono);
+  return r;
+}
+function kontekst(env, opcje, signal) {
+  const konf = wczytajKonfiguracje(env);
+  if (!konf.adresApi || !konf.klientCognito) throw new Stan("BRAK_KONFIGURACJI");
+  return { kat: katalog(env), konf, endpoint: punktCognito(konf, env), signal, opcje };
+}
+function sessionDeps(ctx) {
+  return {
+    kat: ctx.kat,
+    company: firmaPolecenia(ctx),
+    cdcHost: ctx.konf.cdcHost,
+    api: (metoda, sciezka, body) => zSesja(ctx, metoda, sciezka, body),
+    session: () => sesjaAktualna(ctx),
+    refresh: (sesja) => odswiez({ ...daneOdswiezenia(ctx), sesja }),
+    ...ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}
+  };
+}
+var POLECENIA = [
+  "zaloguj",
+  "kod",
+  "zdarzenia",
+  "skrzynka",
+  "zadanie",
+  "ocena-dostarczenia",
+  "dostarczenie",
+  "osoby",
+  "zglos-cr",
+  "podsumowanie",
+  "pakiet-zapisz",
+  "pakiet-pokaz",
+  "pakiet-usun",
+  "autozapis"
+];
+var PRACA = ["skrzynka", "zadanie", "zglos-cr", "podsumowanie", "zdarzenia", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var AUTOSAVE = ["wlacz", "wylacz", "stan", "wyczysc"];
+var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
+var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var CZAS_PODSUMOWANIA = 1200;
+function budzet(polecenie) {
+  if (polecenie === "podsumowanie") return CZAS_PODSUMOWANIA;
+  return CDC.includes(polecenie) ? 4e4 : 1e4;
+}
+function osobaZApi(o) {
+  const out = { osoba: String(o?.osoba ?? "") };
+  if (typeof o?.github === "string") out.github = o.github;
+  if (typeof o?.sub === "string") out.sub = o.sub;
+  return out;
+}
+function argumenty(polecenie, poz, opcje) {
+  const a = {};
+  if (polecenie === "zdarzenia") {
+    const q = new URLSearchParams(przedzial(opcje));
+    if (opcje.zrodlo) q.set("zrodlo", opcje.zrodlo);
+    if (opcje.typ) q.set("typ", opcje.typ);
+    a.zapytanie = `?${q}`;
+  }
+  if (Z_ZADANIEM.includes(polecenie)) {
+    a.id = poz[1];
+    if (!ID_ZADANIA.test(a.id ?? "")) throw new Stan("NIE_ZNALEZIONO");
+  }
+  if (polecenie === "autozapis" && !AUTOSAVE.includes(poz[1])) throw new Stan("ZLE_PARAMETRY");
+  if (polecenie === "zglos-cr") {
+    a.recenzenci = String(opcje.recenzenci ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (!a.recenzenci.length || !a.recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan("ZLE_PARAMETRY");
+  }
+  if (["ocena-dostarczenia", "dostarczenie", "zglos-cr"].includes(polecenie)) {
+    a.dostawa = { repo: opcje.repo, pr: Number(opcje.pr) };
+    const zle = typeof a.dostawa.repo !== "string" || !REPO.test(a.dostawa.repo) || a.dostawa.repo.split("/").includes("..") || !Number.isInteger(a.dostawa.pr) || a.dostawa.pr < 1 || polecenie === "dostarczenie" && (!ID_ZADANIA.test(opcje.zadanie ?? "") || !SHA.test(opcje.sha ?? ""));
+    if (zle) throw new Stan("ZLE_PARAMETRY");
+  }
+  return a;
+}
+async function polecenieApi(ctx, polecenie, a, opcje) {
+  switch (polecenie) {
+    case "zdarzenia": {
+      const r = await zSesja(ctx, "GET", `/zdarzenia${a.zapytanie}`);
+      if (r.status === 200) {
+        const lista = Array.isArray(r.json.zdarzenia) ? r.json.zdarzenia : [];
+        return { stan: "OK", zdarzenia: opcje.dane === true ? lista : lista.map(odchudz) };
+      }
+      if (r.status === 400 && r.json?.kod === "ZLY_PRZEDZIAL") return { stan: "ZLY_PRZEDZIAL" };
+      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
+      return apiFailure(r);
+    }
+    case "ocena-dostarczenia": {
+      const q = new URLSearchParams({ repo: a.dostawa.repo, pr: String(a.dostawa.pr) });
+      const r = await zSesja(ctx, "GET", `/dostarczenia/ocena?${q}`);
+      if (r.status === 200) return { stan: "OK", ocena: r.json.ocena };
+      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
+      return apiFailure(r);
+    }
+    case "dostarczenie": {
+      const r = await zSesja(ctx, "POST", "/dostarczenia", { ...a.dostawa, zadanieId: opcje.zadanie, sha: opcje.sha });
+      if (r.status === 200) return { stan: "NASLUCH", ocena: r.json.ocena };
+      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
+      if (r.status === 404) return { stan: "NIE_ZNALEZIONO" };
+      return apiFailure(r);
+    }
+    case "osoby": {
+      const r = await zSesja(ctx, "GET", "/osoby");
+      if (r.status === 200) return { stan: "OK", osoby: Array.isArray(r.json.osoby) ? r.json.osoby.map(osobaZApi) : [] };
+      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
+      return apiFailure(r);
+    }
+    case "zglos-cr": {
+      const r = await zSesja(ctx, "POST", "/recenzje", { ...a.dostawa, recenzenci: a.recenzenci });
+      if (r.status === 200) return { stan: "ZGLOSZONO", zadanie: r.json.zadanie };
+      if (["ZLI_RECENZENCI", "BRAK_PR", "PR_ZAMKNIETY"].includes(r.json?.kod)) return { stan: r.json.kod };
+      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
+      return apiFailure(r);
+    }
+  }
+  return { stan: "BLAD", kod: "NIEZNANE_POLECENIE" };
+}
+function localAutosave(kat, sub) {
+  if (sub === "stan") return autosaveStatus(kat);
+  return setAutosave(kat, sub === "wlacz");
+}
+async function wykonaj(argv, env = process.env, stdin = void 0) {
+  const { poz, opcje } = parsuj(argv);
+  const polecenie = poz[0];
+  const kat = katalog(env);
+  try {
+    if (polecenie === "wyloguj") {
+      zapomnijDostep(kat);
+      return wyloguj(kat);
+    }
+    if (polecenie === "konfiguruj") return konfiguruj(kat, opcje);
+    if (!POLECENIA.includes(polecenie)) throw new Stan("BLAD", { kod: "NIEZNANE_POLECENIE" });
+    const a = argumenty(polecenie, poz, opcje);
+    if (polecenie === "autozapis" && poz[1] !== "wyczysc") return localAutosave(kat, poz[1]);
+    const tekst = polecenie === "pakiet-zapisz" ? await readStdin(stdin ?? process.stdin) : void 0;
+    const start = Date.now();
+    const ctx = kontekst(env, opcje, AbortSignal.timeout(budzet(polecenie)));
+    if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
+    const deps = sessionDeps(ctx);
+    switch (polecenie) {
+      case "zaloguj":
+        return await zaloguj({ ...ctx, email: opcje.email });
+      case "kod":
+        return await kod({ ...ctx, kod: opcje.kod });
+      case "skrzynka":
+        return await inbox(deps);
+      case "podsumowanie":
+        return await summary(deps, start + CZAS_PODSUMOWANIA);
+      case "zadanie":
+        return await taskDetails(deps, a.id, env);
+      case "pakiet-zapisz":
+        return await packageSave(deps, a.id, tekst);
+      case "pakiet-pokaz":
+        return await packageShow(deps, a.id);
+      case "pakiet-usun":
+        return await packageDelete(deps, a.id, opcje.autozapis === true);
+      case "autozapis":
+        return await clearSnapshots(deps);
+      default:
+        return await polecenieApi(ctx, polecenie, a, opcje);
+    }
+  } catch (e) {
+    if (e instanceof Stan) return { stan: e.stan, ...e.dane };
+    return { stan: "BLAD", kod: "NIEOCZEKIWANY" };
+  }
+}
+
+// cli/cognifly.mjs
+try {
+  const wynik = await wykonaj(process.argv.slice(2));
+  process.stdout.write(JSON.stringify(wynik) + "\n");
+} catch {
+  process.stdout.write(JSON.stringify({ stan: "BLAD", kod: "NIEOCZEKIWANY" }) + "\n");
+  process.exitCode = 1;
+}

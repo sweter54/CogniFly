@@ -43,6 +43,36 @@ export function shortPath(path: string, maxChars: number): string {
   return `${ELLIPSIS}/${kept}`;
 }
 
+/** Most characters of a file or folder name shown in lists (the full name is the tooltip). */
+export const NAME_CHARS = 50;
+
+/** Longest extension (with its dot) that `shortName` keeps whole. */
+const MAX_EXTENSION = 8;
+
+/**
+ * Shortens a long file or folder name in the middle, keeping its ending.
+ *
+ * Call: `shortName(name, 50)`; show the full name in `title`.
+ * Expects: a name (a trailing `/` marks a folder) and the most characters
+ * to show (counted in code points, so an emoji is never split).
+ * Output: the name when it fits; else its start, `…`, the tail of the stem
+ * and the extension (a final `.xxx` of at most 8 characters, never a
+ * dotfile's whole name), exactly `maxChars` long. A limit below 1 gives `…`.
+ */
+export function shortName(name: string, maxChars: number): string {
+  const chars = Array.from(name);
+  if (chars.length <= maxChars) return name;
+  if (maxChars < 1) return ELLIPSIS;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 && Array.from(name.slice(dot)).length <= MAX_EXTENSION ? Array.from(name.slice(dot)) : [];
+  const stem = ext.length ? Array.from(name.slice(0, dot)) : chars;
+  const room = maxChars - 1 - ext.length;
+  if (room < 2) return `${chars.slice(0, Math.max(maxChars - 1, 0)).join('')}${ELLIPSIS}`;
+  const head = Math.ceil(room * 0.6);
+  const tail = room - head;
+  return `${stem.slice(0, head).join('')}${ELLIPSIS}${tail > 0 ? stem.slice(stem.length - tail).join('') : ''}${ext.join('')}`;
+}
+
 /**
  * Splits a path into its parent segments and its last name.
  *

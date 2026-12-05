@@ -20,11 +20,34 @@ describe('intClient', () => {
     expect(sign).toHaveBeenCalledOnce();
   });
 
+  it('puts and deletes a work reference with a JSON body', async () => {
+    const { c, fetch } = setup();
+    await c.putWorkRef('pilot', 'cdc:zad_0123456789ab', { space: 'ws:a', path: 'x/y.docx' });
+    await c.deleteWorkRef('pilot', 'cdc:zad_0123456789ab', { space: 'ws:a', path: 'x/y.docx' });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([u, i]) => [i.method, u, i.body])).toEqual([
+      ['PUT', 'https://hw.test/int/orgs/pilot/work/cdc%3Azad_0123456789ab/refs', '{"space":"ws:a","path":"x/y.docx"}'],
+      ['DELETE', 'https://hw.test/int/orgs/pilot/work/cdc%3Azad_0123456789ab/refs', '{"space":"ws:a","path":"x/y.docx"}'],
+    ]);
+  });
+
   it('throws IntError with the body code', async () => {
     const { c } = setup(new Response('{"code":"BUSY"}', { status: 409 }));
     const err = await c.putOrg('o', 'N').catch((e) => e);
     expect(err).toBeInstanceOf(IntError);
     expect(err).toMatchObject({ code: 'BUSY', status: 409 });
+  });
+
+  it('keeps the reason of the error body', async () => {
+    const { c } = setup(new Response('{"code":"NOT_FOUND","reason":"WORK"}', { status: 404 }));
+    await expect(c.putWorkRef('o', 'w', { space: 'ws:a', path: 'x' })).rejects.toMatchObject({ code: 'NOT_FOUND', reason: 'WORK', status: 404 });
+  });
+
+  it('passes an abort signal to the request', async () => {
+    const { c, fetch } = setup(new Response('{"writer":null,"closed":false,"locks":[],"hiddenLocks":0,"versions":[]}', { status: 200 }));
+    const signal = new AbortController().signal;
+    await c.getWorkFiles('o', 'w', { signal });
+    expect((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].signal).toBe(signal);
   });
 
   it('falls back to HTTP_<status>', async () => {

@@ -174,3 +174,40 @@ export async function listenAppLinks(onTask: (id: string) => void): Promise<void
   await onOpenUrl(handle);
   handle(await getCurrent());
 }
+
+/**
+ * Reads `~/.cognifly/watki.json` (Claude threads written by the
+ * plugin) through the Rust `read_threads` command.
+ *
+ * Call: as the controller's `readThreads` port.
+ * Expects: the command of task 7b; it returns the raw file text.
+ * Output: the text; rejects when the command or the file fails (the
+ * controller then knows no threads).
+ */
+export function readThreads(): Promise<string> {
+  return invoke<string>('read_threads');
+}
+
+/**
+ * Reads the autosave status (settings + last snapshot state) through
+ * the Rust `read_autosave_status` command.
+ *
+ * Call: as the controller's `readAutosaveStatus` port.
+ * Expects: the command of task 7b; raw JSON `{enabled, lastSuccess?,
+ * lastError?}`.
+ * Output: the text; rejects on failure (no indicator then).
+ */
+export function readAutosaveStatus(): Promise<string> {
+  return invoke<string>('read_autosave_status');
+}
+
+/**
+ * Shows the unread count on the app icon (Rust `set_badge`).
+ *
+ * Call: as the controller's `setBadge` port.
+ * Expects: a count ≥ 0 (0 removes the number).
+ * Output: none; rejects when the command fails.
+ */
+export async function setBadge(count: number): Promise<void> {
+  await invoke<void>('set_badge', { count });
+}

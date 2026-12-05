@@ -3,7 +3,10 @@
 import { Controller, POLL_INTERVAL_MS } from '../logic/controller.js';
 import { errorCode, errorDetail } from '../logic/errors.js';
 import { rpcServer } from '../logic/rpc.js';
-import { heartwoodPort, keychainVault, listenAppLinks, notify, openUrl, pickFolder, pluginFetch, pushView, revealFolder, setupNotifications, showScreen } from './background/platform.js';
+import {
+  heartwoodPort, keychainVault, listenAppLinks, notify, openUrl, pickFolder, pluginFetch, pushView, readAutosaveStatus, readThreads, revealFolder, setBadge,
+  setupNotifications, showScreen,
+} from './background/platform.js';
 import { createTray, type Tray } from './background/tray.js';
 import type { InboxView } from './protocol.js';
 import { installErrorLog, reportError, reportInfo } from './diagnostics.js';
@@ -44,6 +47,7 @@ async function main(): Promise<void> {
   }
   const controller = new Controller({
     store: localStorage, vault: keychainVault, fetch: pluginFetch, heartwood: heartwoodPort, notify, render, showScreen, openUrl, revealFolder, pickFolder, log: reportInfo,
+    readThreads, readAutosaveStatus, setBadge,
   });
   await rpcServer(tauriBus(), controller.handlers(), codeAndLog, errorDetail);
   tray = await createTray({

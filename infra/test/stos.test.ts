@@ -176,9 +176,9 @@ describe('stos CogniFly', () => {
     for (const s of stm) expect(s.Resource).not.toBe('*');
   });
 
-  test('HTTP API: webhook bez autoryzatora, 18 tras API z JWT (Platforma)', () => {
+  test('HTTP API: webhook bez autoryzatora, 20 tras API z JWT (Platforma)', () => {
     const trasy = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties);
-    expect(trasy).toHaveLength(19);
+    expect(trasy).toHaveLength(21);
     const wh = trasy.find((r) => r.RouteKey === 'POST /webhook/github/{firma}');
     expect(wh).toBeDefined();
     expect(wh.AuthorizationType ?? 'NONE').toBe('NONE');
@@ -264,6 +264,16 @@ describe('stos CogniFly', () => {
     }
   });
 
+  test('webhook_may_write_the_event_history_before_publishing_to_the_bus', () => {
+    // wejscie/github.ts records every event (zapiszZdarzenie, oznaczOpublikowane) before PutEvents.
+    const [, p] = zasoby('AWS::IAM::Policy').find(([id]) => id.includes('Webhook'))!;
+    const akcje = (p.Properties.PolicyDocument.Statement as any[]).flatMap((s) => ([] as string[]).concat(s.Action));
+    expect(akcje).toContain('dynamodb:PutItem');
+    expect(akcje).toContain('dynamodb:UpdateItem');
+    const zapis = (p.Properties.PolicyDocument.Statement as any[]).find((s) => ([] as string[]).concat(s.Action).includes('dynamodb:PutItem'))!;
+    expect(JSON.stringify(zapis.Resource)).toContain('Tabela');
+  });
+
   test('każda trasa obsługiwana przez Lambdę API istnieje w API Gateway z JWT', () => {
     const zrodlo = readFileSync(new URL('../../serwer/src/api/index.ts', import.meta.url), 'utf8');
     const klucze = [...zrodlo.matchAll(/'((?:GET|POST) \/[^']+)'/g)].map((m) => m[1]);
@@ -274,6 +284,32 @@ describe('stos CogniFly', () => {
       expect(r, k).toBeDefined();
       expect(r.AuthorizationType, k).toBe('JWT');
     }
+  });
+
+  test('new_routes_exist_files_post', () => {
+    const trasa = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties).find((x) => x.RouteKey === 'POST /zadania/{id}/pliki');
+    expect(trasa).toBeDefined();
+    expect(trasa.AuthorizationType).toBe('JWT');
+    expect(trasa.AuthorizerId).toBeDefined();
+    expect(JSON.stringify(trasa.Target)).toContain('ApiIntegracja');
+  });
+
+  test('new_routes_exist_event_by_id', () => {
+    const trasa = zasoby('AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties).find((x) => x.RouteKey === 'GET /zdarzenia/{id}');
+    expect(trasa).toBeDefined();
+    expect(trasa.AuthorizationType).toBe('JWT');
+    expect(JSON.stringify(trasa.Target)).toContain('ApiIntegracja');
+  });
+
+  test('api_lambda_can_read_task_mode_parameters', () => {
+    const [, f] = zasoby('AWS::Lambda::Function').find(([id]) => id.startsWith('Api') && !id.includes('Logi'))!;
+    expect(f.Properties.Environment.Variables).toMatchObject({ COGNIFLY_ETAP: 'test' });
+    expect(f.Properties.Environment.Variables).toHaveProperty('CDC_URL');
+    const [, p] = zasoby('AWS::IAM::Policy').find(([id]) => id.startsWith('ApiServiceRole'))!;
+    const stm: any[] = p.Properties.PolicyDocument.Statement.filter((s: any) => ([] as string[]).concat(s.Action).includes('ssm:GetParameter') && JSON.stringify(s.Resource).includes('zadania-w-cdc'));
+    expect(stm).toHaveLength(1);
+    expect(stm[0].Action).toBe('ssm:GetParameter');
+    expect(JSON.stringify(stm[0].Resource)).toContain(':parameter/cognifly/test/zadania-w-cdc/*');
   });
 
   test('dostarczenia: Lambda, reguła sygnałów z webhooka (poza potokiem zdarzeń) i harmonogram co 10 min', () => {
@@ -414,7 +450,11 @@ describe('stos CogniFly', () => {
 });
 
 describe('stos z kontekstem heartwood', () => {
-  const HW = JSON.stringify({ intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' });
+  const HW = JSON.stringify({
+    pilot: { intUrl: 'https://hw.example.com/prod', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:abc123' },
+    druga: { intUrl: 'https://hw2.example.com', intApiArn: 'arn:aws:execute-api:eu-west-1:111122223333:def456' },
+  });
+  const MAPA_INT = JSON.stringify({ pilot: 'https://hw.example.com/prod', druga: 'https://hw2.example.com' });
 
   test('bez kontekstu heartwood brak strumienia i funkcji Heartwood', () => {
     t.resourceCountIs('AWS::Lambda::EventSourceMapping', 0);
@@ -437,18 +477,19 @@ describe('stos z kontekstem heartwood', () => {
     });
     t2.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({
-        Action: 'execute-api:Invoke', Resource: 'arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*',
+        Action: 'execute-api:Invoke',
+        Resource: ['arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*', 'arn:aws:execute-api:eu-west-1:111122223333:def456/*/*/int/*'],
       })]) },
     });
     for (const n of ['HeartwoodPraca', 'HeartwoodZdarzenia']) {
       t2.hasResourceProperties('AWS::Lambda::Function', {
         FunctionName: `cognifly-test-${n.toLowerCase()}`,
-        Environment: { Variables: Match.objectLike({ HEARTWOOD_INT_URL: 'https://hw.example.com/prod' }) },
+        Environment: { Variables: Match.objectLike({ HEARTWOOD_INT: MAPA_INT }) },
       });
     }
   });
 
-  test('Api: HEARTWOOD_INT_URL i Invoke tylko z kontekstem heartwood', () => {
+  test('Api: HEARTWOOD_INT (adres per firma) i Invoke tylko z kontekstem heartwood', () => {
     const zInvoke = (tpl: Template) => Object.values<any>(tpl.toJSON().Resources).filter((r) =>
       r.Type === 'AWS::IAM::Policy'
       && r.Properties.Roles.some((x: any) => /^ApiServiceRole/.test(x.Ref))
@@ -457,14 +498,16 @@ describe('stos z kontekstem heartwood', () => {
       r.Type === 'AWS::Lambda::Function' && r.Properties.FunctionName === 'cognifly-test-api')!
       .Properties.Environment.Variables;
     expect(zInvoke(t)).toHaveLength(0);
+    expect(apiEnv(t)).not.toHaveProperty('HEARTWOOD_INT');
     expect(apiEnv(t)).not.toHaveProperty('HEARTWOOD_INT_URL');
     const t2 = Template.fromStack(zbuduj({ ...KONTEKST, heartwood: HW }));
-    expect(apiEnv(t2)).toMatchObject({ HEARTWOOD_INT_URL: 'https://hw.example.com/prod' });
+    expect(apiEnv(t2)).toMatchObject({ HEARTWOOD_INT: MAPA_INT });
+    expect(apiEnv(t2)).not.toHaveProperty('HEARTWOOD_INT_URL');
     const [p] = zInvoke(t2);
     expect(p.Properties.PolicyDocument.Statement.filter((st: any) => st.Action === 'execute-api:Invoke'))
       .toEqual([{
         Action: 'execute-api:Invoke', Effect: 'Allow',
-        Resource: 'arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*',
+        Resource: ['arn:aws:execute-api:eu-west-1:111122223333:abc123/*/*/int/*', 'arn:aws:execute-api:eu-west-1:111122223333:def456/*/*/int/*'],
       }]);
   });
 
@@ -525,6 +568,9 @@ describe('stos z kontekstem heartwood', () => {
 
   test('zły kontekst heartwood -> czytelny błąd', () => {
     expect(() => zbuduj({ ...KONTEKST, heartwood: '{nie json' })).toThrow(/"heartwood"/);
-    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"intUrl":"https://x"}' })).toThrow(/intApiArn/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"pilot":{"intUrl":"https://x"}}' })).toThrow(/intApiArn/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"intUrl":"https://x","intApiArn":"arn:x"}' })).toThrow(/"heartwood"/); // the old single-address shape
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{}' })).toThrow(/"heartwood"/);
+    expect(() => zbuduj({ ...KONTEKST, heartwood: '{"../x":{"intUrl":"https://x","intApiArn":"arn:x"}}' })).toThrow(/"heartwood"/);
   });
 });

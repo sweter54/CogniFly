@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, expect, test } from 'vitest';
 import { ustawTabeleTestowa } from './pomocnik.js';
-import { utworzZadanie, wez, ustawStan, skrzynka, pobierzZadanie, oznaczEskalowane, otwarteZadania, doAkceptacji } from '../../src/dane/kolejka.js';
+import { utworzZadanie, wez, ustawStan, skrzynka, pobierzZadanie, oznaczEskalowane, otwarteZadania, wszystkieZadania, doAkceptacji } from '../../src/dane/kolejka.js';
 
 const tabela = ustawTabeleTestowa('cognifly-test-kolejka');
 beforeAll(() => tabela.utworz());
@@ -77,5 +77,16 @@ describe('otwarteZadania', () => {
     const ids = (await otwarteZadania('fo')).map((z) => z.id).sort();
     expect(ids).toEqual([wziete.id, trakcie.id, akcept.id].sort());
     expect(ids).not.toContain(nowe.id);
+  });
+});
+
+describe('wszystkieZadania', () => {
+  test('wszystkieZadania_returns_every_state_of_one_company', async () => {
+    const a = await utworzZadanie('fw', zdId, ['ania']);
+    const b = await utworzZadanie('fw', zdId, ['ania']);
+    await utworzZadanie('inna-fw', zdId, ['ania']);
+    await wez('fw', b.id, 'ania');
+    await ustawStan('fw', b.id, 'ania', 'zrobione');
+    expect((await wszystkieZadania('fw')).map((z) => z.id).sort()).toEqual([a.id, b.id].sort());
   });
 });

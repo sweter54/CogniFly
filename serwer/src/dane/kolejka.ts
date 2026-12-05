@@ -3,7 +3,7 @@ import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { Kanal } from '@cognifly/wspolne';
 import { klient, nazwaTabeli, pauza, transakcja } from './tabela.js';
-import type { Escalation, Task, TaskState } from '@cognifly/wspolne/api';
+import type { EscalationV1 as Escalation, TaskV1 as Task, TaskStateV1 as TaskState } from '@cognifly/wspolne/v1';
 
 // Kontrakt API żyje w @cognifly/wspolne/api (współdzielony z aplikacją).
 export type StanZadania = TaskState;
@@ -428,13 +428,13 @@ export async function skrzynka(firma: string, osoba: string, stany?: StanZadania
 const STANY_OTWARTE: StanZadania[] = ['wziete', 'w_trakcie', 'do_akceptacji'];
 
 /**
- * Lists a company's open tasks (taken, in progress, awaiting acceptance).
+ * Lists every task of a company, whatever its state.
  *
- * Call: `await otwarteZadania(firma)`.
+ * Call: `await wszystkieZadania(firma)`.
  * Expects: a company id; reads the whole `FIRMA#<f>#ZAD` partition.
- * Output: tasks in those states, in key order; throws on DynamoDB errors.
+ * Output: all tasks in key order; throws on DynamoDB errors.
  */
-export async function otwarteZadania(firma: string): Promise<Zadanie[]> {
+export async function wszystkieZadania(firma: string): Promise<Zadanie[]> {
   const wynik: Zadanie[] = [];
   let start: Record<string, unknown> | undefined;
   do {
@@ -446,5 +446,16 @@ export async function otwarteZadania(firma: string): Promise<Zadanie[]> {
     for (const it of r.Items ?? []) wynik.push(zRekordu(it));
     start = r.LastEvaluatedKey;
   } while (start);
-  return wynik.filter((z) => STANY_OTWARTE.includes(z.stan));
+  return wynik;
+}
+
+/**
+ * Lists a company's open tasks (taken, in progress, awaiting acceptance).
+ *
+ * Call: `await otwarteZadania(firma)`.
+ * Expects: a company id; reads the whole `FIRMA#<f>#ZAD` partition.
+ * Output: tasks in those states, in key order; throws on DynamoDB errors.
+ */
+export async function otwarteZadania(firma: string): Promise<Zadanie[]> {
+  return (await wszystkieZadania(firma)).filter((z) => STANY_OTWARTE.includes(z.stan));
 }

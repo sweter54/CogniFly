@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isConflictCopy, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -31,7 +31,7 @@ describe('fileCounts', () => {
 });
 
 describe('paths and ids', () => {
-  it('builds the work id', () => expect(workIdFor('zad_0123456789ab')).toBe('cognifly:zad_0123456789ab'));
+  it('builds the work id', () => expect(workIdFor('zad_0123456789ab')).toBe('cdc:zad_0123456789ab'));
 
   it.each([
     ['/Users/a/Heartwood/pilot/wspolne/x.docx', true],
@@ -54,8 +54,9 @@ describe('hwMessage', () => {
   it.each([
     ['NOT_RUNNING', undefined, 'Heartwood nie działa — uruchamiam ponownie…'],
     ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze.'],
-    ['DISABLED', undefined, 'Pliki nie są jeszcze włączone w tej wersji CogniFly.'],
+    ['DISABLED', undefined, 'Pliki tej firmy nie są jeszcze włączone.'],
     ['TIMEOUT', undefined, 'Heartwood nie odpowiada.'],
+    ['NO_ROOT', undefined, 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.'],
     ['LOCKED', 'Plik blokuje Ania.', 'Plik blokuje Ania.'],
     ['LOCKED', undefined, 'Nie udało się (LOCKED).'],
   ])('%s', (code, message, text) => expect(hwMessage(code, message)).toBe(text));
@@ -94,12 +95,12 @@ describe('parseVersions', () => {
 });
 
 const LOCK = {
-  ws: 'w1', space: 'ws:w1', path: 'Oferty/a.docx', workId: 'cognifly:zad_0123456789ab', folder: false,
+  ws: 'w1', space: 'ws:w1', path: 'Oferty/a.docx', workId: 'cdc:zad_0123456789ab', folder: false,
   by: 'u1', at: '2026-11-19T10:00:00Z', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
 };
 const VERSION = {
   space: 'ws:w1', path: 'Oferty/a.docx', seq: 7, versionId: 'v7', sha256: 'ab', size: 3, author: 'u1',
-  workId: 'cognifly:zad_0123456789ab', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
+  workId: 'cdc:zad_0123456789ab', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
 };
 const WORK = { ok: true, writer: 'u1', closed: false, locks: [LOCK], hiddenLocks: 2, versions: [VERSION], cursor: 'c1' };
 
@@ -109,7 +110,7 @@ describe('parseWorkFiles', () => {
     expect(w).toMatchObject({ writer: 'u1', closed: false, hiddenLocks: 2, cursor: 'c1' });
     expect(w.locks).toEqual([{
       space: 'ws:w1', path: 'Oferty/a.docx', folder: false, by: 'u1', at: '2026-11-19T10:00:00Z',
-      workId: 'cognifly:zad_0123456789ab', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
+      workId: 'cdc:zad_0123456789ab', writer: 'u1', localPath: '/R/pilot/w1/Oferty/a.docx',
     }]);
     expect(w.versions).toEqual([{
       space: 'ws:w1', path: 'Oferty/a.docx', seq: 7, author: 'u1', at: '2026-11-19T11:00:00Z', kind: 'put', localPath: null,
@@ -169,10 +170,57 @@ describe('parseBrowse', () => {
 });
 
 describe('heartwoodRoot', () => {
-  it('puts Heartwood in Pliki inside the work folder', () => {
-    expect(heartwoodRoot('/Users/m/Praca')).toBe('/Users/m/Praca/Pliki');
-    expect(heartwoodRoot('/Users/m/Praca/')).toBe('/Users/m/Praca/Pliki');
-    expect(heartwoodRoot('')).toBe('');
+  it('gives every company its own folder in Pliki inside the work folder', () => {
+    expect(heartwoodRoot('/Users/m/Praca', 'pilot')).toBe('/Users/m/Praca/Pliki/pilot');
+    expect(heartwoodRoot('/Users/m/Praca/', 'pilot-bearly')).toBe('/Users/m/Praca/Pliki/pilot-bearly');
+  });
+
+  it('has no root without a work folder or without a company', () => {
+    expect(heartwoodRoot('', 'pilot')).toBe('');
+    expect(heartwoodRoot('/Users/m/Praca', '')).toBe('');
+  });
+});
+
+describe('companyRoot', () => {
+  it('uses_the_folder_chosen_for_the_company_else_the_default_under_the_work_folder', () => {
+    const folders = { 'pilot-bearly': '/Volumes/Dane/bearly' };
+    expect(companyRoot('/Users/m/Praca', 'pilot-bearly', folders)).toBe('/Volumes/Dane/bearly');
+    expect(companyRoot('/Users/m/Praca', 'pilot', folders)).toBe('/Users/m/Praca/Pliki/pilot');
+  });
+
+  it('a_chosen_folder_loses_its_trailing_slash_and_nothing_chosen_without_a_company_is_empty', () => {
+    expect(companyRoot('/w', 'a', { a: '/x/y/' })).toBe('/x/y');
+    expect(companyRoot('/w', '', { '': '/x' })).toBe('');
+    expect(companyRoot('', 'a', {})).toBe('');
+  });
+
+  it('a_company_with_its_own_folder_needs_no_work_folder_for_the_path_itself', () => {
+    expect(companyRoot('', 'a', { a: '/x' })).toBe('/x');
+  });
+});
+
+describe('isCustomRoot', () => {
+  it('is_true_only_for_a_folder_other_than_the_default_under_the_work_folder', () => {
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Volumes/Dane/pilot')).toBe(true);
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
+    expect(isCustomRoot('/Users/m/Praca/', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
+  });
+
+  it('is_false_without_a_root_or_a_company', () => {
+    expect(isCustomRoot('/Users/m/Praca', 'pilot', '')).toBe(false);
+    expect(isCustomRoot('/Users/m/Praca', '', '/x')).toBe(false);
+  });
+});
+
+describe('parseStatus: paused', () => {
+  it('keeps_the_reason_the_daemon_gives_for_a_paused_sync_and_null_otherwise', () => {
+    expect(parseStatus({ ...STATUS_REPLY, paused: 'NO_LICENCE' })!.paused).toBe('NO_LICENCE');
+    expect(parseStatus(STATUS_REPLY)!.paused).toBeNull();
+    expect(parseStatus({ ...STATUS_REPLY, paused: null })!.paused).toBeNull();
+  });
+
+  it('an_odd_value_is_not_a_reason', () => {
+    for (const bad of ['', 'brak licencji', '<b>x</b>', 5, {}, 'A'.repeat(80)]) expect(parseStatus({ ...STATUS_REPLY, paused: bad })!.paused).toBeNull();
   });
 });
 
@@ -236,7 +284,7 @@ describe('parseBrowse: untracked entries', () => {
 
 describe('taskFolderName', () => {
   const ID = 'zad_0123456789ab';
-  const named = (opis: string) => taskFolderName({ id: ID, opis });
+  const named = (title: string) => taskFolderName({ id: ID, title });
 
   it('keeps a plain description', () => expect(named('Oferta dla Acme')).toBe(`Oferta dla Acme (${ID})`));
 
@@ -314,22 +362,6 @@ describe('existingTaskFolder', () => {
   });
 
   it('accepts the bare id folder', () => expect(existingTaskFolder(level([dir(`Zadania/(${ID})`)]), ID)).toBe(`(${ID})`));
-});
-
-describe('isConflictCopy', () => {
-  const R = '/Users/a/Heartwood';
-  it.each([
-    [`${R}/pilot/w1/Oferty/Kopie konfliktów/a (konflikt 2026-11-19 10-00).docx`, true],
-    [`${R}/pilot/w1/Kopie konfliktów/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/KOPIE KONFLIKTÓW/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/Kopie konfliktów/a.docx`, true],
-    [`${R}/.heartwood-kopie/pilot/w1/a.docx`, true],
-    [`${R}/pilot/w1/Oferty/a.docx`, false],
-    [`${R}/pilot/w1/Kopie konfliktów`, false],
-    [`${R}/pilot/w1/Kopie konfliktów/../../x.docx`, false],
-    ['/tmp/Kopie konfliktów/a.docx', false],
-    [`${R}2/Kopie konfliktów/a.docx`, false],
-  ])('%s → %s', (path, ok) => expect(isConflictCopy(path, R)).toBe(ok));
 });
 
 describe('parseAdopt', () => {

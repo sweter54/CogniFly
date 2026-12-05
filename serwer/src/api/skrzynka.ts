@@ -1,6 +1,6 @@
 import { skrzynka as pobierz } from '../dane/kolejka.js';
 import { watkiOsoby } from '../dane/watki.js';
-import { RETURNED_STATES, WAITING_STATES } from '@cognifly/wspolne/api';
+import { RETURNED_STATES_V1 as RETURNED_STATES, WAITING_STATES_V1 as WAITING_STATES } from '@cognifly/wspolne/v1';
 import type { Kontekst, Odpowiedz } from './kontekst.js';
 
 export async function skrzynkaOsoby(k: Kontekst): Promise<Odpowiedz> {

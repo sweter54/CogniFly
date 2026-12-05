@@ -1,11 +1,13 @@
 // What the "Pliki" screen and the task file buttons show: pure view
 // model built from the files part of the view. Paths, names and
 // reasons from the daemon are data; the UI sets them via textContent.
-import { TASK_ID_PATTERN, type Task } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
+import type { Task } from '@cognifly/wspolne/api';
 import {
   hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
   type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,
 } from './heartwood.js';
+import { reasonText } from './access.js';
 import { RpcError } from './rpc.js';
 import { plural } from './text.js';
 
@@ -37,6 +39,8 @@ export interface FilesModel {
 export interface UntrackedRow {
   /** Absolute local path (what `files.adopt` takes). */
   path: string;
+  /** Path inside its space (what the tree groups by). */
+  relPath: string;
   /** `<ws>/<path>` for humans. */
   label: string;
   reasonText: string;
@@ -75,6 +79,8 @@ export interface LockRow {
   when: string;
   space: string;
   path: string;
+  /** The lock covers a whole folder. */
+  folder: boolean;
 }
 
 /** One changed file of "Pliki zadania" (its versions grouped). */
@@ -164,10 +170,7 @@ const STATE_TEXTS: Record<HwEntryState, string> = {
 const NO_WRITER = 'nikt nie pisze';
 
 /** Prefix of work ids that are CogniFly tasks. */
-const TASK_WORK_PREFIX = 'cognifly:';
-
-/** Task states in which the owner writes the files. */
-const OWNER_STATES: readonly string[] = ['wziete', 'w_trakcie'];
+const TASK_WORK_PREFIX = 'cdc:';
 
 /**
  * Builds the model of the "Pliki" screen.
@@ -179,7 +182,7 @@ const OWNER_STATES: readonly string[] = ['wziete', 'w_trakcie'];
 export function filesViewModel(files: FilesView): FilesModel {
   const s = files.status;
   return {
-    banner: bannerText(files.info, s !== null, s?.connected ?? false),
+    banner: bannerText(files.info, s !== null, s?.connected ?? false, s?.paused ?? null),
     ready: s !== null,
     spaces: (s?.spaces ?? []).map((sp) => ({
       label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: sp.unsent,
@@ -191,21 +194,45 @@ export function filesViewModel(files: FilesView): FilesModel {
   };
 }
 
+/** State of the status strip of the "Pliki" screen. */
+export interface SyncSummary { state: 'ok' | 'busy' | 'off'; text: string }
+
+/**
+ * One sentence on whether files work and are in sync.
+ *
+ * Call: `syncSummary(filesViewModel(files))`.
+ * Expects: the model of the files screen.
+ * Output: in order of priority: the reason files do not work (`off`),
+ * "Uruchamianie plików…" while there is no status, "Wysyłanie: N" (sum of
+ * unsent changes of all spaces), "Pobieranie zmian…" when a space is behind
+ * the server, else "Połączono, wszystko zsynchronizowane" (`ok`).
+ */
+export function syncSummary(m: FilesModel): SyncSummary {
+  if (m.banner !== null) return { state: 'off', text: m.banner };
+  if (!m.ready) return { state: 'busy', text: 'Uruchamianie plików…' };
+  const unsent = m.spaces.reduce((sum, s) => sum + s.unsent, 0);
+  if (unsent > 0) return { state: 'busy', text: `Wysyłanie: ${unsent}` };
+  if (m.spaces.some((s) => !s.synced)) return { state: 'busy', text: 'Pobieranie zmian…' };
+  return { state: 'ok', text: 'Połączono, wszystko zsynchronizowane' };
+}
+
 /**
  * Banner text for the supervisor state and connection.
  *
- * Call: `bannerText(info, hasStatus, connected)`.
- * Expects: supervisor info; whether a status is known and online.
+ * Call: `bannerText(info, hasStatus, connected, paused)`.
+ * Expects: supervisor info; whether a status is known and online; the
+ * reason the daemon paused its sync (`null` = not paused).
  * Output: the folder refusal (`BAD_ROOT`, `ROOT_TOO_LONG`) or the
  * state's `hwMessage`, "no answer" for a running daemon
  * without status, the offline text, or `null` (also while starting).
  */
-function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean): string | null {
+function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null): string | null {
   if (info.state === 'disabled' && info.lastError && ROOT_CODES.includes(info.lastError)) return hwMessage(info.lastError);
   const code = STATE_CODES[info.state];
   if (code) return hwMessage(code);
   if (info.state !== 'running') return null;
   if (!hasStatus) return hwMessage('TIMEOUT');
+  if (paused !== null) return `Synchronizacja wstrzymana: ${reasonText(paused)}`;
   return connected ? null : OFFLINE;
 }
 
@@ -224,7 +251,7 @@ export function untrackedRows(s: HwStatus | null): UntrackedRow[] {
   return s.untracked.flatMap((u) => {
     const folder = folders.get(u.space);
     if (folder === undefined) return [];
-    return [{ path: inSpaceFolder(folder, u.path), label: spacePath(u.space, u.path), reasonText: u.reasonText, space: u.space }];
+    return [{ path: inSpaceFolder(folder, u.path), relPath: u.path, label: spacePath(u.space, u.path), reasonText: u.reasonText, space: u.space }];
   });
 }
 
@@ -343,16 +370,16 @@ export function adoptErrorText(e: unknown): string {
 /**
  * Tells whether a task offers "Zablokuj pliki…".
  *
- * Call: `canLockFiles(task, me, view.files.info.state)`.
- * Expects: the user's person id (null when unknown).
- * Output: true for the owner of a taken / in-progress task and for
- * the acceptor of a task waiting for acceptance, while files can
- * work on this computer (not disabled or missing).
+ * Call: `canLockFiles(task, view.sub, view.files.info.state)`.
+ * Expects: the user's `sub` (null when unknown).
+ * Output: true for the owner of a task in progress and for the
+ * acceptor of a task waiting for acceptance, while files can work
+ * on this computer (not disabled or missing).
  */
-export function canLockFiles(task: Task, me: string | null, state: HwState): boolean {
-  if (me === null || state === 'disabled' || state === 'not_installed') return false;
-  if (task.stan === 'do_akceptacji') return task.akceptujacy === me;
-  return OWNER_STATES.includes(task.stan) && task.wlasciciel === me;
+export function canLockFiles(task: Task, sub: string | null, state: HwState): boolean {
+  if (!sub || state === 'disabled' || state === 'not_installed') return false;
+  if (task.state === 'do_akceptacji') return task.acceptorSub === sub;
+  return task.state === 'w_trakcie' && task.ownerSub === sub;
 }
 
 /**
@@ -385,7 +412,7 @@ export function taskFilesModel(w: HwWorkFiles | null, me: string | null): TaskFi
  */
 function lockRow(l: HwWorkLock): LockRow {
   const label = `${spacePath(l.space, l.path)}${l.folder ? FOLDER_LOCK : ''}`;
-  return { label, who: l.by, when: whenText(l.at), space: l.space, path: l.path };
+  return { label, who: l.by, when: whenText(l.at), space: l.space, path: l.path, folder: l.folder };
 }
 
 /**
@@ -444,6 +471,26 @@ function changeText(v: HwWorkVersion): string {
  */
 function spacePath(space: string, path: string): string {
   return `${spaceName(space)}/${path}`;
+}
+
+/**
+ * Splits a file label into what to read first and where it lives.
+ *
+ * Call: `splitLabel('w1/Oferty/umowa.docx')`.
+ * Expects: a label `<space>/<path>`, optionally ending in the folder
+ * lock text (`FOLDER_LOCK`).
+ * Output: `name` (the last segment; a folder ends in `/`), `dir` (the
+ * rest, `''` when none) and `note` (`cały folder (…)` for a folder lock,
+ * else `''`). A label whose last segment is empty names the space.
+ */
+export function splitLabel(label: string): { name: string; dir: string; note: string } {
+  const folder = label.endsWith(FOLDER_LOCK);
+  const base = folder ? label.slice(0, -FOLDER_LOCK.length) : label;
+  const cut = base.lastIndexOf('/');
+  const last = cut < 0 ? base : base.slice(cut + 1);
+  const rest = cut < 0 ? '' : base.slice(0, cut);
+  const [name, dir] = last === '' ? [rest, ''] : [last, rest];
+  return { name: folder ? `${name}/` : name, dir, note: folder ? FOLDER_LOCK.replace(/^\/ — /, '') : '' };
 }
 
 /**
@@ -529,7 +576,7 @@ function entryStateText(e: HwBrowseEntry): string {
  * Call: `taskLink(entry.workId, myTasks)`.
  * Expects: a work id (may be missing) and the user's tasks.
  * Output: the task id with its title (the id when not among the
- * user's tasks) for `cognifly:<valid id>`, else `null`.
+ * user's tasks) for `cdc:<valid id>`, else `null`.
  */
 function taskLink(workId: string | undefined, myTasks: readonly TaskRef[]): TreeRow['taskLink'] {
   if (!workId?.startsWith(TASK_WORK_PREFIX)) return null;
@@ -593,19 +640,19 @@ export function folderCrumbs(space: string, folder: string): Crumb[] {
  * Output: id, Heartwood work id and title (the description).
  */
 export function taskRefs(tasks: readonly Task[]): TaskRef[] {
-  return tasks.map((t) => ({ id: t.id, workId: workIdFor(t.id), title: t.opis }));
+  return tasks.map((t) => ({ id: t.id, workId: workIdFor(t.id), title: t.title }));
 }
 
 /**
  * Tasks offered by "Zablokuj do zadania…".
  *
- * Call: `lockableTasks(view.tasks, view.osoba, info.state)`.
- * Expects: tasks of the inbox, the user's person id, the
+ * Call: `lockableTasks(view.tasks, view.sub, info.state)`.
+ * Expects: tasks of the inbox, the user's `sub`, the
  * supervisor state.
  * Output: references of the tasks that pass `canLockFiles`.
  */
-export function lockableTasks(tasks: readonly Task[], me: string | null, state: HwState): TaskRef[] {
-  return taskRefs(tasks.filter((t) => canLockFiles(t, me, state)));
+export function lockableTasks(tasks: readonly Task[], sub: string | null, state: HwState): TaskRef[] {
+  return taskRefs(tasks.filter((t) => canLockFiles(t, sub, state)));
 }
 
 /**

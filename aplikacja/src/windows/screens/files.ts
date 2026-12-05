@@ -1,19 +1,21 @@
-// "Pliki" screen: the space browser, Heartwood spaces, untracked
-// files, conflicts, skipped files and the version history of one
-// file. Paths, names and reasons come from the daemon: they are data
-// and go into the page via textContent only.
+// "Pliki" screen: a status strip (is it working, where the company's folder
+// is) and what needs attention (conflicts, files outside a task, rejected
+// names). Paths, names and reasons come from the daemon: they are data and go
+// into the page via textContent only.
 import {
-  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, parseTopics, spaceStatusText, versionLine, type ConflictRow, type FilesModel,
-  type SpaceRow, type TaskRef, type UntrackedRow,
+  adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, type ConflictRow, type FilesModel, type TaskRef,
+  type UntrackedRow,
 } from '../../logic/files-view.js';
-import type { FilesView, HwIssue, HwSkipped, HwVersion } from '../../logic/heartwood.js';
+import { isCustomRoot, type FilesView, type HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
+import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
+import { workRows } from '../../logic/work-context.js';
+import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, flasher, formValues, pathEl, PICKER_WAIT_MS, prime, row, runFileAction, setBusy, setStatus, takePrimed,
+  armed, button, byId, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
   type Call, type Said,
 } from '../ui.js';
-import { mountTree } from './files-tree.js';
 
 /** Handle returned by `mountFiles`. */
 export interface FilesScreen {
@@ -26,9 +28,6 @@ export interface FilesScreen {
   /** Scrolls to a conflict (`conflictKey`) and makes it flash. */
   highlight(key: string): void;
 }
-
-/** Where a history points: a local path or a path in a space. */
-type HistoryTarget = { path: string; space?: string };
 
 /** What the rows of the lists need besides their data. */
 interface ListContext {
@@ -47,51 +46,15 @@ const REFRESH_MS = 15_000;
 const NO_ADOPT_TASKS = 'Nie masz zadania, do którego można dołączyć plik.';
 /** Question asked before the copies of a conflict are deleted. */
 const RESOLVE_QUESTION = 'Usunąć kopie konfliktu? Upewnij się, że przepisałeś zmiany.';
-/** Question asked when unselecting would delete the local folder. */
-const UNSELECT_QUESTION = 'Usunąć folder z dysku? Pliki zostają na serwerze.';
+/** Marker and meaning of the three kinds of things that need attention. */
+const MARKS: Record<IssueKind, { mark: string; title: string }> = {
+  conflict: { mark: '⚠', title: 'konflikt' },
+  outside: { mark: '?', title: 'poza zadaniem' },
+  rejected: { mark: '⊘', title: 'odrzucona nazwa' },
+};
 
-/**
- * Unselects a space; asks before the daemon deletes the folder.
- *
- * Call: `await unselect(call, button, space)` on "Odznacz".
- * Expects: a space id.
- * Output: the outcome; on `CONFIRM` the button asks the question and
- * a second click within 5 s sends `yes: true`. `UNSENT` and other
- * refusals throw (shown as the daemon's text).
- */
-async function unselect(call: Call, button: HTMLButtonElement, space: string): Promise<Said> {
-  const yes = takePrimed(button);
-  try {
-    await call('files.unselect', { space, yes }, DAEMON_WAIT_MS);
-    return { text: 'Odznaczono przestrzeń.', kind: 'ok' };
-  } catch (e) {
-    if (yes || !(e instanceof RpcError) || e.code !== 'CONFIRM') throw e;
-    prime(button, UNSELECT_QUESTION);
-    return { text: UNSELECT_QUESTION, kind: 'info' };
-  }
-}
-
-/**
- * Row of one selected space.
- *
- * Call: `spaceRow(call, space)`.
- * Expects: a row of the view model.
- * Output: folder, space id, sync state and "Odznacz".
- */
-function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
-  const unsel = button('Odznacz', 'secondary');
-  unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
-  return row(pathEl('strong', space.folder), el('span', space.label, 'muted'), el('span', spaceStatusText(space), 'state'), unsel);
-}
-
-/**
- * Row of one untracked file.
- * Call: `untrackedRow(ctx, u)`. Expects: a row of the model.
- * Output: path, reason and "Przenieś do zadania…".
- */
-function untrackedRow(ctx: ListContext, u: UntrackedRow): HTMLLIElement {
-  return row(pathEl('strong', u.label), el('span', u.reasonText, 'muted'), adoptButton(ctx, u));
-}
+/** Folders the person closed in the problems tree (node keys). */
+const closedFolders = new Set<string>();
 
 /**
  * "Przenieś do zadania…": shows the user's tasks to pick from.
@@ -148,24 +111,19 @@ async function adopt(ctx: ListContext, pick: HTMLSelectElement, move: HTMLButton
 }
 
 /**
- * Row of one conflicting file (its conflicts grouped).
- * Call: `conflictRow(ctx, c)`. Expects: a row of the model.
- * Output: path, "N kopii", "Pokaż kopię" (when a copy is left)
- * and "Oznacz jako rozwiązane" (asks, then clears every copy);
- * `data-key` holds its `conflictKey` (tray highlight).
+ * "Oznacz jako rozwiązane" of a conflict.
+ *
+ * Call: `resolveButton(ctx, c)`. Expects: a row of the model.
+ * Output: the button; it asks, then clears every copy of the conflict.
  */
-function conflictRow(ctx: ListContext, c: ConflictRow): HTMLLIElement {
-  const li = row(pathEl('strong', c.label), el('span', c.countText, 'state'));
-  li.dataset.key = conflictKey(c.space, c.path);
-  if (c.copyPath) li.append(showCopyButton(ctx.call, c.copyPath));
+function resolveButton(ctx: ListContext, c: ConflictRow): HTMLButtonElement {
   const done = button('Oznacz jako rozwiązane', 'secondary');
   armed(done, RESOLVE_QUESTION, () => runFileAction(done, async () => {
     await ctx.call('files.resolve', { space: c.space, path: c.path }, DAEMON_WAIT_MS);
     ctx.changed();
     return { text: 'Oznaczono jako rozwiązane.', kind: 'ok' };
   }));
-  li.append(done);
-  return li;
+  return done;
 }
 
 /**
@@ -183,24 +141,73 @@ function showCopyButton(call: Call, copyPath: string): HTMLButtonElement {
 }
 
 /**
- * Row of one skipped file.
- * Call: `skippedRow(s)`. Expects: a skipped file.
- * Output: path, reason and the suggested name (or the hint).
+ * Actions of a problem node.
+ *
+ * Call: `issueActions(ctx, node)`. Expects: a node with an `issue`.
+ * Output: for a conflict "Pokaż kopię" (when a copy is left) and "Oznacz
+ * jako rozwiązane"; for a file outside a task "Przenieś do zadania…"; none
+ * for a rejected name.
  */
-function skippedRow(s: HwSkipped): HTMLLIElement {
-  const li = row(pathEl('strong', s.path), el('span', s.reasonText));
-  const tip = s.suggestion ? `Propozycja: ${s.suggestion}` : s.hint;
-  if (tip) li.append(el('span', tip, 'muted'));
+function issueActions(ctx: ListContext, n: FileNode): HTMLButtonElement[] {
+  const issue = n.issue!;
+  if (issue.conflict) return [...(issue.conflict.copyPath ? [showCopyButton(ctx.call, issue.conflict.copyPath)] : []), resolveButton(ctx, issue.conflict)];
+  if (issue.untracked) return [adoptButton(ctx, issue.untracked)];
+  return [];
+}
+
+/**
+ * One node of the problems tree with its children.
+ *
+ * Call: `issueItem(ctx, node, depth, redraw)`.
+ * Expects: a node of `issuesTree`.
+ * Output: the `<li role="treeitem">`: a space or folder is a toggle; a file
+ * is a marker (its kind), the name (shortened, full path and reason in the
+ * tooltip) and the reason; actions show on hover or focus. A conflict keeps
+ * its `conflictKey` in `data-key` (tray highlight).
+ */
+function issueItem(ctx: ListContext, n: FileNode, depth: number, redraw: () => void): HTMLLIElement {
+  const li = el('li', '', 'node');
+  li.setAttribute('role', 'treeitem');
+  li.dataset.kind = n.kind;
+  const rowEl = el('div', '', 'node-row');
+  rowEl.dataset.depth = String(Math.min(depth, 6));
+  if (n.kind !== 'file') {
+    const isClosed = closedFolders.has(n.key);
+    li.setAttribute('aria-expanded', String(!isClosed));
+    rowEl.append(treeToggle(shortName(n.kind === 'folder' ? `${n.name}/` : n.name, NAME_CHARS), isClosed, () => {
+      if (closedFolders.has(n.key)) closedFolders.delete(n.key);
+      else closedFolders.add(n.key);
+      redraw();
+    }));
+    li.append(rowEl);
+    if (!isClosed && n.children.length) {
+      const sub = el('ul', '', 'node-children');
+      sub.setAttribute('role', 'group');
+      sub.append(...n.children.map((c) => issueItem(ctx, c, depth + 1, redraw)));
+      li.append(sub);
+    }
+    return li;
+  }
+  const issue = n.issue!;
+  rowEl.title = nodeTitle(n);
+  const mark = el('span', MARKS[issue.kind].mark, 'node-mark');
+  mark.title = MARKS[issue.kind].title;
+  mark.setAttribute('aria-label', MARKS[issue.kind].title);
+  const actions = el('span', '', 'row-actions');
+  actions.append(...issueActions(ctx, n));
+  rowEl.append(mark, el('strong', shortName(n.name, NAME_CHARS), 'file-name'), el('span', issue.text, 'node-why'), actions);
+  if (issue.conflict) li.dataset.key = conflictKey(issue.conflict.space, issue.conflict.path);
+  li.append(rowEl);
   return li;
 }
 
 /**
  * Row of one current problem.
  * Call: `issueRow(i)`. Expects: an issue (`space` empty = general).
- * Output: the message, prefixed with the space when there is one.
+ * Output: one plain line: the message, prefixed with the space when there is one.
  */
 function issueRow(i: HwIssue): HTMLLIElement {
-  return row(el('span', i.space ? `${i.space}: ${i.message}` : i.message));
+  return el('li', i.space ? `${i.space}: ${i.message}` : i.message, 'issue-line');
 }
 
 /**
@@ -216,121 +223,70 @@ function fillList(listId: string, titleId: string | null, rows: HTMLLIElement[])
   if (titleId) byId(titleId).hidden = rows.length === 0;
 }
 
+/** Shown when autosave is off: nothing is saved to the cloud. */
+const AUTOSAVE_OFF_TEXT = 'Autozapis wyłączony — praca nie jest zapisywana w chmurze.';
+
+/**
+ * Draws "Praca w toku": the autosave state and the saved work of each task.
+ *
+ * Call: `drawWork(call, view)`.
+ * Expects: a view with `savedWork`, `tasks`, `autosave` and `autosaveFailed`.
+ * Output: none; the dot is red after a failed try, green with autosave on,
+ * grey with it off; a row is the task's title (shortened, in full as the
+ * tooltip with the time and the computer), a muted line "5.12 09:07 · iMac"
+ * and "Otwórz zadanie" on hover.
+ */
+function drawWork(call: Call, view: InboxView): void {
+  byId('work-dot').dataset.state = view.autosaveFailed ? 'off' : view.autosave ? 'ok' : 'idle';
+  byId('work-state').textContent = view.autosave ?? AUTOSAVE_OFF_TEXT;
+  const rows = workRows(view.savedWork, view.tasks);
+  byId('work-empty').hidden = rows.length > 0;
+  byId('work-list').replaceChildren(...rows.map((r) => {
+    const li = el('li', '', 'node');
+    li.setAttribute('role', 'treeitem');
+    const rowEl = el('div', '', 'node-row');
+    rowEl.dataset.depth = '0';
+    rowEl.title = `${r.title}\n${r.text}\n${r.taskId}`;
+    const open = button('Otwórz zadanie', 'secondary');
+    open.addEventListener('click', () => {
+      call('task.focus', { id: r.taskId }).catch((e) => setStatus(fileErrorText(e), 'error'));
+    });
+    const actions = el('span', '', 'row-actions');
+    actions.append(open);
+    const mark = el('span', '☁', 'node-mark');
+    mark.title = 'zapisane w chmurze';
+    mark.setAttribute('aria-label', 'zapisane w chmurze');
+    rowEl.append(mark, el('strong', shortName(r.title, NAME_CHARS), 'file-name'), el('span', r.text, 'node-why'), actions);
+    li.append(rowEl);
+    return li;
+  }));
+}
+
 /**
  * Draws the model (everything except the history).
  *
- * Call: `draw(ctx, model)`.
- * Expects: main.html files markup.
- * Output: none.
+ * Call: `draw(ctx, model, root)`.
+ * Expects: main.html files markup; the company's local folder (`''` = none).
+ * Output: none; the status strip (dot, sentence, folder), the problems of
+ * the daemon and the "Wymaga uwagi" lists, hidden together when empty.
  */
-function draw(ctx: ListContext, model: FilesModel): void {
-  const banner = byId('files-banner');
-  banner.hidden = model.banner === null;
-  banner.textContent = model.banner ?? '';
+function draw(ctx: ListContext, model: FilesModel, root: string): void {
+  const sum = syncSummary(model);
+  byId('files-dot').dataset.state = sum.state;
+  byId('files-state').textContent = sum.text;
+  setPath(byId('files-root'), root);
+  byId('files-reveal-root').hidden = root === '';
   byId('files-body').hidden = !model.ready;
   fillList('files-issues', null, model.issues.map(issueRow));
-  byId('files-spaces').replaceChildren(...model.spaces.map((s) => spaceRow(ctx.call, s)));
-  // An open task picker keeps its list; the others redraw anyway.
-  if (!document.querySelector('#files-untracked select')) {
-    fillList('files-untracked', 'untracked-title', model.untracked.map((u) => untrackedRow(ctx, u)));
+  // An open task picker keeps its tree; the other changes wait until it closes.
+  if (!document.querySelector('#files-issue-tree select')) {
+    const redraw = (): void => draw(ctx, model, root);
+    byId('files-issue-tree').replaceChildren(...issuesTree(model).map((n) => issueItem(ctx, n, 0, redraw)));
   }
-  fillList('files-conflicts', 'conflicts-title', model.conflicts.map((c) => conflictRow(ctx, c)));
-  fillList('files-skipped', 'skipped-title', model.skipped.map(skippedRow));
-}
-
-/**
- * Wires the "Wybierz przestrzeń…" form.
- *
- * Call: `wireSelect(call)` once.
- * Expects: `#space-open`, `#space-form`, `#space-cancel`.
- * Output: none; sending selects the space with optional topics.
- */
-function wireSelect(call: Call): void {
-  const form = byId<HTMLFormElement>('space-form');
-  const open = byId<HTMLButtonElement>('space-open');
-  const toggle = (show: boolean) => {
-    form.hidden = !show;
-    open.hidden = show;
-    if (show) form.querySelector<HTMLInputElement>('[name=space]')?.focus();
-    else form.reset();
-  };
-  open.addEventListener('click', () => toggle(true));
-  byId('space-cancel').addEventListener('click', () => toggle(false));
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const { space = '', topics = '' } = formValues(form);
-    if (!space.trim()) return;
-    setBusy(form, true);
-    call('files.select', { space: space.trim(), topics: parseTopics(topics) }, DAEMON_WAIT_MS)
-      .then(() => {
-        toggle(false);
-        setStatus('Wybrano przestrzeń.', 'ok');
-      })
-      .catch((err) => setStatus(fileErrorText(err), 'error'))
-      .finally(() => setBusy(form, false));
-  });
-}
-
-/**
- * Row of one version with "Pobierz kopię" and "Przywróć".
- *
- * Call: `versionRow(call, target, version, reload)`.
- * Expects: the file; `reload` shows the history again.
- * Output: the `<li>`; "Przywróć" (asks twice, needs a file lock)
- * only for a local path: the daemon restores local files only.
- */
-function versionRow(call: Call, target: HistoryTarget, v: HwVersion, reload: () => Promise<void>): HTMLLIElement {
-  const download = button('Pobierz kopię', 'secondary');
-  download.addEventListener('click', () => void runFileAction(download, async () => {
-    const { copy } = await call('files.download', { ...target, version: v.seq }, DAEMON_WAIT_MS);
-    return { text: `Zapisano kopię: ${copy}`, kind: 'ok' };
-  }));
-  const li = row(el('span', versionLine(v)), download);
-  if (target.space !== undefined) return li;
-  const restore = button('Przywróć', 'secondary');
-  armed(restore, `Przywrócić wersję ${v.seq}? Potrzebna blokada pliku.`, () => runFileAction(restore, async () => {
-    await call('files.restore', { path: target.path, version: v.seq }, DAEMON_WAIT_MS);
-    void reload();
-    return { text: `Przywrócono wersję ${v.seq}.`, kind: 'ok' };
-  }));
-  li.append(restore);
-  return li;
-}
-
-/**
- * Loads and draws the history of one file.
- *
- * Call: `await showHistory(call, { path })` or
- * `showHistory(call, { space, path })`.
- * Expects: a path under the Heartwood root, or a path in a space.
- * Output: none; the newest version first; the title names the
- * space for a space path.
- * Throws: `RpcError` from `files.history`.
- */
-async function showHistory(call: Call, target: HistoryTarget): Promise<void> {
-  const { versions } = await call('files.history', target);
-  const reload = () => showHistory(call, target).catch((e) => setStatus(fileErrorText(e), 'error'));
-  const name = target.space === undefined ? target.path : `${target.space}: ${target.path}`;
-  byId('history-path').replaceChildren(pathEl('strong', name), ...(versions.length ? [] : [el('span', '— brak wersji.')]));
-  const newest = [...versions].sort((a, b) => b.seq - a.seq);
-  byId('files-versions').replaceChildren(...newest.map((v) => versionRow(call, target, v, reload)));
-  byId('history-path').scrollIntoView({ block: 'nearest' });
-}
-
-/**
- * Wires "Wybierz plik…" of the history.
- *
- * Call: `wireHistory(call)` once.
- * Expects: `#history-pick`.
- * Output: none; the file dialog waits up to 10 minutes.
- */
-function wireHistory(call: Call): void {
-  const pick = byId<HTMLButtonElement>('history-pick');
-  pick.addEventListener('click', () => void runFileAction(pick, async () => {
-    const { path } = await call('files.pickPath', {}, PICKER_WAIT_MS);
-    if (path !== null) await showHistory(call, { path });
-    return { text: '', kind: 'info' };
-  }));
+  const count = issueCount(model);
+  byId('files-attention').hidden = count === 0;
+  byId('files-ok').hidden = count !== 0;
+  byId('attention-title').textContent = count ? `Wymaga uwagi (${count})` : 'Wymaga uwagi';
 }
 
 /**
@@ -342,21 +298,19 @@ function wireHistory(call: Call): void {
  */
 export function mountFiles(call: Call): FilesScreen {
   let drawn = '';
+  let workDrawn = '';
   let timer: ReturnType<typeof setInterval> | undefined;
   let view: InboxView | null = null;
   const ctx: ListContext = {
     call,
-    tasks: () => (view ? lockableTasks(view.tasks, view.osoba, view.files.info.state) : []),
+    tasks: () => (view ? lockableTasks(view.tasks, view.sub, view.files.info.state) : []),
     changed: () => refresh(false),
     redraw: () => {
       drawn = '';
       if (view) renderFiles(view.files);
     },
   };
-  const flash = flasher(conflictElement, '#files-conflicts li.flash');
-  const tree = mountTree(call, (space, path) => {
-    showHistory(call, { space, path }).catch((e) => setStatus(fileErrorText(e), 'error'));
-  });
+  const flash = flasher(conflictElement, '#files-issue-tree li.flash');
 
   /**
    * Draws the files part when its model changed (keeps open
@@ -367,10 +321,10 @@ export function mountFiles(call: Call): FilesScreen {
   function renderFiles(files: FilesView): void {
     if (view) view = { ...view, files };
     const model = filesViewModel(files);
-    const key = JSON.stringify(model);
+    const key = JSON.stringify([model, files.info.root]);
     if (key !== drawn) {
       drawn = key;
-      draw(ctx, model);
+      draw(ctx, model, files.info.root);
     }
     flash.apply();
   }
@@ -382,8 +336,15 @@ export function mountFiles(call: Call): FilesScreen {
    */
   function render(next: InboxView): void {
     view = next;
+    const workKey = JSON.stringify([next.savedWork, next.autosave, next.autosaveFailed, next.tasks.map((t) => [t.id, t.title])]);
+    if (workKey !== workDrawn) {
+      workDrawn = workKey;
+      drawWork(call, next);
+    }
+    byId('files-reset-root').hidden = !isCustomRoot(next.workFolder, next.company, next.files.info.root);
+    byId('files-change-root').hidden = next.company === '';
+    byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
     renderFiles(next.files);
-    tree.render(next);
   }
 
   /**
@@ -398,21 +359,44 @@ export function mountFiles(call: Call): FilesScreen {
     if (!manual && document.hidden) return;
     call('files.refresh', {}).then((files) => {
       renderFiles(files);
-      tree.setFiles(files);
     }).catch((e) => {
       if (manual) setStatus(fileErrorText(e), 'error');
     });
-    tree.reload(manual);
   }
 
-  wireSelect(call);
-  wireHistory(call);
   byId('files-refresh').addEventListener('click', () => refresh(true));
+  byId('files-reveal-root').addEventListener('click', () => {
+    call('files.revealRoot', {}).catch((e) => setStatus(fileErrorText(e), 'error'));
+  });
+  byId('files-refresh').append(icon('odswiez'));
+  byId('files-reveal-root').append(icon('folder_otworz'));
+  byId('files-change-root').append(icon('folder_zmien'));
+  byId('files-reset-root').append(icon('folder_domyslny'));
+  /** Saves the folder of the shown company (`null` = default) and says so. */
+  const saveRoot = async (path: string | null): Promise<void> => {
+    const firma = view?.company ?? '';
+    if (firma === '') return;
+    try {
+      await call('config.setFilesFolder', { company: firma, path });
+      setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${firma}.` : `Zapisano folder plików firmy ${firma}.`, 'ok');
+      refresh(false);
+    } catch (e) {
+      setStatus(messageFor(e), 'error');
+    }
+  };
+  byId('files-change-root').addEventListener('click', () => void (async () => {
+    try {
+      const path = await pickFolder(call, view?.files.info.root ?? '');
+      if (path !== null) await saveRoot(path);
+    } catch (e) {
+      setStatus(messageFor(e), 'error');
+    }
+  })());
+  byId('files-reset-root').addEventListener('click', () => void saveRoot(null));
   return {
     render,
     show(view) {
       render(view);
-      tree.reload(false);
       clearInterval(timer);
       timer = setInterval(() => refresh(false), REFRESH_MS);
     },
@@ -434,5 +418,5 @@ export function mountFiles(call: Call): FilesScreen {
  * Output: the `<li>` of "Konflikty", or undefined when not listed.
  */
 function conflictElement(key: string): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll<HTMLElement>('#files-conflicts li')).find((li) => li.dataset.key === key);
+  return Array.from(document.querySelectorAll<HTMLElement>('#files-issue-tree li[data-key]')).find((li) => li.dataset.key === key);
 }

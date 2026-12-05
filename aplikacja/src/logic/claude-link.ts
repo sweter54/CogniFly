@@ -20,19 +20,44 @@ export function taskPrompt(taskId: string): string {
   return `Pracuj nad zadaniem CogniFly ${taskId}`;
 }
 
+/** Longest session title put into the prompt. */
+export const MAX_TITLE = 80;
+
+/**
+ * Makes a session title safe for the prompt.
+ *
+ * Call: `cleanSessionTitle(text)`.
+ * Expects: any text (the task title, or what the person typed).
+ * Output: one line: control characters and quotes (`„ ” “ "`) and
+ * angle brackets removed, spaces collapsed, at most `MAX_TITLE`
+ * characters; empty when nothing is left.
+ */
+export function cleanSessionTitle(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[„”“"<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TITLE)
+    .trim();
+}
+
 /**
  * Builds the link that opens Claude Code on a task.
  *
- * Call: `claudeLink(taskId, workFolder)`; `workFolder` may be `''`.
+ * Call: `claudeLink(taskId, workFolder, title?)`; `workFolder` may be `''`.
  * Expects: a task id matching `TASK_ID_PATTERN`; a folder already
- * validated by the config (absolute, no `..`).
+ * validated by the config (absolute, no `..`); an optional session
+ * title (the deep link has no title parameter, so Claude is asked in
+ * the prompt to name the session; it is cleaned here).
  * Output: `claude://code/new?q=<prompt>[&folder=<folder>]`, encoded.
  * Throws: `AppError('BAD_TASK_ID')` for any other id, so nothing but
- * an id can reach the prompt.
+ * an id and the cleaned title can reach the prompt.
  */
-export function claudeLink(taskId: string, workFolder: string): string {
+export function claudeLink(taskId: string, workFolder: string, title?: string): string {
   if (!TASK_ID_PATTERN.test(taskId)) throw new AppError('BAD_TASK_ID');
-  const params = new URLSearchParams({ q: taskPrompt(taskId) });
+  const name = cleanSessionTitle(title ?? '');
+  const params = new URLSearchParams({ q: name ? `${taskPrompt(taskId)}. Nazwij tę sesję: „${name}”.` : taskPrompt(taskId) });
   if (workFolder) params.set('folder', workFolder);
   return `${CLAUDE_CODE_NEW}?${params.toString().replace(/\+/g, '%20')}`;
 }

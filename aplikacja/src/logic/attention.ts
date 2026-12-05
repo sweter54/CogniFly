@@ -1,9 +1,11 @@
 // "Do załatwienia" of the tray menu: a priority queue of what needs
 // the user, rebuilt from every view. Pure; the tray only draws it.
+import type { Task } from '@cognifly/wspolne/api';
+import { classifyTasks, summaryLine, type TaskGroups } from '@cognifly/wspolne/podsumowanie';
 import type { InboxView, Screen } from '../windows/protocol.js';
 import { conflictKey, conflictRows, spaceName } from './files-view.js';
 import { hwMessage } from './heartwood.js';
-import { oneLine, waitingTasks } from './notify.js';
+import { oneLine } from './notify.js';
 import { clip, shortPath } from './text.js';
 
 /** Most queue items shown in the menu. */
@@ -12,6 +14,15 @@ export const MAX_ATTENTION_ITEMS = 5;
 const PATH_CHARS = 40;
 /** Longest task title or error shown in an item (characters). */
 const TITLE_CHARS = 50;
+
+/** Why a task waits for the person, most urgent first (spec §3.6). */
+export type TaskGroup = 'alarm' | 'zwrocone' | 'doAkceptacji' | 'doWziecia' | 'doPoprawy';
+
+/** Groups in queue order with their `classifyTasks` field and label. */
+const GROUPS: readonly [TaskGroup, keyof TaskGroups, string][] = [
+  ['alarm', 'alarmy', 'Alarm'], ['zwrocone', 'zwrocone', 'Zwrócone'], ['doAkceptacji', 'doAkceptacji', 'Do akceptacji'],
+  ['doWziecia', 'doWziecia', 'Do wzięcia'], ['doPoprawy', 'doPoprawy', 'Do poprawy'],
+];
 
 /** What clicking an item does. */
 export type AttentionAction =
@@ -44,12 +55,69 @@ export interface AttentionEntry {
  * Expects: a view.
  * Output: `[]` when logged out; else the "no access" item (work
  * stopped), one connection item (server or file server offline),
- * then file conflicts, spaces with unsent files, tasks waiting
- * for the user, and the last Heartwood error, each with its action.
+ * why tasks are missing (switching to CDC, CDC problem), then file
+ * conflicts, spaces with unsent files, tasks waiting for the user
+ * (`attentionTasks` order) and the last Heartwood error, each with
+ * its action.
  */
 export function attentionQueue(view: InboxView): AttentionItem[] {
   if (!view.loggedIn) return [];
-  return [...blockedItems(view), ...offlineItems(view), ...conflictItems(view), ...unsentItems(view), ...taskItems(view), ...errorItems(view)];
+  return [
+    ...blockedItems(view), ...offlineItems(view), ...tasksNoteItems(view), ...conflictItems(view), ...unsentItems(view),
+    ...taskItems(view), ...errorItems(view),
+  ];
+}
+
+/**
+ * The "tasks are not shown" item.
+ *
+ * Call: `tasksNoteItems(view)`.
+ * Expects: a logged-in view.
+ * Output: one refresh item with `tasksNote`, else none.
+ */
+function tasksNoteItems(view: InboxView): AttentionItem[] {
+  return view.tasksNote ? [{ key: 'tasks-note', text: view.tasksNote, action: { kind: 'refresh' } }] : [];
+}
+
+/**
+ * Tasks that wait for the person, most urgent first.
+ *
+ * Call: `attentionTasks(view.tasks, view.sub)`.
+ * Expects: the person's CDC tasks and `sub` (null when unknown).
+ * Output: alarms, returned (requester), awaiting my acceptance, free
+ * for me, sent back for fixes; built from `classifyTasks` (the rule
+ * set of the session hook too); a task is listed once, in its most
+ * urgent group.
+ */
+export function attentionTasks(tasks: readonly Task[], sub: string | null): { task: Task; group: TaskGroup; label: string }[] {
+  const groups = classifyTasks([...tasks], sub ?? '');
+  const seen = new Set<string>();
+  const out: { task: Task; group: TaskGroup; label: string }[] = [];
+  for (const [group, field, label] of GROUPS) {
+    for (const task of groups[field]) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      out.push({ task, group, label });
+    }
+  }
+  return out;
+}
+
+/**
+ * Task counts for the tray tooltip, by the same rules as the queue.
+ *
+ * Call: `taskSummary(view.tasks, view.sub, view.unread)`.
+ * Expects: tasks, `sub` and the unread count.
+ * Output: `summaryLine` without its `CogniFly: ` prefix, e.g.
+ * "2 do akceptacji, 1 alarm, 3 nieprzeczytane"; `''` when all are 0.
+ */
+export function taskSummary(tasks: readonly Task[], sub: string | null, unread: number): string {
+  const g = classifyTasks([...tasks], sub ?? '');
+  const line = summaryLine({
+    doWziecia: g.doWziecia.length, doAkceptacji: g.doAkceptacji.length, zwrocone: g.zwrocone.length,
+    alarmy: g.alarmy.length, nieprzeczytane: unread,
+  });
+  return line.replace(/^CogniFly: /, '');
 }
 
 /**
@@ -113,12 +181,13 @@ function unsentItems(view: InboxView): AttentionItem[] {
  *
  * Call: `taskItems(view)`.
  * Expects: a logged-in view.
- * Output: one item per waiting task (its server-built `opis`, one
- * line, shortened), opening the inbox with the task highlighted.
+ * Output: one item per waiting task ("📥 <why>: <title>", the
+ * title one line and shortened: it is data), opening the inbox with
+ * the task highlighted.
  */
 function taskItems(view: InboxView): AttentionItem[] {
-  return waitingTasks(view.tasks, view.osoba).map((t) => ({
-    key: `task:${t.id}`, text: `📥 ${clip(oneLine(t.opis) || t.id, TITLE_CHARS)}`, action: { kind: 'screen', screen: 'inbox', highlight: t.id },
+  return attentionTasks(view.tasks, view.sub).map(({ task: t, label }) => ({
+    key: `task:${t.id}`, text: `📥 ${label}: ${clip(oneLine(t.title) || t.id, TITLE_CHARS)}`, action: { kind: 'screen', screen: 'inbox', highlight: t.id },
   }));
 }
 

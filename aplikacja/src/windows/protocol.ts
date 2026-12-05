@@ -1,6 +1,10 @@
 // Contract between UI windows and the background window: method names,
 // window labels and pushed events. Shared by both sides.
-import type { Task, UserSettableState } from '@cognifly/wspolne/api';
+import type { Mode, Person, Task } from '@cognifly/wspolne/api';
+import type { CdcNotification } from '@cognifly/wspolne/cdc';
+import type { Membership } from '../logic/api.js';
+import type { Licence } from '../logic/company-rows.js';
+import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */
@@ -21,7 +25,41 @@ export interface InboxView {
   email: string | null;
   /** The person's id in the current company (from `GET /ja`). */
   osoba: string | null;
+  /** The person's id in CDC (`GET /ja`); roles of tasks compare it. */
+  sub: string | null;
+  /** The person's CDC tasks (`mine=1`), all in one of the five states. */
   tasks: Task[];
+  /** Task mode of the current company; `null` before `GET /ja`. */
+  taskMode: Mode | null;
+  /**
+   * Why tasks are not shown (Polish): switching to CDC, CDC not on
+   * v2, CDC unreachable, a refused CDC address; else `null`.
+   */
+  tasksNote: string | null;
+  /** The person's companies (`GET /ja`); empty before it is loaded. */
+  companies: Membership[];
+  /** The active company (the stored choice); `''` while logged out. */
+  company: string;
+  /** Licence check result per company (`company.status`). */
+  licences: Record<string, Licence>;
+  /** The app does not know which company to work in: the person must choose one. */
+  chooseCompany: boolean;
+  /** Unread notifications in CDC (full count; the icon number). */
+  unread: number;
+  /** Unread notifications (first page); titles are data. */
+  notifications: CdcNotification[];
+  /** Task id → Claude session id recorded on this computer. */
+  threads: Record<string, string>;
+  /** Ids of tasks taken in this app run ("Biorę" here). */
+  takenHere: string[];
+  /** Task id → "Zapisany stan pracy: …" from CDC's context list. */
+  savedState: Record<string, string>;
+  /** Autosave indicator text, `null` when autosave is off. */
+  autosave: string | null;
+  /** The last autosave try failed (the indicator then ends with the error). */
+  autosaveFailed: boolean;
+  /** Newest saved work state of each task, newest first (CDC contexts). */
+  savedWork: SavedWork[];
   /** ISO time of the last successful poll, or `null`. */
   updatedAt: string | null;
   /** Work folder for Claude; `''` means setup is not finished. */
@@ -40,26 +78,45 @@ export interface InboxView {
 export interface Methods {
   'account.get': {
     params: Record<string, never>;
-    result: { email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string }[] };
+    result: {
+      email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
+      /** Per company: its file server (host) and its own local folder. */
+      files: { firma: string; server: string | null; folder: string | null; custom: boolean }[];
+    };
   };
   'config.setCompany': { params: { company: string }; result: { ok: true } };
+  /** Chooses the folder of a company's files (`path` null = back to the default under the work folder). */
+  'config.setFilesFolder': { params: { company: string; path: string | null }; result: { ok: true } };
+  /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
+  'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };
   'login.confirm': { params: { code: string }; result: { email: string } };
   'inbox.get': { params: Record<string, never>; result: InboxView };
   'inbox.refresh': { params: Record<string, never>; result: InboxView };
-  'inbox.take': { params: { id: string }; result: { status: 'TAKEN' } | { status: 'BUSY'; owner: string } };
-  'inbox.setState': { params: { id: string; state: UserSettableState; acceptor?: string }; result: { ok: true } };
+  /** "Biorę" (`take` with the version of the view). */
+  'inbox.take': { params: { id: string }; result: { ok: true } };
+  /** "Przekaż…" (`to` = a `sub`) or "Nie mogę" (`note` required). */
+  'task.release': { params: { id: string; note?: string; to?: string }; result: { ok: true } };
+  /** "Zmień kandydatów" (`sub`s). */
+  'task.setCandidates': { params: { id: string; candidates: string[] }; result: { ok: true } };
+  /** "Oddaj do akceptacji": the result once, then the state. */
+  'task.submit': { params: { id: string; result?: string; acceptor?: string }; result: { ok: true } };
+  /** "Zakończ sam". */
+  'task.finish': { params: { id: string }; result: { ok: true } };
   'task.accept': { params: { id: string }; result: { ok: true } };
+  /** "Do poprawy" (`reason` required). */
   'task.sendBack': { params: { id: string; reason: string }; result: { ok: true } };
+  'task.cancel': { params: { id: string; note?: string }; result: { ok: true } };
   'session.logout': { params: Record<string, never>; result: { ok: true } };
-  'task.openInClaude': { params: { id: string; newThread?: boolean }; result: { ok: true } };
-  'task.reject': { params: { id: string; reason: string }; result: { ok: true } };
-  'task.remove': { params: { id: string }; result: { ok: true } };
-  'task.handOver': { params: { id: string; person: string }; result: { ok: true } };
+  /** `title` names a new session (Claude is asked to do it in the prompt). */
+  'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string }; result: { ok: true } };
+  /** The person opened a task: its unread notifications become read. */
+  'task.opened': { params: { id: string }; result: { ok: true } };
+  /** Marks notifications read (ids from the view). */
+  'notifications.read': { params: { ids: string[] }; result: { ok: true } };
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
   'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
-  'people.list': { params: Record<string, never>; result: { people: { osoba: string; github?: string }[] } };
-  'review.request': { params: { repo: string; pr: number; reviewers: string[] }; result: { taskId: string } };
+  'people.list': { params: Record<string, never>; result: { people: Person[] } };
   'files.get': { params: Record<string, never>; result: FilesView };
   'files.refresh': { params: Record<string, never>; result: FilesView };
   /** `path` is local, or in `space` when given (`''`/trailing `/` = folder). */
@@ -80,6 +137,8 @@ export interface Methods {
   /** Locks a path in a space for a task (`folder` = a folder lock). */
   'files.lockFor': { params: { taskId: string; space: string; path: string; folder?: boolean }; result: { ok: true } };
   'files.requestRelease': { params: { space: string; path: string }; result: { ok: true } };
+  /** Opens the active company's folder (`<work folder>/Pliki/<company>`) in Finder. */
+  'files.revealRoot': { params: Record<string, never>; result: { ok: true } };
   /** Opens a folder of a selected space in Finder (`''` = its root). */
   'files.reveal': { params: { space: string; folder: string }; result: { ok: true } };
   /** Moves untracked local files (one `ws:` space) into a task's folder. */

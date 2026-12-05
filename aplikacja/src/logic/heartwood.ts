@@ -75,6 +75,8 @@ export interface HwStatus {
   skipped: HwSkipped[];
   untracked: HwUntracked[];
   issues: HwIssue[];
+  /** Why the daemon paused its sync (an access reason code), or `null` while it runs. */
+  paused: string | null;
 }
 
 /** One version of a file (`VersionRecord` of the Heartwood API). */
@@ -174,10 +176,11 @@ const MESSAGES: Readonly<Record<string, string>> = {
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze.',
   BAD_ROOT: 'Najpierw wybierz folder pracy w Ustawieniach.',
   ROOT_TOO_LONG: 'Ścieżka folderu pracy jest za długa dla plików Heartwood — wybierz krótszą.',
-  DISABLED: 'Pliki nie są jeszcze włączone w tej wersji CogniFly.',
+  DISABLED: 'Pliki tej firmy nie są jeszcze włączone.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   OUTSIDE: 'Można wybrać tylko pliki z folderu Heartwood.',
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',
+  NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.',
   OPEN_FAILED: 'Nie udało się pokazać folderu w Finderze.',
   TASK_NOT_LOCKABLE: 'Do tego zadania nie można teraz dołączyć plików.',
   NOT_COPY: 'To nie jest kopia konfliktu.',
@@ -202,7 +205,8 @@ export function parseStatus(v: unknown): HwStatus | null {
   const untracked = o.untracked === undefined ? [] : Array.isArray(o.untracked) ? rows(o.untracked, parseUntracked) : null;
   const issues = list(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
   if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues) return null;
-  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues };
+  const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
+  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, paused };
 }
 
 /**
@@ -495,10 +499,10 @@ export function filesView(info: HwInfo, status: HwStatus | null): FilesView {
  *
  * Call: `workIdFor('zad_0123456789ab')`.
  * Expects: a checked task id.
- * Output: `cognifly:<id>`.
+ * Output: `cdc:<id>` (the Heartwood work of a CDC task).
  */
 export function workIdFor(taskId: string): string {
-  return `cognifly:${taskId}`;
+  return `cdc:${taskId}`;
 }
 
 /**
@@ -628,16 +632,46 @@ export function checkReply(reply: HwReply): void {
 export const FILES_FOLDER = 'Pliki';
 
 /**
- * Sync root of Heartwood chosen by CogniFly.
+ * Sync root of Heartwood chosen by CogniFly, one per company.
  *
- * Call: `heartwoodRoot('/Users/m/Praca')`.
- * Expects: the work folder from the settings (`''` = not chosen).
- * Output: `<work folder>/Pliki` (trailing `/` dropped), or `''`
- * when no work folder is set yet.
+ * Call: `heartwoodRoot('/Users/m/Praca', 'pilot')`.
+ * Expects: the work folder from the settings (`''` = not chosen) and the
+ * company id (`''` = none yet).
+ * Output: `<work folder>/Pliki/<company>` (trailing `/` dropped), or `''`
+ * without a work folder or a company. Companies never share a root:
+ * the daemon keeps its state and the spaces of one company in it.
  */
-export function heartwoodRoot(workFolder: string): string {
+export function heartwoodRoot(workFolder: string, company: string): string {
   const base = workFolder.replace(/\/+$/, '');
-  return base ? `${base}/${FILES_FOLDER}` : '';
+  return base && company ? `${base}/${FILES_FOLDER}/${company}` : '';
+}
+
+/**
+ * Folder of a company's files on this computer.
+ *
+ * Call: `companyRoot(config.workFolder, 'pilot', config.filesFolders)`.
+ * Expects: the work folder (`''` = not chosen), the company id (`''` = none)
+ * and the folders the person chose per company.
+ * Output: the folder chosen for the company (trailing `/` dropped), else
+ * `heartwoodRoot` (`<work folder>/Pliki/<company>`); `''` without a company,
+ * or without a work folder when nothing was chosen for the company.
+ */
+export function companyRoot(workFolder: string, company: string, folders: Readonly<Record<string, string>>): string {
+  if (company === '') return '';
+  const own = Object.hasOwn(folders, company) ? folders[company]! : '';
+  return own !== '' ? own.replace(/(.)\/+$/, '$1') : heartwoodRoot(workFolder, company);
+}
+
+/**
+ * Tells whether a company's folder was chosen by the person.
+ *
+ * Call: `isCustomRoot(view.workFolder, view.company, view.files.info.root)`.
+ * Expects: the work folder, the company id and the folder in use.
+ * Output: true when the folder in use differs from the default
+ * (`heartwoodRoot`); false for no folder or no company.
+ */
+export function isCustomRoot(workFolder: string, company: string, root: string): boolean {
+  return root !== '' && company !== '' && root !== heartwoodRoot(workFolder, company);
 }
 
 /**
@@ -661,9 +695,6 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 /** Longest description part of a task folder name (code points). */
 const TASK_NAME_MAX = 60;
 
-/** Name folders reserved by the client for conflict copies. */
-const COPY_FOLDERS: readonly string[] = ['kopie konfliktów', '.heartwood-kopie'];
-
 /**
  * Folder name of a task inside `Zadania`.
  *
@@ -676,8 +707,8 @@ const COPY_FOLDERS: readonly string[] = ['kopie konfliktów', '.heartwood-kopie'
  * or ignored names), cut to 60 code points without a trailing space,
  * then ` (<id>)`; only `(<id>)` when nothing is left.
  */
-export function taskFolderName(task: { id: string; opis: string }): string {
-  const clean = task.opis.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
+export function taskFolderName(task: { id: string; title: string }): string {
+  const clean = task.title.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
   const flat = clean.replace(/\s+/g, ' ').replace(/^[\s.~$-]+/, '').replace(/[\s-]+$/, '');
   const head = cutName(escapeReserved(cutName(flat)));
   return head ? `${head} (${task.id})` : `(${task.id})`;
@@ -726,19 +757,21 @@ export function existingTaskFolder(level: HwBrowse, taskId: string): string | nu
 }
 
 /**
- * Checks a conflict copy path before it is revealed or resolved.
+ * The conflict copies the daemon reported.
  *
- * Call: `isConflictCopy(path, root)`.
- * Expects: any string; the Heartwood root.
- * Output: true for a path under the root (`isUnderRoot`) with a
- * `Kopie konfliktów` (case-insensitive, NFC) or `.heartwood-kopie`
- * folder above its last segment.
+ * Call: `conflictCopyPaths(status)`.
+ * Expects: the last `status` of the daemon or `null`.
+ * Output: the absolute paths of the newest copy and of every copy of each
+ * conflict, as the daemon gave them; nothing else counts as a conflict
+ * copy (the app has no rule of its own for their names or folders).
  */
-export function isConflictCopy(path: string, root: string): boolean {
-  if (!isUnderRoot(path, root)) return false;
-  const base = root.replace(/\/+$/, '');
-  const folders = path.slice(base.length + 1).split('/').slice(0, -1);
-  return folders.some((f) => COPY_FOLDERS.includes(f.normalize('NFC').toLocaleLowerCase('und')));
+export function conflictCopyPaths(status: HwStatus | null): Set<string> {
+  const paths = new Set<string>();
+  for (const c of status?.conflicts ?? []) {
+    if (c.copyPath !== '') paths.add(c.copyPath);
+    for (const k of c.copies) paths.add(k.copyPath);
+  }
+  return paths;
 }
 
 /** The `adopt` answer the windows get. */

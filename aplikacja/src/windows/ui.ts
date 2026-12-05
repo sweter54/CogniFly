@@ -3,10 +3,11 @@
 // Text from the network is always set via `textContent`.
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { licenceMessage } from '../logic/access.js';
-import { fileErrorText } from '../logic/files-view.js';
+import { ACTION_ICONS, type IconName } from '../logic/action-icons.js';
+import { fileErrorText, splitLabel } from '../logic/files-view.js';
 import { onRender, requestHighlight, type Highlight } from '../logic/highlight.js';
 import { rpcClient, RpcError } from '../logic/rpc.js';
-import { shortPath } from '../logic/text.js';
+import { NAME_CHARS, shortName, shortPath } from '../logic/text.js';
 import type { Method, Methods } from './protocol.js';
 import { currentLabel, tauriBus } from './tauri-bus.js';
 
@@ -33,6 +34,7 @@ const MESSAGES: Record<string, string> = {
   WRONG_CODE: 'Kod jest nieprawidłowy. Użyj kodu z najnowszego maila.',
   CODE_EXPIRED: 'Kod wygasł. Kliknij „Wyślij nowy kod”.',
   SESSION_EXPIRED: 'Logowanie wygasło (kod jest ważny ok. 3 minuty). Kliknij „Wyślij nowy kod”.',
+  BAD_TITLE: 'Tytuł sesji jest nieprawidłowy.',
   NO_PENDING_LOGIN: 'Najpierw wyślij kod na e-mail.',
   UNEXPECTED_CHALLENGE: 'Logowanie nie powiodło się. Spróbuj ponownie od wpisania adresu e-mail.',
   NO_ACCOUNT: 'Ten adres nie ma aktywnego konta w CogniFly. Sprawdź adres albo poproś administratora firmy o dodanie Cię.',
@@ -70,10 +72,13 @@ const MESSAGES: Record<string, string> = {
  *
  * Call: `messageFor(e)` in catch blocks.
  * Expects: anything thrown by `call`.
- * Output: a user-facing sentence; unknown codes get a generic text
- * with the code (codes never contain user data).
+ * Output: the Polish text sent with a refusal (CDC refusals carry the
+ * shared dictionary text, `komunikat`); else a user-facing sentence
+ * for the code; unknown codes get a generic text with the code
+ * (codes never contain user data).
  */
 export function messageFor(e: unknown): string {
+  if (e instanceof RpcError && e.detail) return e.detail;
   const code = e instanceof RpcError ? e.code : 'UNEXPECTED';
   return MESSAGES[code] ?? `Coś poszło nie tak (${code}).`;
 }
@@ -169,9 +174,10 @@ const primed = new WeakMap<HTMLButtonElement, { label: string; timer: ReturnType
  * Output: none; the label comes back after 5 s.
  */
 export function prime(button: HTMLButtonElement, question: string): void {
-  const label = primed.get(button)?.label ?? button.textContent ?? '';
+  const node = labelNode(button);
+  const label = primed.get(button)?.label ?? node.textContent ?? '';
   clearTimeout(primed.get(button)?.timer);
-  button.textContent = question;
+  node.textContent = question;
   primed.set(button, { label, timer: setTimeout(() => takePrimed(button), 5_000) });
 }
 
@@ -188,8 +194,18 @@ export function takePrimed(button: HTMLButtonElement): boolean {
   if (!p) return false;
   clearTimeout(p.timer);
   primed.delete(button);
-  button.textContent = p.label;
+  labelNode(button).textContent = p.label;
   return true;
+}
+
+/**
+ * The element that holds a button's text: its `.label` child when it has
+ * an icon, else the button itself.
+ *
+ * Call: `labelNode(button)`. Output: the element.
+ */
+function labelNode(button: HTMLButtonElement): HTMLElement {
+  return button.querySelector<HTMLElement>('.label') ?? button;
 }
 
 /**
@@ -224,6 +240,28 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, 
   return node;
 }
 
+/**
+ * Builds a line icon.
+ *
+ * Call: `icon('przekaz')`.
+ * Expects: a name of `ACTION_ICONS`.
+ * Output: an `<svg>` of 24x24 paths drawn with `currentColor`
+ * (hidden from screen readers; the button carries the name).
+ */
+export function icon(name: IconName): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'icon-svg');
+  for (const d of ACTION_ICONS[name]) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
 /** Longest path put into the page; CSS cuts it further to fit. */
 export const PATH_CHARS = 80;
 /** Left-to-right mark: keeps a path's order in a `.path` (rtl) box. */
@@ -255,6 +293,70 @@ export function pathEl<K extends keyof HTMLElementTagNameMap>(tag: K, path: stri
   const node = el(tag, '', cls);
   setPath(node, path);
   return node;
+}
+
+/**
+ * Builds the cell that names a file: the name first, its folder below.
+ *
+ * Call: `fileCell('w1/Oferty/umowa.docx')`.
+ * Expects: a file label (data from the daemon: shown via `textContent`).
+ * Output: `<span class="file">` with the name (cut in the middle past 50
+ * characters, the extension kept), the
+ * folder and a note such as "cały folder" in a muted line; the full
+ * label is the tooltip.
+ */
+export function fileCell(label: string): HTMLSpanElement {
+  const { name, dir, note } = splitLabel(label);
+  const cell = el('span', '', 'file');
+  cell.title = label;
+  cell.append(el('strong', shortName(name, NAME_CHARS), 'file-name'));
+  const where = [dir, note].filter((t) => t !== '').join(' · ');
+  if (where) cell.append(el('span', where, 'file-dir'));
+  return cell;
+}
+
+/**
+ * Builds the toggle of a folder or space in a file tree.
+ *
+ * Call: `treeToggle('Oferty/', isClosed, () => flip())`.
+ * Expects: the name to show (already shortened) and whether the node is closed.
+ * Output: a button with a ▸/▾ caret and the name; `aria-expanded` says whether
+ * it is open.
+ */
+export function treeToggle(name: string, isClosed: boolean, onClick: () => void): HTMLButtonElement {
+  const toggle = el('button', '', 'node-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(!isClosed));
+  toggle.append(el('span', isClosed ? '▸' : '▾', 'caret'), el('strong', name, 'file-name'));
+  toggle.addEventListener('click', onClick);
+  return toggle;
+}
+
+/**
+ * Builds one row of a file list in the shared layout.
+ *
+ * Call: `fileRow(fileCell(label), ['2 kopie', 'michal · wczoraj'], [downloadButton])`.
+ * Expects: the node that names the item, muted facts (text or nodes)
+ * for the line below it, the action buttons, and optional extra
+ * nodes that take the full width (a version list).
+ * Output: the `<li class="file-row">`: the name at the left, the actions
+ * in one group at the right of the first line, the facts below.
+ */
+export function fileRow(name: Node, meta: (Node | string)[] = [], actions: Node[] = [], extra: Node[] = []): HTMLLIElement {
+  const li = row(name);
+  li.className = 'file-row';
+  if (actions.length) {
+    const group = el('span', '', 'row-actions');
+    group.append(...actions);
+    li.append(group);
+  }
+  if (meta.length) {
+    const facts = el('span', '', 'file-meta');
+    facts.append(...meta.map((m) => (typeof m === 'string' ? el('span', m) : m)));
+    li.append(facts);
+  }
+  li.append(...extra);
+  return li;
 }
 
 /**

@@ -30,7 +30,7 @@ const odp = (o: Partial<WorkFilesResponse> = {}): WorkFilesResponse => ({
 });
 const klient = (r: WorkFilesResponse) =>
   ({ getWorkFiles: vi.fn(async () => r) }) as unknown as IntClient & { getWorkFiles: ReturnType<typeof vi.fn> };
-const kto = (osoba: string, firma = 'f1') => ({ sub: `sub-${osoba}`, firma, osoba });
+const kto = (osoba: string, firma = 'f1') => ({ sub: `sub-${osoba}`, firma, osoba, token: `tok-${osoba}` });
 
 describe('GET /zadania/{id}/pliki', () => {
   test('maps subs to person ids and reads the right work', async () => {
@@ -39,7 +39,7 @@ describe('GET /zadania/{id}/pliki', () => {
       versions: [ver('ws:w', 'sub-bartek', 7), ver('ws:w', 'sub-nieznany', 8)],
     }));
     const r = await pliki(kto('ania'), id, c);
-    expect(c.getWorkFiles).toHaveBeenCalledWith('f1', `cognifly:${id}`);
+    expect(c.getWorkFiles).toHaveBeenCalledWith('f1', `cognifly:${id}`, { signal: expect.any(AbortSignal) });
     expect(r.body).toEqual({
       zadanie: id, pisze: 'ania', zamkniete: false,
       blokady: [{ przestrzen: 'ws:w', sciezka: 'a.txt', folder: false, kto: 'ania', kiedy: '2026-01-01T00:00:00Z' }],
