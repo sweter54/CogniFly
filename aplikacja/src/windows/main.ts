@@ -14,7 +14,7 @@ import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type C
 import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
-import { byId, connect, messageFor, setStatus } from './ui.js';
+import { byId, connect, icon, messageFor, setStatus } from './ui.js';
 
 const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
 
@@ -135,7 +135,9 @@ async function main(): Promise<void> {
     for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
     byId<HTMLButtonElement>('company-refresh').disabled = checking;
-    byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';
+    const label = checking ? 'Sprawdzam…' : 'Odśwież';
+    byId('company-refresh').title = label;
+    byId('company-refresh').setAttribute('aria-label', label);
   }
 
   /**
@@ -229,6 +231,7 @@ async function main(): Promise<void> {
     if (current === 'inbox') inbox.refresh();
   });
   for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.addEventListener('click', () => go('inbox'));
+  byId('company-refresh').append(icon('odswiez'));
   byId('company-refresh').addEventListener('click', () => checkCompanies(true));
   byId('nolink-retry').addEventListener('click', () => {
     checkCompanies(true);

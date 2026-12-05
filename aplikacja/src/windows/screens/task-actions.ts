@@ -10,7 +10,7 @@ import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../..
 import { type IconName } from '../../logic/action-icons.js';
 import { cleanSessionTitle } from '../../logic/claude-link.js';
 import { RpcError } from '../../logic/rpc.js';
-import { armed, button, byId, el, icon, messageFor, setStatus, type Call } from '../ui.js';
+import { armed, button, byId, el, icon, messageFor, type Call } from '../ui.js';
 
 /** Outcome message of a user action. */
 export type Outcome = { text: string; kind: 'ok' | 'error' };

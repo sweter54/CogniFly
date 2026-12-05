@@ -1112,65 +1112,16 @@ describe('Controller', () => {
       expect(hw.calls).toEqual([]);
     });
 
-    it('files.tree passes space and folder and returns the parsed level', async () => {
+    it('download works with a space path and refuses bad paths before the daemon', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      const entry = { path: 'Oferty/a.docx', localPath: null, folder: false, state: 'free' };
-      hw.reply = (req) => (req.cmd === 'files' ? { ok: true, space: 'ws:w1', folder: 'Oferty', selected: false, entries: [entry, 7] } : STATUS_REPLY);
-      const h = c.handlers();
-      expect(await h['files.tree']!({ space: 'ws:w1', folder: 'Oferty' })).toEqual({ space: 'ws:w1', folder: 'Oferty', selected: false, entries: [entry] });
-      await h['files.tree']!({ space: 'ws:w1' });
-      expect(daemonCalls(hw)).toEqual([{ cmd: 'files', space: 'ws:w1', folder: 'Oferty' }, { cmd: 'files', space: 'ws:w1' }]);
-      hw.calls = [];
-      await expect(h['files.tree']!({ space: 'ws:w1', folder: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.tree']!({ space: 'x'.repeat(201) })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      expect(daemonCalls(hw)).toEqual([]);
-      hw.reply = () => ({ ok: true, space: 'ws:w1' });
-      await expect(h['files.tree']!({ space: 'ws:w1' })).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
-    });
-
-    it('files.lockFor checks the task id and path before locking with space and work id', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      await c.start();
+      hw.reply = (req) => (req.cmd === 'download' ? { ok: true, copy: '/Users/m/Downloads/a.docx' } : { ok: true });
       hw.calls = [];
       const h = c.handlers();
-      await expect(h['files.lockFor']!({ taskId: 'x', space: 'ws:w1', path: 'a.docx' })).rejects.toMatchObject({ code: 'BAD_TASK_ID' });
-      await expect(h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: '../a.docx' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: 'a/../b' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      expect(daemonCalls(hw)).toEqual([]);
-      expect(await h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: 'Oferty/a.docx' })).toEqual({ ok: true });
-      expect(await h['files.lockFor']!({ taskId: lockId, space: 'ws:w1', path: 'Oferty', folder: true })).toEqual({ ok: true });
-      expect(daemonCalls(hw)).toEqual([
-        { cmd: 'lock', space: 'ws:w1', workId: `cdc:${lockId}`, paths: ['Oferty/a.docx'] },
-        { cmd: 'lock', space: 'ws:w1', workId: `cdc:${lockId}`, paths: ['Oferty'], folder: true },
-      ]);
-    });
-
-    it('request release, history and download work with a space path', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      await c.start();
-      hw.reply = (req) => {
-        if (req.cmd === 'history') return { ok: true, versions: [] };
-        if (req.cmd === 'download') return { ok: true, copy: '/Users/m/Downloads/a.docx' };
-        return { ok: true };
-      };
-      hw.calls = [];
-      const h = c.handlers();
-      expect(await h['files.requestRelease']!({ space: 'ws:w1', path: 'a.docx' })).toEqual({ ok: true });
-      expect(await h['files.history']!({ space: 'ws:w1', path: 'Oferty/' })).toEqual({ versions: [], path: 'Oferty/' });
-      expect(await h['files.history']!({ space: 'ws:w1', path: '' })).toEqual({ versions: [], path: '' });
       expect(await h['files.download']!({ space: 'ws:w1', path: 'a.docx', version: 2 })).toEqual({ copy: '/Users/m/Downloads/a.docx' });
-      expect(daemonCalls(hw)).toEqual([
-        { cmd: 'request-release', space: 'ws:w1', path: 'a.docx' },
-        { cmd: 'history', space: 'ws:w1', path: 'Oferty/' },
-        { cmd: 'history', space: 'ws:w1', path: '' },
-        { cmd: 'download', space: 'ws:w1', path: 'a.docx', version: 2 },
-      ]);
+      expect(daemonCalls(hw)).toEqual([{ cmd: 'download', space: 'ws:w1', path: 'a.docx', version: 2 }]);
       hw.calls = [];
-      await expect(h['files.requestRelease']!({ space: 'ws:w1', path: 'a/' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       await expect(h['files.download']!({ space: 'ws:w1', path: 'a/', version: 2 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.history']!({ space: 'ws:w1', path: '../' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.history']!({ space: 'ws:w1', path: `${ROOT}/pilot/w1/a.docx` })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       expect(daemonCalls(hw)).toEqual([]);
     });
 
@@ -1178,26 +1129,18 @@ describe('Controller', () => {
       const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       (ports.heartwood.call as ReturnType<typeof vi.fn>).mockRejectedValueOnce('NOT_RUNNING');
-      await expect(c.handlers()['files.history']!({ path: `${ROOT}/pilot/w1/a.docx` })).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+      await expect(c.handlers()['files.download']!({ path: `${ROOT}/pilot/w1/a.docx`, version: 1 })).rejects.toMatchObject({ code: 'NOT_RUNNING' });
     });
 
-    it('history, download and restore pass checked params to the daemon', async () => {
+    it('download passes checked params to the daemon', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       const path = `${ROOT}/pilot/w1/a.docx`;
-      const version = { seq: 3, versionId: 'v3', sha256: 'ab', size: 1, author: 'ania', at: '2026-11-19T10:00:00Z', kind: 'put' };
-      hw.reply = (req) => {
-        if (req.cmd === 'history') return { ok: true, space: 'ws:w1', path: 'a.docx', versions: [version] };
-        if (req.cmd === 'download') return { ok: true, copy: `${ROOT}/pilot/w1/a (v3).docx` };
-        return { ok: true };
-      };
+      hw.reply = (req) => (req.cmd === 'download' ? { ok: true, copy: `${ROOT}/pilot/w1/a (v3).docx` } : { ok: true });
       const h = c.handlers();
-      expect(await h['files.history']!({ path })).toEqual({ versions: [version], path });
       expect(await h['files.download']!({ path, version: 3 })).toEqual({ copy: `${ROOT}/pilot/w1/a (v3).docx` });
-      expect(await h['files.restore']!({ path, version: 3 })).toEqual({ ok: true });
-      expect(hw.calls).toContainEqual({ cmd: 'restore', path, version: 3 });
       await expect(h['files.download']!({ path, version: -1 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.history']!({ path: '/etc/passwd' })).rejects.toMatchObject({ code: 'OUTSIDE' });
+      await expect(h['files.download']!({ path: '/etc/passwd', version: 1 })).rejects.toMatchObject({ code: 'OUTSIDE' });
     });
 
     it('select and unselect pass space, topics and confirmation', async () => {
@@ -1209,14 +1152,6 @@ describe('Controller', () => {
       expect(hw.calls).toContainEqual({ cmd: 'select', space: 'w1', topics: ['umowy'] });
       expect(hw.calls).toContainEqual({ cmd: 'unselect', space: 'w1', yes: true });
       await expect(h['files.select']!({ space: '' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-    });
-
-    it('pickPath returns a picked file under root, null on cancel', async () => {
-      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      await c.start();
-      expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: null });
-      hw.picked = [`${ROOT}/pilot/w1/a.docx`];
-      expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: `${ROOT}/pilot/w1/a.docx` });
     });
 
     it('a daemon refusal reaches the window with its code and Polish text', async () => {
@@ -1266,44 +1201,6 @@ describe('Controller', () => {
       hw.startError = null;
       await c.poll();
       expect(c.current().files.counts.conflicts).toBe(2); // retried at the next poll
-    });
-
-    it('files.reveal opens the local folder of a selected space under the root', async () => {
-      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
-      hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
-      await c.start();
-      const h = c.handlers();
-      expect(await h['files.reveal']!({ space: 'ws:w1', folder: '' })).toEqual({ ok: true });
-      await h['files.reveal']!({ space: 'ws:w1', folder: 'Oferty/2026/' });
-      expect(ports.revealFolder).toHaveBeenNthCalledWith(1, `${ROOT}/pilot/w1`);
-      expect(ports.revealFolder).toHaveBeenNthCalledWith(2, `${ROOT}/pilot/w1/Oferty/2026`);
-      await h['files.reveal']!({ space: 'ws:w1', folder: 'Narzedzia/Evil.app' });
-      expect(ports.revealFolder).toHaveBeenLastCalledWith(`${ROOT}/pilot/w1/Narzedzia/Evil.app`);
-      expect(ports.openUrl).not.toHaveBeenCalled();
-    });
-
-    it('files.reveal refuses bad folders, unselected spaces and paths outside the root', async () => {
-      const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'ws:x', folder: '/tmp/x', lastSeq: 1, serverSeq: 1, unsent: 0 }];
-      hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
-      await c.start();
-      const h = c.handlers();
-      await expect(h['files.reveal']!({ space: 'ws:w1', folder: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.reveal']!({ space: 'ws:w1', folder: 7 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.reveal']!({ space: 'ws:w2', folder: '' })).rejects.toMatchObject({ code: 'NOT_LOCAL' });
-      await expect(h['files.reveal']!({ space: 'ws:x', folder: '' })).rejects.toMatchObject({ code: 'OUTSIDE' });
-      expect(ports.revealFolder).not.toHaveBeenCalled();
-      vi.mocked(ports.revealFolder).mockRejectedValueOnce('Not allowed to open path');
-      await expect(h['files.reveal']!({ space: 'ws:w1', folder: '' })).rejects.toMatchObject({ code: 'OPEN_FAILED' });
-    });
-
-    it('files.reveal passes on the daemon error instead of NOT_LOCAL', async () => {
-      const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      await c.start();
-      (ports.heartwood.call as ReturnType<typeof vi.fn>).mockRejectedValueOnce('TIMEOUT');
-      await expect(c.handlers()['files.reveal']!({ space: 'ws:w1', folder: '' })).rejects.toMatchObject({ code: 'TIMEOUT' });
-      expect(ports.revealFolder).not.toHaveBeenCalled();
     });
 
     describe('adopt, resolve and conflict copies', () => {

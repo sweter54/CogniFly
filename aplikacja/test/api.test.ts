@@ -6,7 +6,6 @@ import { SessionManager } from '../src/logic/session.js';
 import { header, memoryVault, scriptedFetch, type Scripted } from './helpers.js';
 
 const NOW = 5_000_000;
-const ID = 'zad_0123456789ab';
 
 function setup(script: Scripted[]) {
   const vault = memoryVault(JSON.stringify({ accessToken: 'A1', refreshToken: 'R1', expiresAt: NOW + 3_600_000, email: 'a@b.pl', clientId: DEFAULT_CONFIG.clientId }));

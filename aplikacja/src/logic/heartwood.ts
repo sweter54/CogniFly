@@ -12,7 +12,7 @@ export interface HwInfo { state: HwState; root: string; restarts: number; lastEr
 
 /** Commands the Rust side lets through to the daemon. */
 export type HwCommand =
-  | 'status' | 'lock' | 'release' | 'request-release' | 'history' | 'download' | 'restore' | 'select' | 'unselect'
+  | 'status' | 'lock' | 'release' | 'download' | 'select' | 'unselect'
   | 'files' | 'work-files' | 'adopt' | 'resolve';
 
 /** One local API request line. */
@@ -268,33 +268,6 @@ function parseSpace(v: unknown): HwSpace | null {
   if (!t || !o || !isCount(o.lastSeq) || !isCount(o.unsent)) return null;
   if (o.serverSeq !== null && !isCount(o.serverSeq)) return null;
   return { space: t.space!, folder: t.folder!, lastSeq: o.lastSeq, serverSeq: o.serverSeq, unsent: o.unsent };
-}
-
-/**
- * Reads the versions of a `history` reply.
- *
- * Call: `parseVersions(reply.versions)`.
- * Expects: anything.
- * Output: well-formed `VersionRecord`s only (others are dropped).
- */
-export function parseVersions(v: unknown): HwVersion[] {
-  return Array.isArray(v) ? rows(v, parseVersion) : [];
-}
-
-/**
- * Reads one version record.
- *
- * Call: `parseVersion(item)`.
- * Expects: anything.
- * Output: the record, or `null` when malformed.
- */
-function parseVersion(v: unknown): HwVersion | null {
-  const t = texts(v, ['versionId', 'sha256', 'author', 'at', 'kind'], ['workId', 'fromPath']);
-  const o = record(v);
-  if (!t || !o || !VERSION_KINDS.includes(t.kind!) || !isCount(o.seq) || !isCount(o.size)) return null;
-  if (o.fromSeq !== undefined && o.fromSeq !== null && !isCount(o.fromSeq)) return null;
-  const from = isCount(o.fromSeq) ? { fromSeq: o.fromSeq } : {};
-  return { ...t, seq: o.seq, size: o.size, ...from } as HwVersion;
 }
 
 /**

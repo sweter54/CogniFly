@@ -21,7 +21,7 @@ import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } f
 import { canLockFiles } from './files-view.js';
 import {
   checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
-  conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
+  conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
 import type { FetchFn } from './http.js';
@@ -353,19 +353,10 @@ export class Controller {
     return {
       'files.get': async () => this.view.files,
       'files.refresh': () => this.refreshFiles(this.session.epoch()),
-      'files.history': async (p) => {
-        const target = await this.fileTarget(p, true);
-        const r = await this.fileAction({ cmd: 'history', ...target });
-        return { versions: parseVersions(r.versions), path: target.path };
-      },
       'files.download': async (p) => {
         const r = await this.fileAction({ cmd: 'download', ...(await this.fileTarget(p)), version: versionParam(p) });
         if (typeof r.copy !== 'string') throw new AppError('BAD_RESPONSE');
         return { copy: r.copy };
-      },
-      'files.restore': async (p) => {
-        await this.fileAction({ cmd: 'restore', path: await this.underRoot(text(p, 'path')), version: versionParam(p) });
-        return { ok: true };
       },
       'files.select': async (p) => {
         await this.fileAction({ cmd: 'select', ...scopeParams(p) });
@@ -375,21 +366,7 @@ export class Controller {
         await this.fileAction({ cmd: 'unselect', ...scopeParams(p), yes: field(p, 'yes') === true });
         return { ok: true };
       },
-      'files.pickPath': () => this.pickPath(),
-      'files.tree': async (p) => this.tree(treeParams(p)),
-      'files.lockFor': async (p) => {
-        const workId = workIdFor(taskIdParam(p, 'taskId'));
-        const folder = field(p, 'folder') === true ? { folder: true } : {};
-        const { space, path } = spacePathParams(p);
-        await this.fileAction({ cmd: 'lock', space, workId, paths: [path], ...folder });
-        return { ok: true };
-      },
-      'files.requestRelease': async (p) => {
-        await this.fileAction({ cmd: 'request-release', ...spacePathParams(p) });
-        return { ok: true };
-      },
       'files.revealRoot': async () => this.revealRoot(),
-      'files.reveal': async (p) => this.reveal(treeParams(p)),
       'files.adopt': async (p) => this.adopt(taskIdParam(p, 'taskId'), field(p, 'paths')),
       'files.resolve': async (p) => {
         await this.fileAction({ cmd: 'resolve', ...(await this.resolveTarget(p)) });
@@ -1104,33 +1081,6 @@ export class Controller {
   }
 
   /**
-   * Shows a folder of a selected space in Finder.
-   *
-   * Call: rpc `files.reveal`.
-   * Expects: params checked by `treeParams` (`folder` in the space,
-   * `''` or missing = the space root).
-   * Output: `{ ok: true }`; the space's local folder comes from a
-   * fresh status, never from the window; Finder only shows it
-   * (a bundle folder like `X.app` is not launched).
-   * Throws: the daemon's code (`TIMEOUT`, `NOT_RUNNING`) when it
-   * cannot be asked, `NOT_LOCAL` for a space not on this computer,
-   * `OUTSIDE` for a folder outside the Heartwood root,
-   * `OPEN_FAILED` when the OS (or the opener scope) refuses.
-   */
-  private async reveal(params: { space: string; folder?: string }): Promise<{ ok: true }> {
-    const status = parseStatus(await this.hwCall({ cmd: 'status' }));
-    const base = status?.spaces.find((s) => s.space === params.space)?.folder;
-    if (!base) throw new AppError('NOT_LOCAL');
-    const sub = (params.folder ?? '').replace(/\/$/, '');
-    const path = sub ? `${base}/${sub}` : base;
-    if (!isUnderRoot(path, await this.filesRoot())) throw new AppError('OUTSIDE');
-    await this.ports.revealFolder(path).catch(() => {
-      throw new AppError('OPEN_FAILED');
-    });
-    return { ok: true };
-  }
-
-  /**
    * Moves untracked files into a task's folder (`adopt`).
    *
    * Call: rpc `files.adopt`.
@@ -1340,17 +1290,6 @@ export class Controller {
     const paths = await this.ports.heartwood.pickFiles(root);
     if (!paths.every((p) => isUnderRoot(p, root))) throw new AppError('OUTSIDE');
     return { root, paths };
-  }
-
-  /**
-   * Picks one file for its history.
-   *
-   * Call: rpc `files.pickPath`.
-   * Expects: nothing.
-   * Output: `{ path }` of the first picked file, `null` if cancelled.
-   */
-  private async pickPath(): Promise<{ path: string | null }> {
-    return { path: (await this.pickUnderRoot()).paths[0] ?? null };
   }
 
   /**
@@ -2056,23 +1995,6 @@ function spacePathParams(params: unknown, folderOk = false): { space: string; pa
   const path = field(params, 'path');
   if (!isName(space) || typeof path !== 'string' || !isSpacePath(path, folderOk)) throw new AppError('BAD_REQUEST');
   return { space, path };
-}
-
-/**
- * Reads the params of `files.tree`.
- *
- * Call: `treeParams(params)`.
- * Expects: anything as params.
- * Output: `{ space }` plus `folder` when given (`''` = root).
- * Throws: `AppError('BAD_REQUEST')` for a bad space or folder.
- */
-function treeParams(params: unknown): { space: string; folder?: string } {
-  const space = text(params, 'space');
-  const folder = field(params, 'folder');
-  if (!isName(space)) throw new AppError('BAD_REQUEST');
-  if (folder === undefined) return { space };
-  if (typeof folder !== 'string' || !isSpacePath(folder, true)) throw new AppError('BAD_REQUEST');
-  return { space, folder };
 }
 
 /**
