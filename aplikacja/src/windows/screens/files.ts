@@ -1,7 +1,7 @@
-// "Pliki" screen: a status strip, what needs attention (conflicts, files
-// outside a task, rejected names) and the browser of the company's files on
-// the server with the version history of one file. Paths, names and reasons
-// come from the daemon: they are data and go into the page via textContent only.
+// "Pliki" screen: a status strip (is it working, where the company's folder
+// is) and what needs attention (conflicts, files outside a task, rejected
+// names). Paths, names and reasons come from the daemon: they are data and go
+// into the page via textContent only.
 import {
   adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, versionLine, type ConflictRow, type FilesModel, type TaskRef,
   type UntrackedRow,
@@ -14,7 +14,6 @@ import {
   armed, button, byId, DAEMON_WAIT_MS, el, fileCell, fileRow, flasher, row, runFileAction, setPath, setStatus,
   type Call, type Said,
 } from '../ui.js';
-import { mountTree } from './files-tree.js';
 
 /** Handle returned by `mountFiles`. */
 export interface FilesScreen {
@@ -27,9 +26,6 @@ export interface FilesScreen {
   /** Scrolls to a conflict (`conflictKey`) and makes it flash. */
   highlight(key: string): void;
 }
-
-/** Where a history points: a local path or a path in a space. */
-type HistoryTarget = { path: string; space?: string };
 
 /** What the rows of the lists need besides their data. */
 interface ListContext {
@@ -223,68 +219,8 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
   fillList('files-skipped', null, model.skipped.map(skippedRow));
   const count = model.untracked.length + model.conflicts.length + model.skipped.length;
   byId('files-attention').hidden = count === 0;
+  byId('files-ok').hidden = count !== 0;
   byId('attention-title').textContent = count ? `Wymaga uwagi (${count})` : 'Wymaga uwagi';
-}
-
-/**
- * Row of one version with "Pobierz kopię" and "Przywróć".
- *
- * Call: `versionRow(call, target, version, reload)`.
- * Expects: the file; `reload` shows the history again.
- * Output: the `<li>`; "Przywróć" (asks twice, needs a file lock)
- * only for a local path: the daemon restores local files only.
- */
-function versionRow(call: Call, target: HistoryTarget, v: HwVersion, reload: () => Promise<void>): HTMLLIElement {
-  const download = button('Pobierz kopię', 'secondary');
-  download.addEventListener('click', () => void runFileAction(download, async () => {
-    const { copy } = await call('files.download', { ...target, version: v.seq }, DAEMON_WAIT_MS);
-    return { text: `Zapisano kopię: ${copy}`, kind: 'ok' };
-  }));
-  const li = row(el('span', versionLine(v)), download);
-  if (target.space !== undefined) return li;
-  const restore = button('Przywróć', 'secondary');
-  armed(restore, `Przywrócić wersję ${v.seq}? Potrzebna blokada pliku.`, () => runFileAction(restore, async () => {
-    await call('files.restore', { path: target.path, version: v.seq }, DAEMON_WAIT_MS);
-    void reload();
-    return { text: `Przywrócono wersję ${v.seq}.`, kind: 'ok' };
-  }));
-  li.append(restore);
-  return li;
-}
-
-/**
- * Loads and draws the history of one file, and shows its panel.
- *
- * Call: `await showHistory(call, { path })` or
- * `showHistory(call, { space, path })`.
- * Expects: a path under the Heartwood root, or a path in a space.
- * Output: none; the panel opens under the browser with the newest version
- * first; the title names the file (shortened, in full as the tooltip).
- * Throws: `RpcError` from `files.history`.
- */
-async function showHistory(call: Call, target: HistoryTarget): Promise<void> {
-  const { versions } = await call('files.history', target);
-  const reload = () => showHistory(call, target).catch((e) => setStatus(fileErrorText(e), 'error'));
-  const name = target.space === undefined ? target.path : `${target.space}: ${target.path}`;
-  const title = byId('history-title');
-  title.textContent = `Historia: ${shortName(target.path.split('/').pop() || target.path, NAME_CHARS)}`;
-  title.title = name;
-  byId('history-path').replaceChildren(el('span', name, 'muted'), ...(versions.length ? [] : [el('span', ' — brak wersji.')]));
-  const newest = [...versions].sort((a, b) => b.seq - a.seq);
-  byId('files-versions').replaceChildren(...newest.map((v) => versionRow(call, target, v, reload)));
-  byId('history').hidden = false;
-  byId('history').scrollIntoView({ block: 'nearest' });
-}
-
-/**
- * Closes the history panel.
- * Call: `closeHistory()`. Expects: main.html files markup.
- * Output: none; the panel is hidden and emptied.
- */
-function closeHistory(): void {
-  byId('history').hidden = true;
-  byId('files-versions').replaceChildren();
-  byId('history-path').replaceChildren();
 }
 
 /**
@@ -298,7 +234,6 @@ export function mountFiles(call: Call): FilesScreen {
   let drawn = '';
   let timer: ReturnType<typeof setInterval> | undefined;
   let view: InboxView | null = null;
-  let company: string | null = null;
   const ctx: ListContext = {
     call,
     tasks: () => (view ? lockableTasks(view.tasks, view.sub, view.files.info.state) : []),
@@ -309,9 +244,6 @@ export function mountFiles(call: Call): FilesScreen {
     },
   };
   const flash = flasher(conflictElement, '#files-conflicts li.flash');
-  const tree = mountTree(call, (space, path) => {
-    showHistory(call, { space, path }).catch((e) => setStatus(fileErrorText(e), 'error'));
-  });
 
   /**
    * Draws the files part when its model changed (keeps open
@@ -338,10 +270,7 @@ export function mountFiles(call: Call): FilesScreen {
   function render(next: InboxView): void {
     view = next;
     byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
-    if (company !== null && company !== next.company) closeHistory();
-    company = next.company;
     renderFiles(next.files);
-    tree.render(next);
   }
 
   /**
@@ -356,15 +285,12 @@ export function mountFiles(call: Call): FilesScreen {
     if (!manual && document.hidden) return;
     call('files.refresh', {}).then((files) => {
       renderFiles(files);
-      tree.setFiles(files);
     }).catch((e) => {
       if (manual) setStatus(fileErrorText(e), 'error');
     });
-    tree.reload(manual);
   }
 
   byId('files-refresh').addEventListener('click', () => refresh(true));
-  byId('history-close').addEventListener('click', closeHistory);
   byId('files-reveal-root').addEventListener('click', () => {
     call('files.revealRoot', {}).catch((e) => setStatus(fileErrorText(e), 'error'));
   });
@@ -372,7 +298,6 @@ export function mountFiles(call: Call): FilesScreen {
     render,
     show(view) {
       render(view);
-      tree.reload(false);
       clearInterval(timer);
       timer = setInterval(() => refresh(false), REFRESH_MS);
     },

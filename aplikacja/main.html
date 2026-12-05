@@ -166,10 +166,9 @@
           <div class="actions"><button type="button" id="files-refresh" class="secondary">Odśwież</button></div>
         </div>
         <div class="status-strip">
-          <span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span>
-          <span id="files-state">Uruchamianie plików…</span>
-          <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
+          <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span></div>
           <button type="button" id="files-reveal-root" class="secondary" hidden>Otwórz w Finderze</button>
+          <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
         </div>
         <ul id="files-issues" class="rows"></ul>
         <div id="files-body" hidden>
@@ -180,26 +179,7 @@
             <ul id="files-untracked" class="rows"></ul>
             <ul id="files-skipped" class="rows"></ul>
           </section>
-          <h2>Pliki na serwerze</h2>
-          <p class="hint">Przestrzeń to dział plików firmy (np. wspólne albo prywatne); wybierz, którą przeglądasz.</p>
-          <div class="actions start tree-bar">
-            <select id="tree-space" aria-label="Przestrzeń"></select>
-            <label class="check"><input type="checkbox" id="tree-locked" /> Tylko zablokowane</label>
-            <button type="button" id="tree-reveal" class="secondary" hidden>Otwórz w Finderze</button>
-          </div>
-          <form id="tree-other" class="actions start" novalidate hidden>
-            <input name="space" spellcheck="false" placeholder="np. ws:nazwa" aria-label="Inna przestrzeń" required />
-            <button type="submit">Pokaż</button>
-            <button type="button" id="tree-other-cancel" class="secondary">Anuluj</button>
-          </form>
-          <nav id="tree-crumbs" class="crumbs" aria-label="Folder"></nav>
-          <ul id="tree-rows" class="rows"></ul>
-          <p id="tree-note" class="muted" hidden></p>
-          <section id="history" hidden>
-            <div class="bar section-bar"><h2 id="history-title">Historia</h2><button type="button" id="history-close" class="secondary">Zamknij</button></div>
-            <p id="history-path"></p>
-            <ul id="files-versions" class="rows"></ul>
-          </section>
+          <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
         </div>
       </section>
 

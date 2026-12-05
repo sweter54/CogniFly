@@ -306,9 +306,11 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .node .versions { margin: 2px 0 4px 2.2em; padding-left: 16px; font-size: 12px; color: var(--muted); }
 
 /* Pliki screen: status strip and the marker of a thing that needs attention. */
-.status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
-.status-strip #files-state { font-weight: 500; overflow-wrap: anywhere; }
-.status-strip #files-root { flex: 1 1 12rem; min-width: 0; font-size: 12px; }
+.status-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.status-main { display: flex; align-items: center; gap: 10px; min-width: 0; grid-column: 1; }
+.status-main #files-state { font-weight: 500; overflow-wrap: anywhere; }
+.status-strip #files-root { grid-column: 1; font-size: 12px; min-width: 0; }
+.status-strip #files-reveal-root { grid-column: 2; grid-row: 1 / span 2; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot[data-state="ok"] { background: var(--ok); }
 .dot[data-state="busy"] { background: #d97706; }
