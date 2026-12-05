@@ -45,6 +45,16 @@ const STORE_KEY = 'cognifly.config';
 const CLIENT_ID = /^[A-Za-z0-9]{1,128}$/;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const COMPANY = /^[a-z0-9-]{0,40}$/;
+/**
+ * Tells whether a string is a company id the app can store and use.
+ *
+ * Call: `isCompanyId(m.firma)`.
+ * Output: true for 1-40 lowercase letters, digits and dashes.
+ */
+export function isCompanyId(id: string): boolean {
+  return id !== '' && COMPANY.test(id);
+}
+
 /** A host name with an optional port (no scheme, path or credentials). */
 const CDC_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?$/;
 

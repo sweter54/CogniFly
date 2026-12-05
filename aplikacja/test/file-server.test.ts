@@ -27,6 +27,9 @@ describe('fileServerFor', () => {
     ['query', { ...OK, wsUrl: 'wss://def.execute-api.eu-central-1.amazonaws.com/prod?x=1' }],
     ['port', { ...OK, url: 'https://abc.execute-api.eu-central-1.amazonaws.com:8443' }],
     ['not a string', { url: 5, wsUrl: OK.wsUrl }],
+    ['backslash that another parser reads as user info', { ...OK, url: 'https://abc.execute-api.eu-central-1.amazonaws.com\\@evil.com/' }],
+    ['at sign in the path', { ...OK, wsUrl: 'wss://def.execute-api.eu-central-1.amazonaws.com/@evil.com' }],
+    ['percent escape', { ...OK, url: 'https://abc.execute-api.eu-central-1.amazonaws.com/%2f%2fevil.com' }],
     ['bare api host', { ...OK, url: 'https://execute-api.eu-central-1.amazonaws.com' }],
   ])('refuses_%s', (_n, value) => {
     expect(fileServerFor(value as never, 'eu-central-1')).toBeNull();

@@ -58,6 +58,13 @@ describe('ApiClient', () => {
     expect(await api.me()).toEqual({ sub: '', cdcUrl: '', companies: [] });
   });
 
+  it('me: drops a company whose id the app could never store (no crash later)', async () => {
+    const { api } = setup([{ status: 200, body: { ...JA, firmy: [
+      { firma: 'ok-1', osoba: 'x', tryb: 'cdc' }, { firma: 'Acme_1', osoba: 'x', tryb: 'cdc' }, { firma: 'a.b', osoba: 'x', tryb: 'cdc' }, { firma: '../x', osoba: 'x', tryb: 'cdc' },
+    ] } }]);
+    expect((await api.me()).companies.map((m) => m.firma)).toEqual(['ok-1']);
+  });
+
   it('me: keeps the file server of a company, only as a pair of strings', async () => {
     const hw = { url: 'https://a.test', wsUrl: 'wss://b.test/prod' };
     const { api } = setup([{ status: 200, body: { ...JA, firmy: [

@@ -73,10 +73,8 @@ bierze adres z wpisu aktywnej firmy. Dodawanie firmy = jedno
    mówi to wprost; dopisujemy krok do `docs/heartwood.md`.
 7. **Pamięć podręczna 30 s po zmianie parametru.** Akceptowane, jak przy
    trybie zadań.
-8. **Serwerowa strona plików (`HEARTWOOD_INT_URL`, jeden serwer na
-   wszystkich).** Nie ruszamy: zdarzenia plików i „Pliki zadania” po
-   stronie serwera nadal obsługują jeden serwer plików. *Świadomie
-   zostawione i wpisane na listę luk.*
+8. **Serwerowa strona plików (jeden `HEARTWOOD_INT_URL` na wszystkich).**
+   Naprawiona w 5b: serwer wybiera Heartwood firmy z mapy `HEARTWOOD_INT`.
 
 ## 5a. Doprecyzowania (po odczycie zwrotnym)
 
@@ -111,11 +109,10 @@ bierze adres z wpisu aktywnej firmy. Dodawanie firmy = jedno
 - **Flaga trybu leży w tym samym prefiksie:** `/cognifly/<etap>/zadania-w-cdc/<firma>`;
   adres w `/cognifly/<etap>/heartwood/<firma>`. Uprawnienie Lambdy
   dostaje oba prefiksy.
-- **Skutek luki serwerowej:** zakładka „Pliki” działa dla każdej firmy (demon
-  łączy się wprost). Powiadomienia serwera o plikach (np. prośba o
-  zwolnienie blokady) i serwerowe „Pliki zadania” działają nadal tylko dla
-  firmy, której serwer plików jest wpisany w `HEARTWOOD_INT_URL`, czyli
-  `pilot`. Dla pozostałych firm ich brak, do czasu osobnej zmiany serwera.
+- **Serwerowa strona plików:** patrz 5b (per firma). Powiadomienia o
+  plikach przychodzą ze szyny zdarzeń z polem `org` i nigdy nie zależały od
+  jednego adresu. Znane, teoretyczne: `org` w zdarzeniu nie jest
+  porównywane z nadawcą (wszystkie stosy należą do operatora).
 - **403 mimo poprawnego adresu:** obsługa istniejąca (kod błędu demona
   pokazany jako tekst w zakładce); nie dokładamy nic nowego.
 
@@ -132,6 +129,12 @@ Zamiast zostawiać serwerowy `HEARTWOOD_INT_URL` jako lukę, robimy też:
   `<folder pracy>/Pliki/<firma>` (wcześniej jeden wspólny `Pliki`, co mieszałoby
   pliki i stan demona przy zmianie firmy). Ustawienia → „Pliki firm” pokazują
   dla każdej firmy host serwera plików i jej folder.
+- Przegląd (opus) poprawił: wykluczenie z gita obejmuje cały katalog
+  `Pliki` (nie tylko pierwszą firmę), adres z `\\`, `@`, `%` jest odrzucany,
+  zmiana samego `wsUrl` restartuje demon, firma o identyfikatorze, którego
+  aplikacja nie przyjmie, jest pomijana. Znane i zostawione: ścieżka gniazda
+  jest dłuższa o nazwę firmy (limit 103 znaków; przy długiej nazwie firmy lub
+  folderu pracy plik tej firmy się wyłączy z komunikatem `ROOT_TOO_LONG`).
 - Skutek dla istniejących danych: pliki `pilot` zsynchronizowane wcześniej do
   `<folder pracy>/Pliki` zostają tam (stary stan), a nowy folder
   `Pliki/pilot` synchronizuje się od nowa z serwera. Niewysłane zmiany ze

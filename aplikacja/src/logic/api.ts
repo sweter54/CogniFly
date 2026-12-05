@@ -2,7 +2,7 @@
 // Tasks are not here: they live in CDC (`cdc-session.ts`). This client
 // serves `/ja`, `/osoby` and `/recenzje`.
 import { type FileServer, type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
-import type { AppConfig } from './config.js';
+import { isCompanyId, type AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
 import type { SessionManager } from './session.js';
@@ -119,12 +119,13 @@ function apiError(r: JsonResponse): ApiError {
  *
  * Call: `isMembership(x)`.
  * Expects: anything from the network.
- * Output: `true` when `firma` and `osoba` are non-empty strings.
+ * Output: `true` when `firma` is an id the app can store (`isCompanyId`)
+ * and `osoba` is a non-empty string.
  */
 function isMembership(x: unknown): x is Membership {
   if (typeof x !== 'object' || x === null) return false;
   const m = x as Record<string, unknown>;
-  return typeof m.firma === 'string' && m.firma !== '' && typeof m.osoba === 'string' && m.osoba !== '';
+  return typeof m.firma === 'string' && isCompanyId(m.firma) && typeof m.osoba === 'string' && m.osoba !== '';
 }
 
 /**

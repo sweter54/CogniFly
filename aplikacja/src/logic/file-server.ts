@@ -1,6 +1,9 @@
 // The file server (Heartwood) of a company, as `GET /ja` hands it out.
-// The access token goes to this address, so it is trusted only on the
-// API Gateway of the build's region — never on any host the service names.
+// The access token goes to this address, so it is trusted only on an API
+// Gateway host of the build's region: this stops typos and foreign domains.
+// It does not stop a malicious value on a gateway of another AWS account:
+// the real trust point is the service that hands the address out (the
+// SSM parameter and the role that may write it).
 import type { FileServer } from '@cognifly/wspolne/api';
 import type { Membership } from './api.js';
 import { heartwoodRoot } from './heartwood.js';
@@ -20,7 +23,9 @@ function gatewayHost(region: string): RegExp {
  * a query or a fragment.
  */
 function cleanAddress(value: unknown, protocol: string, host: RegExp): string | null {
-  if (typeof value !== 'string' || !value.startsWith(`${protocol}//`) || /\s/.test(value)) return null;
+  // `\`, `@` and `%` are read differently by different URL parsers (user info, escaped slashes):
+  // the daemon must get exactly the host this check saw.
+  if (typeof value !== 'string' || !value.startsWith(`${protocol}//`) || /[\s\\@%]/.test(value)) return null;
   let u: URL;
   try { u = new URL(value); } catch { return null; }
   if (u.protocol !== protocol || u.port !== '' || u.username || u.password || u.search || u.hash || !host.test(u.hostname)) return null;

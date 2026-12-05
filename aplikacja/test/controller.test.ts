@@ -861,6 +861,14 @@ describe('Controller', () => {
       expect(ports.heartwood.start).toHaveBeenLastCalledWith('https://new1.execute-api.eu-central-1.amazonaws.com', hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
     });
 
+    it('a changed WebSocket address alone restarts the daemon too', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: hwOf('pilot').url, wsUrl: 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod' } }];
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, 'wss://new2.execute-api.eu-central-1.amazonaws.com/prod', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki/pilot');
+    });
+
     it('without a work folder the daemon is not started', async () => {
       const { c, ports } = setup({ tasks: [] });
       await c.start();

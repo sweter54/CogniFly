@@ -911,11 +911,12 @@ export class Controller {
    *
    * Call: `this.filesKey()` in `syncFiles` / `startFiles`.
    * Expects: nothing.
-   * Output: `<company>`, `<url>` and `<work folder>/Pliki/<company>`, one per
-   * line; a changed address restarts the daemon.
+   * Output: `<company>`, `<url>`, `<wsUrl>` and `<work folder>/Pliki/<company>`,
+   * one per line; a changed address (either one) restarts the daemon.
    */
   private filesKey(): string {
-    return `${this.config.company}\n${this.fileServer()?.url ?? ''}\n${heartwoodRoot(this.config.workFolder, this.config.company)}`;
+    const server = this.fileServer();
+    return `${this.config.company}\n${server?.url ?? ''}\n${server?.wsUrl ?? ''}\n${heartwoodRoot(this.config.workFolder, this.config.company)}`;
   }
 
   /**

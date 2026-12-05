@@ -143,17 +143,17 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   = jedno polecenie:**
   `aws ssm put-parameter --name /cognifly/test/heartwood/<firma> --type String --overwrite --value '{"url":"https://…","wsUrl":"wss://…/prod"}'`
   (adresy: `aws apigatewayv2 get-apis`, stosy `heartwood-test-<firma>-http` i
-  `-ws`). Kolejność wdrożenia: serwer i parametry, potem aplikacja. Luka
-  znana: serwerowe `HEARTWOOD_INT_URL` jest jeden dla wszystkich firm
-  (zdarzenia plików i „Pliki zadania” po stronie serwera działają tylko dla
-  jego firmy). Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
+  `-ws`). Kolejność wdrożenia: serwer i parametry, potem aplikacja. Zaufanie:
+  filtr hosta w aplikacji chroni przed literówką i obcą domeną, ale nie przed
+  złośliwą wartością na bramce innego konta AWS; prawdziwym punktem zaufania
+  jest SSM i rola, która może go zapisać. Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
 - **Folder plików ustala CogniFly** (Michał, 2026-11-19): `root` =
   `<folder pracy z Ustawień>/Pliki/<firma>` (od 2026-12-05 osobny na firmę:
   firmy nie dzielą plików ani stanu synchronizacji; Ustawienia → „Pliki firm”
   pokazują serwer i folder każdej firmy), np. `~/Documents/CogniFlyWorkspace/Pliki/pilot/
   wspolne/…`. Bez folderu pracy demon nie startuje; zmiana folderu pracy
   restartuje demona z nowym `root`. Gdy folder pracy jest repozytorium git,
-  `/Pliki/` trafia do `.git/info/exclude`. Ścieżka gniazda
+  `/Pliki/` (cały katalog firm) trafia do `.git/info/exclude`. Ścieżka gniazda
   (`<root>/.heartwood/heartwood.sock`) musi mieć ≤ 103 znaki (`ROOT_TOO_LONG`).
   Zmienna `COGNIFLY_HEARTWOOD_CONFIG=<config.toml>`
   używa gotowego pliku bez zmian (testy lokalne).
@@ -256,8 +256,8 @@ przestrzeni: w jej korzeniu), także `.heartwood-kopie`.
 zamkniete, blokady[], zmiany[]}` z `work-files` Heartwood, z osobami jako id
 CogniFly (po `sub`). Dostęp mają kandydat, właściciel i akceptujący zadania
 (inni: 403 `BRAK_DOSTEPU`; brak zadania: 404 `NIE_ZNALEZIONO`). Wpisy z cudzych
-przestrzeni prywatnych `user:` są pomijane. Bez Heartwood (brak
-`HEARTWOOD_INT_URL`, czyli bez kontekstu `heartwood`) trasa daje 503
+przestrzeni prywatnych `user:` są pomijane. Bez Heartwood firmy (brak jej
+wpisu w `HEARTWOOD_INT`, czyli w kontekście `heartwood`) trasa daje 503
 `PLIKI_WYLACZONE`.
 
 `zasil-heartwood` zawsze dodaje temat `Zadania` (obok `--tematy`), bo tam

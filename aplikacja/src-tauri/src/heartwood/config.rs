@@ -212,8 +212,8 @@ const MAX_SOCKET_PATH: usize = 103;
 
 /// Checks the sync root chosen by CogniFly.
 ///
-/// Call: `check_root(Path::new("/Users/a/Praca/Pliki"))`.
-/// Expects: the root sent by the app (work folder + `Pliki`).
+/// Call: `check_root(Path::new("/Users/a/Praca/Pliki/pilot"))`.
+/// Expects: the root sent by the app (work folder + `Pliki` + company).
 /// Output: `Ok(())` for an absolute path whose socket path fits;
 /// `Err("BAD_ROOT")` for a relative or empty path,
 /// `Err("ROOT_TOO_LONG")` when the socket path is too long.
@@ -227,18 +227,22 @@ pub fn check_root(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Keeps the sync root out of the work folder's git repository.
+/// Keeps the files of every company out of the work folder's git repository.
 ///
 /// Call: `exclude_from_git(&root)` before starting the daemon.
-/// Expects: the sync root; its parent may be a git work tree.
-/// Output: none; when `<parent>/.git` is a directory, the line
-/// `/<root name>/` is appended to `.git/info/exclude` once.
-/// Best effort: errors are ignored (the files still sync).
+/// Expects: the sync root `<work folder>/Pliki/<company>`; the work
+/// folder may be a git work tree.
+/// Output: none; when `<work folder>/.git` is a directory, the line
+/// `/Pliki/` (the folder holding all companies' roots) is appended to
+/// `.git/info/exclude` once. Best effort: errors are ignored.
 pub fn exclude_from_git(root: &Path) {
-    let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
+    let Some(files_dir) = root.parent() else {
         return;
     };
-    let git = parent.join(".git");
+    let (Some(work), Some(name)) = (files_dir.parent(), files_dir.file_name()) else {
+        return;
+    };
+    let git = work.join(".git");
     if !git.is_dir() {
         return;
     }
@@ -513,8 +517,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
         std::fs::write(dir.join(".git/info/exclude"), "*.log").unwrap();
-        exclude_from_git(&dir.join("Pliki"));
-        exclude_from_git(&dir.join("Pliki"));
+        // The root is `<work folder>/Pliki/<company>`: the whole `Pliki` is excluded, once.
+        exclude_from_git(&dir.join("Pliki").join("pilot"));
+        exclude_from_git(&dir.join("Pliki").join("pilot-bearly"));
         let text = std::fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
         assert_eq!(text, "*.log\n/Pliki/\n");
         let _ = std::fs::remove_dir_all(&dir);
@@ -525,7 +530,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hw-nogit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        exclude_from_git(&dir.join("Pliki"));
+        exclude_from_git(&dir.join("Pliki").join("pilot"));
         assert!(!dir.join(".git").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
