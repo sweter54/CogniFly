@@ -32,6 +32,9 @@ const controller = (ports: Ports) => new Controller(ports, BUILT_IN);
 
 const ROOT = '/Users/m/Heartwood';
 
+/** The file server `GET /ja` hands out for a company in these tests. */
+const hwOf = (firma: string) => ({ url: `https://${firma}.execute-api.eu-central-1.amazonaws.com`, wsUrl: `wss://${firma}ws.execute-api.eu-central-1.amazonaws.com/prod` });
+
 /** Stored session whose access token carries `sub`. */
 const sessionOf = (sub: string) => JSON.stringify({ accessToken: jwt({ sub }), refreshToken: 'R', expiresAt: NOW + 3_600_000, email: 'm@x.pl', clientId: DEFAULT_CONFIG.clientId });
 /** One lock row of a `work-files` reply. */
@@ -86,10 +89,12 @@ function fakeHeartwood() {
 interface CdcCall { method: string; path: string; body: unknown; ifMatch?: string }
 
 /** Fake backend: routes by URL; `tasks`, `notes` and answers are mutable. */
-function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: string } = {}) {
+function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: string; company?: string | null } = {}) {
   const state = {
     tasks: (opts.tasks ?? []) as unknown[], notes: [] as unknown[], unread: null as number | null, offline: false, cognito: [] as unknown[],
-    firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string }[],
+    firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string; heartwood?: unknown }[],
+    /** Companies without an address of their own get `hwOf(firma)`; `null` = none. */
+    noFileServer: new Set<string>(),
     cdcUrl: CDC, contexts: null as unknown[] | null, cdcDown: false,
     /** Answer of Identity `GET /access`; an Error makes it fail like the network. */
     access: { active: true } as unknown, now: NOW, apiError: null as unknown,
@@ -142,7 +147,7 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
       return json(200, answer);
     }
     if (url.startsWith(CDC)) return cdc(url, init);
-    if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy });
+    if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy.map((f) => ({ ...(state.noFileServer.has(f.firma) ? {} : { heartwood: hwOf(f.firma) }), ...f })) });
     if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
     return json(404, { kod: 'NIE_ZNALEZIONO' });
   });
@@ -162,7 +167,9 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     setBadge: vi.fn(async () => undefined),
     now: () => state.now,
   };
-  if (opts.workFolder) ports.store.setItem('cognifly.config', JSON.stringify({ ...DEFAULT_CONFIG, workFolder: opts.workFolder }));
+  // The person's own earlier choice: nothing about a company is built into the app.
+  // `company: null` = a fresh install that never chose one.
+  if (opts.company !== null) ports.store.setItem('cognifly.config', JSON.stringify({ company: opts.company ?? 'pilot', workFolder: opts.workFolder ?? '' }));
   return { c: controller(ports), ports, state, views, hw };
 }
 
@@ -613,7 +620,37 @@ describe('Controller', () => {
     expect(c.current().osoba).toBe('m.roszkowski');
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
-      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc' }],
+      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', heartwood: hwOf('acme') }],
+    });
+  });
+
+  describe('a fresh install knows no company', () => {
+    /** Same as `setup`, but nothing is stored: the person never chose a company. */
+    const fresh = () => setup({ tasks: [], company: null });
+
+    it('with one company it is chosen quietly: no "you left" notification, no banner', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
+      const v = await c.start();
+      expect(v).toMatchObject({ company: 'acme', chooseCompany: false, blocked: null });
+      expect(ports.notify).not.toHaveBeenCalled();
+    });
+
+    it('with several companies the person must choose, and no banner blames a company they never had', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
+      const v = await c.start();
+      expect(v).toMatchObject({ company: '', chooseCompany: true, blocked: null, tasks: [] });
+      expect(ports.notify).not.toHaveBeenCalled();
+      expect(ports.heartwood.start).not.toHaveBeenCalled();
+    });
+
+    it('sends no company header before there is one (GET /ja needs none)', async () => {
+      const { c, ports, state } = fresh();
+      state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
+      await c.start();
+      const ja = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).endsWith('/ja'))!;
+      expect(ja[1].headers as Record<string, string>).not.toHaveProperty('X-Cognifly-Firma');
     });
   });
 
@@ -781,13 +818,35 @@ describe('Controller', () => {
       hw.state = 'disabled';
       hw.startError = 'DISABLED';
       const v = await c.start();
-      expect(ports.heartwood.start).toHaveBeenCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
       expect(v.tasks).toHaveLength(1);
       expect(v.files.info.state).toBe('disabled');
       expect(v.files.status).toBeNull();
       expect(hw.calls).toEqual([]);
       await c.poll();
       expect(ports.heartwood.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('a company without a file server of its own gets the daemon switched off, not another firm\'s address', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.noFileServer.add('pilot');
+      await c.start();
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+    });
+
+    it('an address outside the API Gateway of the build region is never used', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://evil.example.com', wsUrl: hwOf('pilot').wsUrl } }];
+      await c.start();
+      expect(ports.heartwood.start).toHaveBeenCalledWith('', '', DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
+    });
+
+    it('a changed address of the same company restarts the daemon', async () => {
+      const { c, ports, state } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      await c.start();
+      state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', heartwood: { url: 'https://new1.execute-api.eu-central-1.amazonaws.com', wsUrl: hwOf('pilot').wsUrl } }];
+      await c.poll();
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith('https://new1.execute-api.eu-central-1.amazonaws.com', hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/repo/Pliki');
     });
 
     it('without a work folder the daemon is not started', async () => {
@@ -801,7 +860,7 @@ describe('Controller', () => {
       await c.start();
       await c.handlers()['config.setWorkFolder']!({ path: '/Users/m/inne' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('pilot').url, hwOf('pilot').wsUrl, DEFAULT_CONFIG.identityUrl, 'pilot', '/Users/m/inne/Pliki');
       expect(ports.heartwood.start).toHaveBeenCalledTimes(2);
     });
 
@@ -819,7 +878,7 @@ describe('Controller', () => {
       await c.start();
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
     });
 
     it('lock refuses paths outside root without calling the daemon', async () => {
@@ -1092,7 +1151,7 @@ describe('Controller', () => {
       await c.handlers()['config.setCompany']!({ company: 'acme' });
       await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
       expect(c.current().files).toMatchObject({ status: null, counts: { conflicts: 0, unsent: 0 } });
       hw.startError = null;
       await c.poll();
@@ -1296,7 +1355,7 @@ describe('Controller', () => {
       const { c, ports } = setup({ tasks: [task(1)] });
       await c.start();
       const calls = vi.mocked(ports.fetch).mock.calls;
-      expect(String(calls[0]![0])).toBe(`${DEFAULT_CONFIG.identityUrl}/access?product=cognifly&org=${DEFAULT_CONFIG.company}`);
+      expect(String(calls[0]![0])).toBe(`${DEFAULT_CONFIG.identityUrl}/access?product=cognifly&org=pilot`);
       expect((calls[0]![1].headers as Record<string, string>).Authorization).toBe('Bearer A');
       expect(paths(ports)[1]).toBe('/ja');
       expect(new Set(paths(ports).slice(2))).toEqual(new Set(['/orgs/pilot/tasks', '/orgs/pilot/notifications', '/orgs/pilot/me/context']));
@@ -1381,7 +1440,7 @@ describe('Controller', () => {
       state.now += ACCESS_EVERY_MS;
       const v = await c.poll();
       expect(ports.heartwood.stop).toHaveBeenCalledTimes(1);
-      expect(ports.heartwood.start).toHaveBeenLastCalledWith(DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.heartwoodWsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
+      expect(ports.heartwood.start).toHaveBeenLastCalledWith(hwOf('acme').url, hwOf('acme').wsUrl, DEFAULT_CONFIG.identityUrl, 'acme', '/Users/m/repo/Pliki');
       expect(v).toMatchObject({ osoba: 'mr', tasks: [task(2)] });
       // seen memory was cleared: the new company's tasks are counted, not announced
       expect(vi.mocked(ports.notify).mock.calls.map(([t]) => t)).toEqual(['CogniFly — zmiana firmy']);

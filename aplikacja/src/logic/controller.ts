@@ -1,7 +1,7 @@
 // Brain of the background window: owns config, session, polling,
 // notifications and the rpc handlers. Platform effects are injected
 // as ports, so the whole flow is unit-tested without Tauri.
-import { TASK_ID_PATTERN, THREAD_PATTERN, type Task, type TaskState } from '@cognifly/wspolne/api';
+import { TASK_ID_PATTERN, THREAD_PATTERN, type FileServer, type Task, type TaskState } from '@cognifly/wspolne/api';
 import type { CdcClient, CdcNotification } from '@cognifly/wspolne/cdc';
 import { komunikat, type ErrorCode } from '@cognifly/wspolne/odpowiedzi';
 import type { InboxView, Methods, Screen } from '../windows/protocol.js';
@@ -14,6 +14,7 @@ import { ApiClient, type Me, type Membership } from './api.js';
 import type { Licence } from './company-rows.js';
 import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
+import { fileServerFor } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
 import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
@@ -675,6 +676,13 @@ export class Controller {
   private async runAccessCheck(retry = true): Promise<void> {
     const epoch = this.session.epoch();
     const company = this.config.company;
+    if (company === '') {
+      // Nothing chosen yet (fresh install): there is no company to ask Identity about;
+      // `GET /ja` says which companies the person has and `fitCompany` settles it.
+      const fit = await this.companyAfterNotMember({ active: false, reason: 'NOT_MEMBER' });
+      if (fit === 'switched') return this.runAccessCheck(false);
+      return;
+    }
     let access: Access;
     try {
       const token = await this.session.accessToken();
@@ -869,7 +877,8 @@ export class Controller {
     const key = this.filesKey();
     let code: string | null = null;
     try {
-      await this.ports.heartwood.start(this.config.heartwoodUrl, this.config.heartwoodWsUrl, this.config.identityUrl, org, heartwoodRoot(this.config.workFolder));
+      const server = this.fileServer();
+      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, heartwoodRoot(this.config.workFolder));
     } catch (e) {
       code = errorCode(hwError(e));
       this.ports.log?.(`heartwood start: ${code}`);
@@ -883,14 +892,29 @@ export class Controller {
   }
 
   /**
-   * What the daemon must run for: company and sync root.
+   * The file server of the current company, as the service handed it out.
+   *
+   * Call: `this.fileServer()` in `startFiles` / `filesKey`.
+   * Expects: nothing.
+   * Output: the address when `GET /ja` gave one the app trusts
+   * (`fileServerFor`), else `null`: files stay off for the company
+   * (an empty address makes the daemon answer `DISABLED`).
+   */
+  private fileServer(): FileServer | null {
+    const member = this.me?.companies.find((m) => m.firma === this.config.company);
+    return fileServerFor(member?.heartwood, this.config.region);
+  }
+
+  /**
+   * What the daemon must run for: company, its file server and sync root.
    *
    * Call: `this.filesKey()` in `syncFiles` / `startFiles`.
    * Expects: nothing.
-   * Output: `<company>` + newline + `<work folder>/Pliki`.
+   * Output: `<company>`, `<url>` and `<work folder>/Pliki`, one per
+   * line; a changed address restarts the daemon.
    */
   private filesKey(): string {
-    return `${this.config.company}\n${heartwoodRoot(this.config.workFolder)}`;
+    return `${this.config.company}\n${this.fileServer()?.url ?? ''}\n${heartwoodRoot(this.config.workFolder)}`;
   }
 
   /**
@@ -1499,16 +1523,18 @@ export class Controller {
     }
     const only = list.length === 1 ? list[0] : undefined;
     if (!only) {
-      this.ports.log?.(`company ${stale} left; choice needed among ${list.length}`);
+      this.ports.log?.(`company ${stale || '(none)'} left; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
-      this.block(companyChoiceMessage(stale));
+      if (stale !== '') this.block(companyChoiceMessage(stale)); // a fresh install left nothing: the panel just asks to choose
       await this.stopFiles();
       return 'choose';
     }
     await this.switchCompany(only);
-    this.ports.log?.(`company changed: ${stale} -> ${only.firma} (not a member)`);
-    await this.ports.notify('CogniFly — zmiana firmy', companySwitchedMessage(stale, only.firma))
-      .catch((e: unknown) => this.ports.log?.(`notify failed: ${String(e)}`));
+    this.ports.log?.(`company changed: ${stale || '(none)'} -> ${only.firma} (not a member)`);
+    if (stale !== '') {
+      await this.ports.notify('CogniFly — zmiana firmy', companySwitchedMessage(stale, only.firma))
+        .catch((e: unknown) => this.ports.log?.(`notify failed: ${String(e)}`));
+    }
     return 'switched';
   }
 

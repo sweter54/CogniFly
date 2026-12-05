@@ -17,7 +17,7 @@ const running = (status: unknown = STATUS_REPLY) => filesView(info('running'), p
 describe('filesViewModel', () => {
   it('shows the D10 banner when files are disabled', () => {
     const m = filesViewModel(filesView(DISABLED_INFO, null));
-    expect(m.banner).toBe('Pliki nie są jeszcze włączone w tej wersji CogniFly.');
+    expect(m.banner).toBe('Pliki tej firmy nie są jeszcze włączone.');
     expect(m.ready).toBe(false);
     expect(m.spaces).toEqual([]);
   });

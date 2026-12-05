@@ -1,7 +1,7 @@
 // Client of the CogniFly HTTP API (Cognito JWT + X-Cognifly-Firma).
 // Tasks are not here: they live in CDC (`cdc-session.ts`). This client
 // serves `/ja`, `/osoby` and `/recenzje`.
-import { type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
+import { type FileServer, type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
 import type { AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
@@ -137,7 +137,10 @@ function isMembership(x: unknown): x is Membership {
  */
 function withMode(m: Membership): Membership {
   const tryb = (MODES as readonly unknown[]).includes(m.tryb) ? m.tryb : 'stare';
-  return { firma: m.firma, osoba: m.osoba, tryb };
+  const hw = m.heartwood as unknown;
+  const server = typeof hw === 'object' && hw !== null && typeof (hw as FileServer).url === 'string' && typeof (hw as FileServer).wsUrl === 'string'
+    ? { url: (hw as FileServer).url, wsUrl: (hw as FileServer).wsUrl } : undefined;
+  return { firma: m.firma, osoba: m.osoba, tryb, ...(server ? { heartwood: server } : {}) };
 }
 
 /**

@@ -1,7 +1,8 @@
-// Non-secret settings. Connection values (API, Cognito client, region)
-// are built into the app (today: the pilot stack; later one build per
-// company) and cannot be changed by users. Only the user's choices —
-// company and work folder — are stored.
+// Non-secret settings. Entry points (API, Cognito client, region, Identity,
+// CDC host) are built into the app and cannot be changed by users. Nothing
+// about a company is built in: its id, person and file server come from the
+// service (`GET /ja`). Only the user's choices — company and work folder —
+// are stored.
 import { readJson, writeJson, type KeyValueStore } from './storage.js';
 
 /** Connection settings of the app. */
@@ -9,13 +10,10 @@ export interface AppConfig {
   apiUrl: string;
   clientId: string;
   region: string;
+  /** The company the person chose (`''` = none yet: the app waits for `GET /ja`). */
   company: string;
   /** Optional absolute folder for Claude Code sessions (`''` = none). */
   workFolder: string;
-  /** Heartwood server (https; `''` = files disabled, D10). */
-  heartwoodUrl: string;
-  /** Heartwood WebSocket (wss; `''` = files disabled, D10). */
-  heartwoodWsUrl: string;
   /** Platforma Identity API for the access check (https; `''` = off). */
   identityUrl: string;
   /**
@@ -28,16 +26,13 @@ export interface AppConfig {
   cdcHost: string;
 }
 
-/** Built-in connection (pilot: test account, eu-central-1). */
+/** Built-in entry points (test account, eu-central-1); no company, no file server. */
 export const DEFAULT_CONFIG: Readonly<AppConfig> = Object.freeze({
   apiUrl: 'https://td5k44easl.execute-api.eu-central-1.amazonaws.com',
   clientId: '130crcifqe1l4uggfap3p7kiml',
   region: 'eu-central-1',
-  company: 'pilot',
+  company: '',
   workFolder: '',
-  // Heartwood test (stack heartwood-test, Heartwood repo); same Platforma pool.
-  heartwoodUrl: 'https://eohqtq0t3j.execute-api.eu-central-1.amazonaws.com',
-  heartwoodWsUrl: 'wss://s0ulscfugh.execute-api.eu-central-1.amazonaws.com/prod',
   // Platforma Identity API (test stage): the daemon checks access there.
   identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
   // CDC test API (SSM `/cdc/test/api-url`, the value the server returns
@@ -66,7 +61,7 @@ export type ConfigCheck =
  * Output: `{ ok: true, config }` with URLs stripped of trailing
  * slashes, or `{ ok: false, field }` naming the first invalid field.
  * Rules: API URL must be https without credentials/query/fragment;
- * Heartwood and Identity URLs empty or likewise (https, and wss for the socket);
+ * Identity URL empty or likewise (https);
  * CDC host empty or a plain host name (lowercased, optional port);
  * client id alphanumeric; region like `eu-central-1`; company
  * lowercase letters, digits and dashes (may be empty); work folder
@@ -79,8 +74,6 @@ export function validateConfig(input: unknown): ConfigCheck {
     region: trimmedField(input, 'region'),
     company: trimmedField(input, 'company'),
     workFolder: trimmedField(input, 'workFolder').replace(/(.)\/+$/, '$1'),
-    heartwoodUrl: trimmedField(input, 'heartwoodUrl').replace(/\/+$/, ''),
-    heartwoodWsUrl: trimmedField(input, 'heartwoodWsUrl').replace(/\/+$/, ''),
     identityUrl: trimmedField(input, 'identityUrl').replace(/\/+$/, ''),
     cdcHost: trimmedField(input, 'cdcHost').toLowerCase(),
   };
@@ -89,8 +82,6 @@ export function validateConfig(input: unknown): ConfigCheck {
   if (!REGION.test(config.region)) return { ok: false, field: 'region' };
   if (!COMPANY.test(config.company)) return { ok: false, field: 'company' };
   if (config.workFolder && !isSafeFolder(config.workFolder)) return { ok: false, field: 'workFolder' };
-  if (config.heartwoodUrl && !isSafeHttpsUrl(config.heartwoodUrl)) return { ok: false, field: 'heartwoodUrl' };
-  if (config.heartwoodWsUrl && !isSafeUrl(config.heartwoodWsUrl, 'wss:')) return { ok: false, field: 'heartwoodWsUrl' };
   if (config.identityUrl && !isSafeHttpsUrl(config.identityUrl)) return { ok: false, field: 'identityUrl' };
   if (config.cdcHost && !CDC_HOST.test(config.cdcHost)) return { ok: false, field: 'cdcHost' };
   return { ok: true, config };
@@ -168,7 +159,7 @@ export function loadConfig(store: KeyValueStore, builtIn: Readonly<AppConfig> = 
   const saved = readJson(store, STORE_KEY);
   const merged = {
     ...builtIn,
-    company: trimmedField(saved, 'company') || builtIn.company,
+    company: trimmedField(saved, 'company'),
     workFolder: trimmedField(saved, 'workFolder'),
   };
   const check = validateConfig(merged);

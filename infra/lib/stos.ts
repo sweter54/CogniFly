@@ -294,6 +294,15 @@ export class StosCogniFly extends Stack {
       ...srodowiskoCdc,
       ...(heartwood ? { HEARTWOOD_INT_URL: heartwood.intUrl } : {}),
     }));
+    // `GET /ja` hands out each company's file server (Heartwood) from SSM
+    // `/cognifly/<etap>/heartwood/<firma>` (serwer/src/heartwood/adres.ts). Read-only, and
+    // only for the Api: the parameters are written by the operator, never by the stack.
+    api.addToRolePolicy(new PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [this.formatArn({
+        service: 'ssm', resource: 'parameter', resourceName: `cognifly/${ETAP}/heartwood/*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+      })],
+    }));
     // Nasłuch dostarczeń: ocenia zaakceptowane PR (tylko odczyt GitHuba) i tworzy zadania „Dostarcz”.
     const dostarczenia = zTrybem(wspolne('Dostarczenia', 'dostarczenia/obsluz.ts', { COGNIFLY_TABELA: NAZWA_TABELI, ...srodowiskoCdc }));
     // System tasks in CDC (delivery tasks, review tasks) go through `/int`, SigV4: only the task

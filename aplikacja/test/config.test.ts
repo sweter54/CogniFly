@@ -3,15 +3,13 @@ import { DEFAULT_CONFIG, loadConfig, saveChoices, validateConfig } from '../src/
 import { memoryStore } from '../src/logic/storage.js';
 
 describe('config', () => {
-  it('defaults to the pilot stack', () => {
+  it('defaults to the entry points of the build and knows no company or file server', () => {
     expect(loadConfig(memoryStore())).toEqual({
       apiUrl: 'https://td5k44easl.execute-api.eu-central-1.amazonaws.com',
       clientId: '130crcifqe1l4uggfap3p7kiml',
       region: 'eu-central-1',
-      company: 'pilot',
+      company: '',
       workFolder: '',
-      heartwoodUrl: 'https://eohqtq0t3j.execute-api.eu-central-1.amazonaws.com',
-      heartwoodWsUrl: 'wss://s0ulscfugh.execute-api.eu-central-1.amazonaws.com/prod',
       identityUrl: 'https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com',
       cdcHost: 'a2hjmzbju3.execute-api.eu-central-1.amazonaws.com',
     });
@@ -40,12 +38,6 @@ describe('config', () => {
     expect(validateConfig({ ...DEFAULT_CONFIG, workFolder: ' /Users/m/repo/ ' })).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, workFolder: '/Users/m/repo' } });
   });
 
-  it('accepts empty Heartwood addresses (files disabled) and wss for the socket', () => {
-    expect(validateConfig({ ...DEFAULT_CONFIG, heartwoodUrl: '', heartwoodWsUrl: '' }).ok).toBe(true);
-    const r = validateConfig({ ...DEFAULT_CONFIG, heartwoodUrl: 'https://hw.example.com/', heartwoodWsUrl: 'wss://ws.example.com' });
-    expect(r).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, heartwoodUrl: 'https://hw.example.com', heartwoodWsUrl: 'wss://ws.example.com' } });
-  });
-
   it('accepts an empty Identity address and strips its trailing slash', () => {
     expect(validateConfig({ ...DEFAULT_CONFIG, identityUrl: '' }).ok).toBe(true);
     const r = validateConfig({ ...DEFAULT_CONFIG, identityUrl: 'https://id.example.com/' });
@@ -54,16 +46,14 @@ describe('config', () => {
 
   it('trims values and strips trailing slashes', () => {
     const r = validateConfig({ ...DEFAULT_CONFIG, apiUrl: ' https://a.example.com/// ', company: ' pilot ' });
-    expect(r).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, apiUrl: 'https://a.example.com' } });
+    expect(r).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, apiUrl: 'https://a.example.com', company: 'pilot' } });
   });
 
   it.each([
     ['apiUrl', 'http://insecure.example.com'],
     ['apiUrl', 'https://user:pw@a.example.com'],
     ['apiUrl', 'https://a.example.com/?q=1'],
-    ['heartwoodUrl', 'http://hw.example.com'],
     ['identityUrl', 'http://id.example.com'],
-    ['heartwoodWsUrl', 'ws://hw.example.com'],
     ['clientId', 'abc-def'],
     ['region', 'Frankfurt'],
     ['company', 'Pilot!'],
@@ -86,7 +76,7 @@ describe('config', () => {
   it('ignores connection values stored by older versions', () => {
     const store = memoryStore();
     store.setItem('cognifly.config', JSON.stringify({ apiUrl: 'https://evil.example.com', region: 'us-east-1', company: 'pilot', workFolder: '/Users/m' }));
-    expect(loadConfig(store)).toEqual({ ...DEFAULT_CONFIG, workFolder: '/Users/m' });
+    expect(loadConfig(store)).toEqual({ ...DEFAULT_CONFIG, company: 'pilot', workFolder: '/Users/m' }); // the company is the user's own choice
   });
 
   it('ignores corrupt stored data', () => {

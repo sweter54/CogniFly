@@ -174,7 +174,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze.',
   BAD_ROOT: 'Najpierw wybierz folder pracy w Ustawieniach.',
   ROOT_TOO_LONG: 'Ścieżka folderu pracy jest za długa dla plików Heartwood — wybierz krótszą.',
-  DISABLED: 'Pliki nie są jeszcze włączone w tej wersji CogniFly.',
+  DISABLED: 'Pliki tej firmy nie są jeszcze włączone.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   OUTSIDE: 'Można wybrać tylko pliki z folderu Heartwood.',
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',

@@ -65,8 +65,8 @@ describe('capabilities', () => {
     expect(scopeAllowsHost(cdcHost)).toBe(true);
   });
 
-  it('the scope matcher accepts the CogniFly, Heartwood and Identity hosts and refuses a foreign host', () => {
-    for (const url of [DEFAULT_CONFIG.apiUrl, DEFAULT_CONFIG.heartwoodUrl, DEFAULT_CONFIG.identityUrl]) {
+  it('the scope matcher accepts the CogniFly and Identity hosts and refuses a foreign host', () => {
+    for (const url of [DEFAULT_CONFIG.apiUrl, DEFAULT_CONFIG.identityUrl]) {
       expect(scopeAllowsHost(new URL(url).host), url).toBe(true);
     }
     expect(scopeAllowsHost('evil.example.com')).toBe(false);

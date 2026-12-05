@@ -81,13 +81,20 @@ export interface EventSummary {
 /** How a company's tasks are served (per company, set by `ustaw-tryb`). */
 export type Mode = 'stare' | 'przerwa' | 'cdc';
 
+/** A company's file server (Heartwood): REST base (`https`) and WebSocket (`wss`). */
+export interface FileServer { url: string; wsUrl: string }
+
 /** `GET /ja` → 200: the person's id in each company, plus CDC pointers. */
 export interface MeResponse {
   /** The person's Cognito `sub` (the id CDC knows them by). */
   sub: string;
   /** Base URL of CDC; clients accept only `https` and the configured host. */
   cdcUrl: string;
-  firmy: { firma: string; osoba: string; tryb: Mode }[];
+  /**
+   * `heartwood` is the company's file server; absent when none is set.
+   * Clients accept it only on a host they trust (see the app's `fileServerFor`).
+   */
+  firmy: { firma: string; osoba: string; tryb: Mode; heartwood?: FileServer }[];
 }
 
 /** Any error response body. */

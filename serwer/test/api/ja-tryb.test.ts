@@ -12,6 +12,10 @@ vi.mock('../../src/cdc/mode.js', async (orig) => ({
   },
 }));
 
+// File servers replaced by a map firma -> address (absent = none).
+const serwery = vi.hoisted(() => new Map<string, { url: string; wsUrl: string }>());
+vi.mock('../../src/heartwood/adres.js', () => ({ fileServer: async (firma: string) => serwery.get(firma) }));
+
 const { handler } = await import('../../src/api/index.js');
 const { zapiszTozsamosc } = await import('../../src/dane/konfiguracja.js');
 
@@ -24,6 +28,7 @@ beforeAll(async () => {
 afterAll(() => tabela.usun());
 beforeEach(() => {
   flagi.clear();
+  serwery.clear();
   delete process.env.CDC_URL;
 });
 
@@ -77,5 +82,14 @@ describe('GET /ja', () => {
     const r = await ja();
     expect(r.body.cdcUrl).toBe('');
     expect(r.body.firmy[1]).toMatchObject({ firma: 'pilot', osoba: 'michal' });
+  });
+
+  test('each_firma_carries_its_own_file_server_and_one_without_has_none', async () => {
+    serwery.set('pilot', { url: 'https://p.test', wsUrl: 'wss://p.test/prod' });
+    const r = await ja();
+    expect(r.body.firmy).toEqual([
+      { firma: 'druga', osoba: 'michal-d', tryb: 'stare' },
+      { firma: 'pilot', osoba: 'michal', tryb: 'stare', heartwood: { url: 'https://p.test', wsUrl: 'wss://p.test/prod' } },
+    ]);
   });
 });

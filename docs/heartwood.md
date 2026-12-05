@@ -126,9 +126,20 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
   pliku wykonywalnego aplikacji, `~/.cargo/bin/heartwood`. Bez niej zakładka
   pokazuje „Heartwood nie jest zainstalowany”. Pakowanie do `.app` zostaje na
   wydanie (repo Heartwood jest prywatne).
-- **Konfiguracja** (D10): adresy w `DEFAULT_CONFIG.heartwoodUrl/heartwoodWsUrl`
-  (`aplikacja/src/logic/config.ts`; dziś instancja `heartwood-test`). Aplikacja
-  pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
+- **Konfiguracja** (D10, zmieniona 2026-12-05): adres serwera plików jest
+  **per firma** i pochodzi z serwisu, nie z aplikacji. `GET /ja` zwraca przy
+  każdej firmie `heartwood: {url, wsUrl}`, serwer czyta go z SSM
+  `/cognifly/<etap>/heartwood/<firma>` (JSON `{"url":"https://…","wsUrl":"wss://…"}`,
+  pamięć podręczna 30 s). Aplikacja przyjmuje adres tylko na hoście
+  `<id>.execute-api.<region>.amazonaws.com` (region budowy), inaczej pliki tej
+  firmy są wyłączone („Pliki tej firmy nie są jeszcze włączone.”). **Nowa firma
+  = jedno polecenie:**
+  `aws ssm put-parameter --name /cognifly/test/heartwood/<firma> --type String --overwrite --value '{"url":"https://…","wsUrl":"wss://…/prod"}'`
+  (adresy: `aws apigatewayv2 get-apis`, stosy `heartwood-test-<firma>-http` i
+  `-ws`). Kolejność wdrożenia: serwer i parametry, potem aplikacja. Luka
+  znana: serwerowe `HEARTWOOD_INT_URL` jest jeden dla wszystkich firm
+  (zdarzenia plików i „Pliki zadania” po stronie serwera działają tylko dla
+  jego firmy). Aplikacja pisze `~/Library/Application Support/pl.cognifly.aplikacja/heartwood.toml`.
 - **Folder plików ustala CogniFly** (Michał, 2026-11-19): `root` =
   `<folder pracy z Ustawień>/Pliki`, np. `~/Documents/CogniFlyWorkspace/Pliki/
   wspolne/…`. Bez folderu pracy demon nie startuje; zmiana folderu pracy

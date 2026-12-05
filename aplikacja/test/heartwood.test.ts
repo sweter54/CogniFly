@@ -54,7 +54,7 @@ describe('hwMessage', () => {
   it.each([
     ['NOT_RUNNING', undefined, 'Heartwood nie działa — uruchamiam ponownie…'],
     ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze.'],
-    ['DISABLED', undefined, 'Pliki nie są jeszcze włączone w tej wersji CogniFly.'],
+    ['DISABLED', undefined, 'Pliki tej firmy nie są jeszcze włączone.'],
     ['TIMEOUT', undefined, 'Heartwood nie odpowiada.'],
     ['LOCKED', 'Plik blokuje Ania.', 'Plik blokuje Ania.'],
     ['LOCKED', undefined, 'Nie udało się (LOCKED).'],

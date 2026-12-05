@@ -306,7 +306,7 @@ describe('stos CogniFly', () => {
     expect(f.Properties.Environment.Variables).toMatchObject({ COGNIFLY_ETAP: 'test' });
     expect(f.Properties.Environment.Variables).toHaveProperty('CDC_URL');
     const [, p] = zasoby('AWS::IAM::Policy').find(([id]) => id.startsWith('ApiServiceRole'))!;
-    const stm: any[] = p.Properties.PolicyDocument.Statement.filter((s: any) => ([] as string[]).concat(s.Action).includes('ssm:GetParameter'));
+    const stm: any[] = p.Properties.PolicyDocument.Statement.filter((s: any) => ([] as string[]).concat(s.Action).includes('ssm:GetParameter') && JSON.stringify(s.Resource).includes('zadania-w-cdc'));
     expect(stm).toHaveLength(1);
     expect(stm[0].Action).toBe('ssm:GetParameter');
     expect(JSON.stringify(stm[0].Resource)).toContain(':parameter/cognifly/test/zadania-w-cdc/*');

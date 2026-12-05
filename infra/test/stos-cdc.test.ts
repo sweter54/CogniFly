@@ -89,10 +89,24 @@ describe('flaga trybu zadań', () => {
         .toEqual(oczekiwane.map((n) => `cognifly-test-${n.toLowerCase()}`).sort());
       for (const [, f] of zEtapem) {
         expect(f.Properties.Environment.Variables.COGNIFLY_ETAP).toBe('test');
-        const czytaTryb = wyciagi(tpl, f).filter((s) => maAkcje(s, 'ssm:GetParameter'));
+        const czytaTryb = wyciagi(tpl, f).filter((s) => maAkcje(s, 'ssm:GetParameter') && JSON.stringify(s.Resource).includes('zadania-w-cdc'));
         expect(czytaTryb, f.Properties.FunctionName).toHaveLength(1);
         expect(czytaTryb[0].Action).toBe('ssm:GetParameter');
         expect(JSON.stringify(czytaTryb[0].Resource)).toContain(REGULA_TRYBU);
+      }
+    }
+  });
+
+  test('only_the_api_lambda_reads_the_file_server_parameters', () => {
+    const REGULA_PLIKOW = ':parameter/cognifly/test/heartwood/*';
+    for (const [nazwa, f] of lambdy(jHw)) {
+      const czytaPliki = wyciagi(jHw, f).filter((s) => maAkcje(s, 'ssm:GetParameter') && JSON.stringify(s.Resource).includes('/heartwood/'));
+      if (f.Properties.FunctionName === 'cognifly-test-api') {
+        expect(czytaPliki, nazwa).toHaveLength(1);
+        expect(czytaPliki[0].Action).toBe('ssm:GetParameter');
+        expect(JSON.stringify(czytaPliki[0].Resource)).toContain(REGULA_PLIKOW);
+      } else {
+        expect(czytaPliki, f.Properties.FunctionName).toHaveLength(0);
       }
     }
   });

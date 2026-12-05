@@ -1,5 +1,6 @@
 import type { MeResponse } from '@cognifly/wspolne/api';
 import { taskMode, type TaskMode } from '../cdc/mode.js';
+import { fileServer } from '../heartwood/adres.js';
 import { firmyZTokenu, type Odpowiedz, type ZdarzenieApi } from './kontekst.js';
 
 /**
@@ -22,17 +23,20 @@ async function trybFirmy(firma: string): Promise<TaskMode> {
 
 /**
  * GET /ja: kim jest zalogowana osoba — lista firm z jej identyfikatorem
- * i trybem zadań w każdej, `sub` osoby i adres CDC (`CDC_URL`, '' gdy
+ * i trybem zadań w każdej (oraz adresem serwera plików firmy, gdy jest
+ * ustawiony), `sub` osoby i adres CDC (`CDC_URL`, '' gdy
  * nieustawiony). Nie wymaga nagłówka firmy (służy właśnie do jej wyboru).
  */
 export async function ja(event: ZdarzenieApi): Promise<Odpowiedz> {
   const { sub, firmy } = await firmyZTokenu(event);
   const nazwy = Object.keys(firmy).sort((a, b) => a.localeCompare(b));
-  const tryby = await Promise.all(nazwy.map(trybFirmy));
+  const [tryby, serwery] = await Promise.all([Promise.all(nazwy.map(trybFirmy)), Promise.all(nazwy.map((f) => fileServer(f)))]);
   const body: MeResponse = {
     sub,
     cdcUrl: process.env.CDC_URL ?? '',
-    firmy: nazwy.map((firma, i) => ({ firma, osoba: firmy[firma]!, tryb: tryby[i]! })),
+    firmy: nazwy.map((firma, i) => ({
+      firma, osoba: firmy[firma]!, tryb: tryby[i]!, ...(serwery[i] ? { heartwood: serwery[i] } : {}),
+    })),
   };
   return { status: 200, body };
 }

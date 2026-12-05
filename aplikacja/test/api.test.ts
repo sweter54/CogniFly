@@ -12,7 +12,7 @@ function setup(script: Scripted[]) {
   const vault = memoryVault(JSON.stringify({ accessToken: 'A1', refreshToken: 'R1', expiresAt: NOW + 3_600_000, email: 'a@b.pl', clientId: DEFAULT_CONFIG.clientId }));
   const refresher = vi.fn(async () => ({ accessToken: 'A2', refreshToken: 'R1', expiresAt: NOW + 3_600_000 }));
   const f = scriptedFetch(script);
-  const api = new ApiClient(DEFAULT_CONFIG, new SessionManager(vault, refresher, DEFAULT_CONFIG.clientId, () => NOW), f.fetch);
+  const api = new ApiClient({ ...DEFAULT_CONFIG, company: 'pilot' }, new SessionManager(vault, refresher, DEFAULT_CONFIG.clientId, () => NOW), f.fetch);
   return { api, calls: f.calls, refresher, vault };
 }
 
@@ -56,6 +56,22 @@ describe('ApiClient', () => {
       companies: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'm', tryb: 'stare' }, { firma: 'b', osoba: 'x', tryb: 'stare' }],
     });
     expect(await api.me()).toEqual({ sub: '', cdcUrl: '', companies: [] });
+  });
+
+  it('me: keeps the file server of a company, only as a pair of strings', async () => {
+    const hw = { url: 'https://a.test', wsUrl: 'wss://b.test/prod' };
+    const { api } = setup([{ status: 200, body: { ...JA, firmy: [
+      { firma: 'a', osoba: 'x', tryb: 'cdc', heartwood: { ...hw, extra: 1 } },
+      { firma: 'b', osoba: 'x', tryb: 'cdc', heartwood: { url: 'https://a.test' } },
+      { firma: 'c', osoba: 'x', tryb: 'cdc', heartwood: 'https://a.test' },
+      { firma: 'd', osoba: 'x', tryb: 'cdc' },
+    ] } }]);
+    expect((await api.me()).companies).toEqual([
+      { firma: 'a', osoba: 'x', tryb: 'cdc', heartwood: hw },
+      { firma: 'b', osoba: 'x', tryb: 'cdc' },
+      { firma: 'c', osoba: 'x', tryb: 'cdc' },
+      { firma: 'd', osoba: 'x', tryb: 'cdc' },
+    ]);
   });
 
   it('people: GET /osoby with sub', async () => {
