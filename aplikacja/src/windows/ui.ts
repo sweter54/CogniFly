@@ -54,6 +54,7 @@ const MESSAGES: Record<string, string> = {
   VAULT_UNAVAILABLE: 'Pęk kluczy jest niedostępny.',
   CLAUDE_NOT_FOUND: 'Nie znaleziono aplikacji Claude. Zainstaluj Claude na Maca i spróbuj ponownie.',
   BAD_TASK_ID: 'Nieprawidłowy identyfikator zadania.',
+  BAD_AGENT: 'Nieprawidłowa nazwa agenta.',
   BAD_COMPANY: 'Nie należysz do tej firmy.',
   ZLE_REPO: 'Podaj repozytorium w postaci właściciel/nazwa.',
   ZLY_PR: 'Podaj numer PR (liczba).',
