@@ -170,7 +170,8 @@ pub fn run() {
             heartwood::heartwood_start,
             heartwood::heartwood_stop,
             heartwood::heartwood_info,
-            heartwood::heartwood_call
+            heartwood::heartwood_call,
+            heartwood::skills::heartwood_skills
         ])
         .manage(Supervisor::default())
         .setup(|app| {

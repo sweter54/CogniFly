@@ -165,6 +165,16 @@ impl Supervisor {
         (!root.is_empty()).then(|| socket_path(&PathBuf::from(root)))
     }
 
+    /// The launch of the running (or starting) daemon.
+    ///
+    /// Call: `sup.launch().await` before running a client command.
+    /// Expects: nothing.
+    /// Output: a copy of the current launch, `None` before the first
+    /// start and after a stop.
+    pub async fn launch(&self) -> Option<Launch> {
+        self.current.lock().await.as_ref().map(|r| r.launch.clone())
+    }
+
     /// Starts (or restarts) the daemon for a launch.
     ///
     /// Call: `sup.start(launch).await` from `heartwood_start`.

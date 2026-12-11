@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod orphan;
+pub mod skills;
 pub mod socket;
 pub mod supervisor;
 #[cfg(all(test, unix))]
