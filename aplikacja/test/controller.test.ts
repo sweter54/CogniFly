@@ -68,6 +68,8 @@ function fakeHeartwood() {
     state: 'running' as HwInfo['state'],
     startError: null as string | null,
     startGate: Promise.resolve() as Promise<void>,
+    /** Held until released: the daemon answers a call (computed at once) only after it. */
+    callGate: Promise.resolve() as Promise<void>,
     picked: [] as string[],
     reply: (req: HwRequest): HwReply => (req.cmd === 'status' ? STATUS_REPLY : { ok: true, paths: req.paths ?? [] }),
     calls: [] as HwRequest[],
@@ -86,7 +88,9 @@ function fakeHeartwood() {
     info: vi.fn(async () => info()),
     call: vi.fn(async (req: HwRequest) => {
       hw.calls.push(req);
-      return hw.reply(req);
+      const answer = hw.reply(req);
+      await hw.callGate;
+      return answer;
     }),
     pickFiles: vi.fn(async () => hw.picked),
   };
@@ -108,6 +112,8 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     access: { active: true } as unknown, now: NOW, apiError: null as unknown,
     /** Access token the API accepts despite `apiError` (a fresh claim). */
     licensedToken: null as string | null, refreshes: 0, accessGate: Promise.resolve() as Promise<void>,
+    /** Held until released: a CDC task list (computed at once) is delivered only after it. */
+    tasksGate: Promise.resolve() as Promise<void>,
     /** CDC answer to a change by path end (a list is used up in order), else 200 with a task. */
     cdcAnswer: {} as Record<string, [number, unknown] | [number, unknown][]>, cdcCalls: [] as CdcCall[],
   };
@@ -154,7 +160,11 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
       if (answer instanceof Error) throw answer;
       return json(200, answer);
     }
-    if (url.startsWith(CDC)) return cdc(url, init);
+    if (url.startsWith(CDC)) {
+      const answer = cdc(url, init);
+      if (new URL(url).pathname.endsWith('/tasks')) await state.tasksGate;
+      return answer;
+    }
     if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy.map((f) => ({ ...(state.noFileServer.has(f.firma) ? {} : { heartwood: hwOf(f.firma) }), ...f })) });
     if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
     return json(404, { kod: 'NIE_ZNALEZIONO' });
@@ -1856,5 +1866,54 @@ describe('Controller: company status', () => {
     await status(c);
     await c.logout();
     expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
+  });
+});
+
+describe('Controller: refresh races', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  /** Lets pending promises and zero timers run. */
+  const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+  /** A gate and its release. */
+  const gate = () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    return { held, release };
+  };
+
+  it('a_poll_of_the_old_company_does_not_fill_the_view_of_the_new_one', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    const g = gate();
+    state.tasksGate = g.held;
+    const running = c.poll();
+    await settle();
+    state.tasks = [task(2, 'wolne', { org: 'acme' })];
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    const asked = c.poll(); // the refresh the person asks for after the switch
+    g.release();
+    await running;
+    expect(await asked).toMatchObject({ company: 'acme', tasks: [task(2, 'wolne', { org: 'acme' })] });
+  });
+
+  it('a_status_read_of_the_old_company_does_not_repaint_the_cleared_files_view', async () => {
+    const { c, state, hw, views } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    const g = gate();
+    hw.callGate = g.held;
+    const refreshing = c.handlers()['files.refresh']!({});
+    await settle();
+    const before = views.length;
+    hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, conflicts: [] } : { ok: true });
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    g.release();
+    await refreshing;
+    await settle();
+    // the first (pilot) status carried a conflict; nothing painted after the files view was cleared may show it
+    const cleared = views.findIndex((v, i) => i >= before && v.files.status === null);
+    expect(cleared).toBeGreaterThan(-1);
+    expect(views.slice(cleared).filter((v) => (v.files.status?.conflicts.length ?? 0) > 0)).toEqual([]);
   });
 });
