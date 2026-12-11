@@ -15,6 +15,7 @@ fn main() {
         "heartwood_stop",
         "heartwood_info",
         "heartwood_call",
+        "heartwood_skills",
         "pick_files",
         "pick_folder",
         "read_threads",

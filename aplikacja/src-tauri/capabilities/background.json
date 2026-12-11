@@ -27,6 +27,7 @@
     "allow-heartwood-stop",
     "allow-heartwood-info",
     "allow-heartwood-call",
+    "allow-heartwood-skills",
     "allow-pick-files",
     "allow-pick-folder",
     "allow-read-threads",

@@ -71,6 +71,8 @@ function fakeHeartwood() {
     picked: [] as string[],
     reply: (req: HwRequest): HwReply => (req.cmd === 'status' ? STATUS_REPLY : { ok: true, paths: req.paths ?? [] }),
     calls: [] as HwRequest[],
+    skills: { code: 0, stdout: '' } as { code: number; stdout: string },
+    skillCalls: [] as (string | null)[],
   };
   const info = (): HwInfo => ({ state: hw.state, root: ROOT, restarts: 0, lastError: null });
   const port: HeartwoodPort = {
@@ -87,6 +89,10 @@ function fakeHeartwood() {
     call: vi.fn(async (req: HwRequest) => {
       hw.calls.push(req);
       return hw.reply(req);
+    }),
+    skills: vi.fn(async (update: string | null) => {
+      hw.skillCalls.push(update);
+      return hw.skills;
     }),
     pickFiles: vi.fn(async () => hw.picked),
   };

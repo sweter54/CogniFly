@@ -152,6 +152,7 @@ export const heartwoodPort: HeartwoodPort = {
   stop: () => invoke<void>('heartwood_stop'),
   info: () => invoke<HwInfo>('heartwood_info'),
   call: (request) => invoke<HwReply>('heartwood_call', { request }),
+  skills: (update) => invoke<{ code: number; stdout: string }>('heartwood_skills', { update }),
   pickFiles,
 };
 

@@ -34,6 +34,11 @@ export interface HeartwoodPort {
   info(): Promise<HwInfo>;
   /** One local API call; rejects with a transport code string. */
   call(req: HwRequest): Promise<HwReply>;
+  /**
+   * Runs the Heartwood client's `skille`: `null` lists (`--json`), `''`
+   * downloads everything, a name downloads that item; rejects with a code.
+   */
+  skills(update: string | null): Promise<{ code: number; stdout: string }>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }
