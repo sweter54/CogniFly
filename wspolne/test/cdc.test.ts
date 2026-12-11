@@ -426,6 +426,13 @@ describe('agents and releases', () => {
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ status: 'wylaczony' });
   });
 
+  test('my_role_reads_the_role_from_me', async () => {
+    const { fetchFn, calls } = fake(reply(200, { org: 'pilot', sub: 's', role: 'admin', spaces: [] }));
+    expect(await client(fetchFn).myRole()).toBe('admin');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/me');
+    expect(await client(fake(reply(200, { org: 'pilot' })).fetchFn).myRole()).toBeNull();
+  });
+
   test('plan_limit_keeps_its_data', async () => {
     const { fetchFn } = fake(reply(403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }));
     const e = await client(fetchFn).setAgentStatus('agt_1', 'aktywny', 3).catch((x: unknown) => x) as CdcError;

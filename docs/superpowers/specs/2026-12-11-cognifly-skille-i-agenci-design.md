@@ -260,3 +260,11 @@ skąd lista źródeł i `sub`; klucz łączenia agentów CDC z dyskiem; wyłącz
 przełącznika (poza zakresem); słowniczek z MCS; test 3 opisuje „Wydaj” w sekcji „Źródła”; `firms` z jedną firmą;
 tekst dla `SOURCE_UNAVAILABLE`; usunięte pytanie Q2 (jeden ekran jest w projekcie); osobne czasy dla listy
 i pobierania oraz co przy przerwaniu.
+
+
+## Aktualizacja 2026-12-12 (po briefingu o mechanice CDC/Heartwood)
+
+- Rola jest znana: CDC `GET /orgs/{org}/me` zwraca `role` (`admin|member`). Ekran „Źródła” pokazuje „Wydaj…” dla źródeł prywatnych (zawsze) i firmowych tylko adminowi; gdy CDC roli nie poda, nic nie jest ukrywane (CDC i tak odmówi `ADMIN_ONLY`). Wcześniejsze zdanie, że aplikacja roli nie zna, jest nieaktualne.
+- Folder sesji dla zadania to `<root>/<firma>` (tam leży `.claude/`), zmiana firmy oznacza nową sesję; zgodne z implementacją.
+- Znana luka poza CogniFly: blokady zadań `cdc:<id>` dają 403 `NOT_WRITER`, dopóki nikt nie ustawia `writer` przez `PUT /int/orgs/{org}/work/{workId}`. To decyzja po stronie CDC/Heartwood, aplikacja jej nie obchodzi.
+- Brak w CDC tras „wybrany agent osoby” i „limity dla klienta”: domyślny agent zostaje lokalny, limit widać tylko z odmowy `PLAN_LIMIT` lub `checks: LIMIT`.

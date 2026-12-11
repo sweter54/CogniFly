@@ -16,8 +16,8 @@ import type { HwInfo } from './heartwood.js';
 /** Shown instead of the screen while the company's files are not running. */
 export const NOT_READY_NOTE = 'Pliki firmy nie są gotowe. Poczekaj, aż Heartwood się uruchomi, albo sprawdź folder w ustawieniach.';
 
-/** A source with whether it has changes not sent to Heartwood. */
-export interface SourceView extends SourceRow { unsent: boolean }
+/** A source with whether it has changes not sent to Heartwood and whether this person may release it. */
+export interface SourceView extends SourceRow { unsent: boolean; canRelease: boolean }
 
 /** Everything the skills screen shows. */
 export interface SkillsView {
@@ -101,6 +101,21 @@ export class SkillsService {
   }
 
   /**
+   * The person's role in the company, read from CDC.
+   *
+   * Call: `await this.role()`.
+   * Output: `'admin'`, `'member'` or `null` when CDC does not answer (then
+   * nothing is hidden: CDC still refuses a release with `ADMIN_ONLY`).
+   */
+  private async role(): Promise<string | null> {
+    try {
+      return await (await this.deps.cdc()).myRole();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Reads the sources the person can edit.
    *
    * Call: `await this.sources(status)`.
@@ -111,11 +126,12 @@ export class SkillsService {
   private async sources(status: HwStatus | null): Promise<SourceView[]> {
     const here = new Set((status?.spaces ?? []).map((s) => s.space));
     const out: SourceView[] = [];
+    const role = await this.role();
     for (const loc of sourceLocations(this.deps.sub())) {
       if (!here.has(loc.space)) continue;
       const level = await this.browse(loc.space, loc.folder);
       if (!level) continue;
-      for (const s of sourcesOfLevel(level, loc.kind, loc.scope)) out.push({ ...s, unsent: hasUnsent(status, s) });
+      for (const s of sourcesOfLevel(level, loc.kind, loc.scope)) out.push({ ...s, unsent: hasUnsent(status, s), canRelease: loc.scope === 'osoba' || role !== 'member' });
     }
     return out;
   }

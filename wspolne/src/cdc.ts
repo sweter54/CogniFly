@@ -112,6 +112,8 @@ export interface CdcClient {
   agents(): Promise<CdcAgent[]>;
   /** Turns an agent on or off; `version` adds `If-Match`. Returns the agent. */
   setAgentStatus(id: string, status: 'aktywny' | 'wylaczony', version: number): Promise<CdcAgent>;
+  /** The person's role in the company (`GET /orgs/{org}/me`): `admin`, `member`, or `null` when CDC does not say. */
+  myRole(): Promise<string | null>;
   /** What releasing the source would do; changes nothing. */
   previewSource(target: ReleaseTarget): Promise<ReleasePreview>;
   /** Releases exactly the preview's files; returns the number of the new release. */
@@ -479,6 +481,10 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'GET', path: `${orgPath}/agents` });
       const list = Array.isArray(body) ? body : itemsOf(body);
       return list.filter(isObject).map(toAgent);
+    },
+    async myRole() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/me` });
+      return isObject(body) && typeof body.role === 'string' ? body.role : null;
     },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: 'PATCH', path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });

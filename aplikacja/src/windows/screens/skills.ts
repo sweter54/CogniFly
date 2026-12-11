@@ -256,7 +256,7 @@ export function mountSkills(call: Call): SkillsScreen {
       return row(
         el('span', s.handle, 'name'), badge(s.kind === 'agent' ? 'agent' : 'skill'), badge(s.scope === 'osoba' ? 'prywatny' : 'firma'),
         ...(s.unsent ? [badge('niewysłane zmiany', true)] : []),
-        el('span', '', 'spacer'), go,
+        el('span', '', 'spacer'), ...(s.canRelease ? [go] : [badge('tylko admin')]),
       );
     }));
   }
