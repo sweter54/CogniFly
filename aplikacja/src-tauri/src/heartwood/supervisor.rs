@@ -2,7 +2,7 @@
 //!
 //! One supervisor task per launch restarts the daemon with
 //! exponential backoff. Its state is shared with the commands for
-//! `heartwood_info`; stopping kills the child and waits for the task.
+//! `heartwood_info`; stopping ends the child (SIGTERM, then SIGKILL) and waits for the task.
 //! Our child is recorded (`orphan`), so after a hard app kill its
 //! orphan with a stale config is replaced on the next start.
 
@@ -440,6 +440,23 @@ async fn run_once(
     outcome
 }
 
+/// Stops our child politely: SIGTERM, a grace period, then SIGKILL.
+///
+/// Call: `stop_child(&mut child).await` when stop is requested.
+/// Expects: our spawned child (it may have exited already).
+/// Output: none; the child is reaped. SIGTERM lets the daemon finish
+/// a write and release its locks; only a child still alive after
+/// `ORPHAN_WAIT` gets SIGKILL.
+async fn stop_child(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        orphan::request_stop(pid).await;
+        if tokio::time::timeout(ORPHAN_WAIT, child.wait()).await.is_ok() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+}
+
 /// Waits for our running child to exit or for stop.
 ///
 /// Call: `watch_child(&mut child, &socket, status, stopped, started)`.
@@ -464,7 +481,7 @@ async fn watch_child(
         }
         outcome = mark_ready(socket, status) => outcome,
         _ = stopped => {
-            let _ = child.kill().await;
+            stop_child(child).await;
             Outcome::Stopped
         }
     }
@@ -911,6 +928,45 @@ mod process_tests {
             .success();
         assert!(!alive, "daemon still running after stop");
         assert_eq!(sup.info().state, Phase::Disabled);
+    }
+
+    #[tokio::test]
+    async fn stop_sends_sigterm_before_any_kill() {
+        let dir = temp_dir();
+        let started = dir.join("started");
+        let term = dir.join("got-term");
+        let body = format!(
+            "trap 'touch \'{}\'; exit 0' TERM\ntouch '{}'\nsleep 30 &\nwait",
+            term.display(),
+            started.display()
+        );
+        let sup = Supervisor::default();
+        sup.start(launch(&dir, script(&dir, &body))).await;
+        assert!(wait_until(Duration::from_secs(5), || started.exists()).await);
+        sup.stop(Phase::Disabled).await;
+        assert!(term.exists(), "the daemon was killed without SIGTERM");
+    }
+
+    #[tokio::test]
+    async fn daemon_ignoring_sigterm_is_killed_after_the_grace_period() {
+        let dir = temp_dir();
+        let pid_file = dir.join("pid");
+        let body = format!(
+            "trap '' TERM\necho $$ > '{}'\nwhile :; do sleep 1; done",
+            pid_file.display()
+        );
+        let sup = Supervisor::default();
+        sup.start(launch(&dir, script(&dir, &body))).await;
+        assert!(wait_until(Duration::from_secs(5), || pid_file.exists()).await);
+        // Let the script reach `trap` and the loop.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        sup.stop(Phase::Disabled).await;
+        assert!(!alive(pid), "a daemon ignoring SIGTERM must still be killed");
     }
 
     #[tokio::test]

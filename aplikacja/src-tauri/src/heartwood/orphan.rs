@@ -309,6 +309,26 @@ async fn signal(pid: u32, sig: &str) {
         .await;
 }
 
+/// Asks a process to stop with SIGTERM.
+///
+/// Call: `request_stop(pid).await` for our own child before waiting
+/// for it (SIGKILL only after the wait).
+/// Expects: the PID of a daemon we spawned or just confirmed `Ours`.
+/// Output: none; errors (process already gone) are ignored. A no-op
+/// off Unix.
+#[cfg(unix)]
+pub async fn request_stop(pid: u32) {
+    signal(pid, "-TERM").await;
+}
+
+/// Non-Unix stand-in: nothing to signal.
+///
+/// Call: `request_stop(pid).await`.
+/// Expects: anything.
+/// Output: none.
+#[cfg(not(unix))]
+pub async fn request_stop(_pid: u32) {}
+
 /// Waits until a PID is no longer our daemon.
 ///
 /// Call: `wait_gone(pid, &config_path, wait).await`.
