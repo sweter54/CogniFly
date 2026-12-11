@@ -1916,4 +1916,20 @@ describe('Controller: refresh races', () => {
     expect(cleared).toBeGreaterThan(-1);
     expect(views.slice(cleared).filter((v) => (v.files.status?.conflicts.length ?? 0) > 0)).toEqual([]);
   });
+
+  it('a_task_action_refreshes_with_a_poll_that_began_after_it', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    const g = gate();
+    state.tasksGate = g.held;
+    const running = c.poll(); // reads the task as it is before the action
+    await settle();
+    state.tasks = [task(1, 'w_trakcie', { ownerSub: ME, version: 99 })];
+    const taken = c.handlers()['inbox.take']!({ id: id(1) });
+    await settle();
+    g.release();
+    await running;
+    await taken;
+    await vi.waitFor(() => expect(c.current().tasks[0]).toMatchObject({ state: 'w_trakcie', version: 99 }));
+  });
 });
