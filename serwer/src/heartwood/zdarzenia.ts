@@ -216,14 +216,17 @@ async function lockBroken(d: LockDetail, l: Lookup): Promise<Draft> {
 async function changeRejected(d: RejectedDetail, l: Lookup): Promise<Draft> {
   const author = await l.personOf(d.org, d.by);
   const space = spaceName(d.space);
-  const file = shownPath(space, d.path);
   const conflict = d.reason === 'conflict';
+  // The event is stored in the company history that every member reads, so a
+  // private space never gets its file path there (only the author is told).
+  const priv = d.space.startsWith('user:');
+  const what = priv ? 'pliku w Prywatnych' : `pliku ${shownPath(space, d.path)}`;
   return {
     typ: conflict ? 'pliki.zmiana.konflikt' : 'pliki.zmiana.odrzucona',
     opis: conflict
-      ? `Konflikt pliku ${file}: przepisz swoje zmiany z kopii konfliktu`
-      : `Zmiana pliku ${file} odrzucona (${REASONS[d.reason]})`,
-    podmiot: { org: d.org, sciezka: `${space}/${d.path}` },
+      ? `Konflikt ${what}: przepisz swoje zmiany z kopii konfliktu`
+      : `Zmiana ${what} odrzucona (${REASONS[d.reason]})`,
+    podmiot: priv ? { org: d.org } : { org: d.org, sciezka: `${space}/${d.path}` },
     task: conflict,
     recipients: author ? [author] : [],
   };
