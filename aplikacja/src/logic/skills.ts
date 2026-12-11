@@ -227,6 +227,24 @@ export function agentChoices(rows: readonly SkillRow[]): AgentChoice[] {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** One line of the agent selector at a task. */
+export interface AgentOption { value: string; label: string; download: boolean }
+
+/**
+ * Lines of the agent selector.
+ *
+ * Call: `agentOptions(choices)`.
+ * Expects: the choices of `agentChoices`.
+ * Output: "Bez agenta" first (empty value), then each agent; one still
+ * to download says so in its label.
+ */
+export function agentOptions(choices: readonly AgentChoice[]): AgentOption[] {
+  return [
+    { value: '', label: 'Bez agenta', download: false },
+    ...choices.map((c) => ({ value: c.name, label: c.download ? `${c.name} (do pobrania)` : c.name, download: c.download })),
+  ];
+}
+
 /**
  * Tells whether the company's folder can be the folder of a session.
  *

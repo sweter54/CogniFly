@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CdcError } from '@cognifly/wspolne/cdc';
 import type { HwBrowse, HwStatus } from '../src/logic/heartwood.js';
 import {
-  agentChoices, agentRows, companyFolderReady, diskName, hasUnsent, hasUpdates, parseSkillsList, readDefaultAgent,
+  agentChoices, agentOptions, agentRows, companyFolderReady, diskName, hasUnsent, hasUpdates, parseSkillsList, readDefaultAgent,
   reportLines, sessionFolder, skillsError, sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent,
 } from '../src/logic/skills.js';
 import { memoryStore } from '../src/logic/storage.js';
@@ -82,6 +82,16 @@ describe('agents', () => {
   it('knows when something can be downloaded', () => {
     expect(hasUpdates(parseSkillsList(list([row('a')]))!.rows)).toBe(false);
     expect(hasUpdates(parseSkillsList(list([row('a'), row('b', { state: 'nowy', installed: null })]))!.rows)).toBe(true);
+  });
+});
+
+describe('agentOptions', () => {
+  it('puts "Bez agenta" first and marks downloads', () => {
+    expect(agentOptions([{ name: 'a', download: false }, { name: 'b', download: true }])).toEqual([
+      { value: '', label: 'Bez agenta', download: false },
+      { value: 'a', label: 'a', download: false },
+      { value: 'b', label: 'b (do pobrania)', download: true },
+    ]);
   });
 });
 

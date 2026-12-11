@@ -9,6 +9,7 @@ import { mountLayout } from './layout-controls.js';
 import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
+import { mountSkills } from './screens/skills.js';
 import { installErrorLog, reportError } from './diagnostics.js';
 import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
 import { linkState, linkStatus } from '../logic/link-state.js';
@@ -16,7 +17,7 @@ import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
 import { byId, connect, messageFor, setStatus } from './ui.js';
 
-const SCREENS: Screen[] = ['login', 'inbox', 'files', 'settings'];
+const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'settings'];
 
 /**
  * Updates the header for the session state.
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
   const login = mountLogin(call, () => view.workFolder !== '');
   const inbox = mountInbox(call);
   const files = mountFiles(call);
+  const skills = mountSkills(call);
   mountLayout();
   const settings = mountSettings(call, () => {
     login.reset();
@@ -172,6 +174,8 @@ async function main(): Promise<void> {
     showOnly(current);
     if (current === 'files') files.show(view);
     else files.hide();
+    if (current === 'skills') skills.show();
+    else skills.hide();
     if (current === 'inbox') inbox.render(view);
     if (current === 'settings') {
       settings.showFolder(view.workFolder);

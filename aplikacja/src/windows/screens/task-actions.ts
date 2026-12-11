@@ -9,6 +9,7 @@ import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '
 import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { type IconName } from '../../logic/action-icons.js';
 import { cleanSessionTitle } from '../../logic/claude-link.js';
+import { agentOptions, type AgentOption } from '../../logic/skills.js';
 import { RpcError } from '../../logic/rpc.js';
 import { armed, button, byId, el, icon, messageFor, setStatus, type Call } from '../ui.js';
 
@@ -249,15 +250,45 @@ function sessionForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardC
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
   byId<HTMLButtonElement>('dlg-send').textContent = 'Otwórz w Edytorze';
+  const agents = mountAgentChoice(ctx);
   form.onsubmit = (e) => {
     e.preventDefault();
     const title = text.value;
     void sendFromDialog(ctx, async () => {
-      await ctx.call('task.openInClaude', { id: task.id, newThread: true, title });
+      const agent = agents.selected();
+      if (agent?.download) await ctx.call('skills.update', { name: agent.value }, 300_000);
+      if (agent) await ctx.call('skills.setDefaultAgent', { name: agent.value || null });
+      await ctx.call('task.openInClaude', { id: task.id, newThread: true, title, ...(agent && agent.value ? { agent: agent.value } : {}) });
       close();
       return { text: 'Otwieram nowy wątek w Edytorze — wyślij polecenie.', kind: 'ok' };
     });
   };
+}
+
+/**
+ * Fills the agent selector of the session form.
+ *
+ * Call: `const agents = mountAgentChoice(ctx)` when the session form opens.
+ * Expects: the dialog markup (`#dlg-agent-row`, `#dlg-agent`).
+ * Output: `selected()` gives the chosen option, `undefined` while the
+ * selector is hidden (no agents, the company's folder does not run, or
+ * the list was not read yet). The row appears when the choices arrive;
+ * the agent last chosen for the company is preselected.
+ */
+function mountAgentChoice(ctx: CardContext): { selected: () => AgentOption | undefined } {
+  const row = byId('dlg-agent-row');
+  const select = byId<HTMLSelectElement>('dlg-agent');
+  let options: AgentOption[] = [];
+  row.hidden = true;
+  select.replaceChildren();
+  void ctx.call('skills.choices', {}).then((choices) => {
+    if (!choices.ready || choices.choices.length === 0) return;
+    options = agentOptions(choices.choices);
+    for (const o of options) select.append(new Option(o.label, o.value));
+    select.value = choices.defaultAgent ?? '';
+    row.hidden = false;
+  }).catch(() => undefined);
+  return { selected: () => (row.hidden ? undefined : options.find((o) => o.value === select.value)) };
 }
 
 /**
@@ -291,7 +322,7 @@ function openForm(task: Task, draft: Draft, ctx: CardContext): void {
   byId<HTMLButtonElement>('dlg-send').disabled = false;
   byId('dlg-title').textContent = actionLabel(draft.action, false);
   byId<HTMLButtonElement>('dlg-cancel').onclick = close;
-  for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row']) byId(id).hidden = true;
+  for (const id of ['dlg-text-row', 'dlg-person-row', 'dlg-acceptor-row', 'dlg-agent-row']) byId(id).hidden = true;
   byId<HTMLTextAreaElement>('dlg-text').required = false; // a hidden required field would block the submit
   byId<HTMLTextAreaElement>('dlg-text').rows = 3;
   if (draft.form === 'reason') reasonForm(form, task, draft, ctx, close);

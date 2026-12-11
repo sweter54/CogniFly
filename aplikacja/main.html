@@ -28,6 +28,7 @@
         <button type="button" class="nav-item" data-section="wszystkie" title="Wszystkie"><span class="icon" aria-hidden="true">≡</span><span class="label">Wszystkie</span><span class="count"></span></button>
         <hr />
         <button type="button" class="nav-item" data-go="files" title="Pliki"><span class="icon" aria-hidden="true">▤</span><span class="label">Pliki</span></button>
+        <button type="button" class="nav-item" data-go="skills" title="Skille i agenci"><span class="icon" aria-hidden="true">◈</span><span class="label">Skille i agenci</span></button>
         <button type="button" class="nav-item" data-go="settings" title="Ustawienia"><span class="icon" aria-hidden="true">⚙</span><span class="label">Ustawienia</span></button>
       </nav>
     </aside>
@@ -160,6 +161,35 @@
         </template>
       </section>
 
+      <section id="screen-skills" hidden>
+        <div class="bar">
+          <h1>Skille i agenci</h1>
+          <button type="button" id="skills-refresh" class="secondary">Odśwież</button>
+        </div>
+        <p id="skills-note" class="hint" role="status" hidden></p>
+        <section id="skills-local" hidden>
+          <h2>Na tym komputerze</h2>
+          <p class="hint">Z tych wersji korzysta Claude (folder firmy, <code>.claude</code>). Nowe wersje pobierasz sam.</p>
+          <div class="actions"><button type="button" id="skills-update-all">Pobierz wszystko</button></div>
+          <p id="skills-empty" class="muted" hidden>Firma nie ma jeszcze skilli ani agentów dla Ciebie.</p>
+          <ul id="skills-list" class="skill-list"></ul>
+          <ul id="skills-report" class="issue-lines"></ul>
+          <details id="skills-elsewhere" hidden><summary>Nie z Heartwood (tylko podgląd)</summary><ul id="skills-foreign" class="skill-list"></ul></details>
+        </section>
+        <section id="skills-agents" hidden>
+          <h2>Agenci</h2>
+          <p id="agents-note" class="hint" hidden></p>
+          <p class="hint">Aktywnego agenta możesz wybrać przy zadaniu („Pracuj w Claude”). „Domyślny” podpowiada się tam jako pierwszy.</p>
+          <ul id="agents-list" class="skill-list"></ul>
+        </section>
+        <section id="skills-sources" hidden>
+          <h2>Źródła</h2>
+          <p class="hint">Źródła do edycji. Claude używa wersji pobranych w sekcji „Na tym komputerze”. Po wydaniu wersji każdy pobiera ją sam.</p>
+          <p id="sources-empty" class="muted" hidden>Brak źródeł na tym komputerze.</p>
+          <ul id="sources-list" class="skill-list"></ul>
+        </section>
+      </section>
+
       <section id="screen-files" hidden>
         <div class="bar">
           <h1 id="files-title">Pliki</h1>
@@ -234,11 +264,28 @@
         <h2 id="dlg-title"></h2>
         <p id="dlg-error" class="dlg-error" role="alert" hidden></p>
         <label id="dlg-text-row"><span id="dlg-text-label"></span><textarea id="dlg-text" rows="3"></textarea></label>
+        <label id="dlg-agent-row" hidden>Agent <select id="dlg-agent"></select></label>
         <label id="dlg-person-row"><span id="dlg-person-label"></span><select id="dlg-person"></select></label>
         <label id="dlg-acceptor-row" hidden>Kto akceptuje <select id="dlg-acceptor"></select></label>
         <div class="actions">
           <button type="button" id="dlg-cancel" class="secondary">Anuluj</button>
           <button type="submit" id="dlg-send"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="release-dialog" aria-labelledby="rel-title">
+      <form id="rel-form" method="dialog">
+        <h2 id="rel-title"></h2>
+        <p id="rel-error" class="dlg-error" role="alert" hidden></p>
+        <p id="rel-pinned" class="hint"></p>
+        <ul id="rel-files" class="skill-list"></ul>
+        <ul id="rel-checks" class="issue-lines"></ul>
+        <p id="rel-extra" class="hint" hidden></p>
+        <label id="rel-note-row">Notatka do wydania (opcjonalnie) <input id="rel-note" maxlength="500" /></label>
+        <div class="actions">
+          <button type="button" id="rel-cancel" class="secondary">Zamknij</button>
+          <button type="button" id="rel-send" class="secondary" hidden>Wyślij zmiany</button>
+          <button type="submit" id="rel-release">Wydaj wersję</button>
         </div>
       </form>
     </dialog>
