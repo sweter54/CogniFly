@@ -313,25 +313,45 @@ pub fn resolve(
 
 /// Writes the generated config with owner-only permissions.
 ///
-/// Call: `write(&resolved)` before (re)starting the daemon.
+/// Call: `write(&resolved)` from `Supervisor::start`, after the old
+/// daemon has stopped.
 /// Expects: a resolved config; `text: None` writes nothing.
-/// Output: the file (and its folder) created or replaced with mode
-/// 0600 on Unix; `Err("CONFIG_WRITE")` on an I/O failure.
+/// Output: the file (and its folder) created or replaced atomically
+/// with mode 0600 on Unix; `Err("CONFIG_WRITE")` on an I/O failure.
 pub fn write(resolved: &Resolved) -> Result<(), String> {
     let Some(text) = &resolved.text else { return Ok(()) };
     write_private(&resolved.path, text).map_err(|_| "CONFIG_WRITE".into())
 }
 
-/// Writes a file readable by its owner only.
+/// Writes a file readable by its owner only, atomically.
 ///
 /// Call: `write_private(&path, text)` for the config or PID record.
 /// Expects: any path; missing parent folders are created.
-/// Output: the file created or replaced with mode 0600 on Unix (an
-/// older file is tightened too), or the I/O error.
+/// Output: the file created or replaced with mode 0600 on Unix. The
+/// text goes to `<path>.tmp` first and is renamed over `path`, so a
+/// reader (or a crash) never sees a half-written file; on failure the
+/// temp file is removed and the I/O error returned.
 pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    let written = write_new(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// Creates a fresh owner-only file with the given text.
+///
+/// Call: `write_new(&tmp, text)` from `write_private`.
+/// Expects: a folder that exists.
+/// Output: the file (mode 0600 on Unix, an older file is truncated
+/// and tightened), or the I/O error.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -504,6 +524,27 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_replaces_the_file_atomically_and_leaves_no_temp() {
+        let dir = std::env::temp_dir()
+            .join(format!("cf-hw-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("heartwood.toml");
+        write_private(&path, "old = \"1\"\n").unwrap();
+        // A leftover temp file of an interrupted write must not matter.
+        std::fs::write(dir.join("heartwood.toml.tmp"), "half").unwrap();
+        write_private(&path, "new = \"2\"\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new = \"2\"\n");
+        assert!(!dir.join("heartwood.toml.tmp").exists());
+        // A failed write keeps the old file whole.
+        let blocked = dir.join("dir.toml");
+        std::fs::create_dir_all(&blocked).unwrap();
+        assert!(write_private(&blocked, "x").is_err());
+        assert!(blocked.is_dir());
+        assert!(!dir.join("dir.toml.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -154,11 +154,7 @@ pub fn record_path(config: &Path) -> PathBuf {
 pub fn save(config: &Path, pid: u32, digest: &str) {
     let text = render(&Record { pid, digest: digest.to_string() });
     let path = record_path(config);
-    let tmp = path.with_extension("pid.tmp");
-    let written = super::config::write_private(&tmp, &text)
-        .and_then(|()| std::fs::rename(&tmp, &path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+    if let Err(e) = super::config::write_private(&path, &text) {
         log::warn!("heartwood: cannot write {}: {e}", path.display());
     }
 }

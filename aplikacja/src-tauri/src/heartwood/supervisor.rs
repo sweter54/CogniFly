@@ -6,7 +6,7 @@
 //! Our child is recorded (`orphan`), so after a hard app kill its
 //! orphan with a stale config is replaced on the next start.
 
-use super::config::{socket_path, Resolved};
+use super::config::{self, socket_path, Resolved};
 use super::orphan::{self, Answering, Ownership};
 use super::socket::probe;
 use serde::Serialize;
@@ -168,16 +168,26 @@ impl Supervisor {
     /// Starts (or restarts) the daemon for a launch.
     ///
     /// Call: `sup.start(launch).await` from `heartwood_start`.
-    /// Expects: a resolved launch whose config file is written.
+    /// Expects: a resolved launch; its config file is not written yet.
     /// Output: the new state. The same launch as the running one is
-    /// a no-op; a different one stops the old daemon first.
-    pub async fn start(&self, launch: Launch) -> HeartwoodInfo {
+    /// a no-op; a different one stops the old daemon first and only
+    /// then writes the config file (atomically). `Err("CONFIG_WRITE")`
+    /// when that fails: nothing runs and the state is `disabled`.
+    pub async fn start(&self, launch: Launch) -> Result<HeartwoodInfo, String> {
         let mut current = self.current.lock().await;
         if current.as_ref().is_some_and(|r| r.launch == launch) {
-            return self.info();
+            return Ok(self.info());
         }
         if let Some(old) = current.take() {
             halt(old).await;
+        }
+        if let Err(code) = config::write(&launch.config) {
+            update(&self.status, |s| {
+                s.state = Phase::Disabled;
+                s.restarts = 0;
+                s.last_error = Some(code.clone());
+            });
+            return Err(code);
         }
         update(&self.status, |s| {
             s.state = Phase::Starting;
@@ -189,7 +199,7 @@ impl Supervisor {
         let status = self.status.clone();
         let task = spawn(supervise(launch.clone(), status, stopped));
         *current = Some(Running { launch, stop, task });
-        self.info()
+        Ok(self.info())
     }
 
     /// Stops the daemon, if any, and sets the reported phase.
@@ -802,7 +812,7 @@ mod process_tests {
         let l = own_launch(dir, script(dir, "exit 1"), "new");
         orphan::save(&l.config.path, fake.pid, "0000000000000000");
         let sup = Supervisor::default();
-        sup.start(l).await;
+        sup.start(l).await.unwrap();
         let adopted = wait_until(Duration::from_secs(5), || {
             sup.info().last_error.as_deref() == Some(EXTERNAL_NOTE)
         })
@@ -825,7 +835,7 @@ mod process_tests {
         let l = own_launch(&dir, script(&dir, &body), "new");
         let want = digest_of(&l);
         let sup = Supervisor::default();
-        sup.start(l).await;
+        sup.start(l).await.unwrap();
         let up = wait_until(Duration::from_secs(10), || marker.exists()).await;
         assert!(up, "{:?}", sup.info());
         assert!(!alive(fake.pid), "stale orphan still running");
@@ -847,7 +857,7 @@ mod process_tests {
         let l = own_launch(&dir, script(&dir, &body), "same");
         orphan::save(&cfg, fake.pid, &digest_of(&l));
         let sup = Supervisor::default();
-        sup.start(l).await;
+        sup.start(l).await.unwrap();
         let running = wait_until(Duration::from_secs(5), || {
             sup.info().state == Phase::Running
         })
@@ -867,7 +877,7 @@ mod process_tests {
         let l = own_launch(&dir, script(&dir, "exit 1"), "same");
         orphan::save(&cfg, fake.pid, &digest_of(&l));
         let sup = Supervisor::default();
-        sup.start(l).await;
+        sup.start(l).await.unwrap();
         let running = wait_until(Duration::from_secs(5), || {
             sup.info().state == Phase::Running
         })
@@ -897,7 +907,7 @@ mod process_tests {
     async fn crashing_daemon_is_restarting() {
         let dir = temp_dir();
         let sup = Supervisor::default();
-        sup.start(launch(&dir, script(&dir, "exit 1"))).await;
+        sup.start(launch(&dir, script(&dir, "exit 1"))).await.unwrap();
         let crashed = wait_until(Duration::from_secs(5), || {
             let i = sup.info();
             i.state == Phase::Restarting && i.restarts >= 1
@@ -914,7 +924,7 @@ mod process_tests {
         let pid_file = dir.join("pid");
         let body = format!("echo $$ > '{}'\nexec sleep 30", pid_file.display());
         let sup = Supervisor::default();
-        sup.start(launch(&dir, script(&dir, &body))).await;
+        sup.start(launch(&dir, script(&dir, &body))).await.unwrap();
         let up = wait_until(Duration::from_secs(5), || pid_file.exists()).await;
         assert!(up);
         assert_eq!(sup.info().state, Phase::Starting);
@@ -941,7 +951,7 @@ mod process_tests {
             started.display()
         );
         let sup = Supervisor::default();
-        sup.start(launch(&dir, script(&dir, &body))).await;
+        sup.start(launch(&dir, script(&dir, &body))).await.unwrap();
         assert!(wait_until(Duration::from_secs(5), || started.exists()).await);
         sup.stop(Phase::Disabled).await;
         assert!(term.exists(), "the daemon was killed without SIGTERM");
@@ -956,7 +966,7 @@ mod process_tests {
             pid_file.display()
         );
         let sup = Supervisor::default();
-        sup.start(launch(&dir, script(&dir, &body))).await;
+        sup.start(launch(&dir, script(&dir, &body))).await.unwrap();
         assert!(wait_until(Duration::from_secs(5), || pid_file.exists()).await);
         // Let the script reach `trap` and the loop.
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -970,6 +980,41 @@ mod process_tests {
     }
 
     #[tokio::test]
+    async fn config_is_replaced_only_after_the_old_daemon_stopped() {
+        let dir = temp_dir();
+        let cfg = dir.join("hw.toml");
+        let seen = dir.join("seen-at-term");
+        let started = dir.join("started");
+        let body = format!(
+            "trap 'cat \'{}\' > \'{}\'; exit 0' TERM\ntouch '{}'\nsleep 30 &\nwait",
+            cfg.display(),
+            seen.display(),
+            started.display()
+        );
+        let bin = script(&dir, &body);
+        let sup = Supervisor::default();
+        sup.start(own_launch(&dir, bin.clone(), "old\n")).await.unwrap();
+        assert!(wait_until(Duration::from_secs(5), || started.exists()).await);
+        sup.start(own_launch(&dir, bin, "new\n")).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "old\n");
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "new\n");
+        sup.stop(Phase::Disabled).await;
+    }
+
+    #[tokio::test]
+    async fn unwritable_config_starts_nothing() {
+        let dir = temp_dir();
+        let blocker = dir.join("file");
+        std::fs::write(&blocker, "x").unwrap();
+        let mut l = own_launch(&dir, script(&dir, "exit 1"), "t");
+        l.config.path = blocker.join("hw.toml");
+        let sup = Supervisor::default();
+        assert_eq!(sup.start(l).await, Err("CONFIG_WRITE".to_string()));
+        assert_eq!(sup.info().state, Phase::Disabled);
+        assert_eq!(sup.info().last_error.as_deref(), Some("CONFIG_WRITE"));
+    }
+
+    #[tokio::test]
     async fn external_daemon_is_adopted_not_spawned() {
         let dir = temp_dir();
         let sock = socket_path(&dir);
@@ -978,7 +1023,7 @@ mod process_tests {
         let marker = dir.join("spawned");
         let body = format!("touch '{}'", marker.display());
         let sup = Supervisor::default();
-        sup.start(launch(&dir, script(&dir, &body))).await;
+        sup.start(launch(&dir, script(&dir, &body))).await.unwrap();
         let adopted = wait_until(Duration::from_secs(5), || {
             sup.info().last_error.as_deref() == Some(EXTERNAL_NOTE)
         })

@@ -17,14 +17,15 @@ use std::path::Path;
 use supervisor::{HeartwoodInfo, Launch, Phase, Supervisor};
 use tauri::State;
 
-/// Resolves config and binary and writes the config file.
+/// Resolves config and binary; the config file is written later.
 ///
 /// Call: `prepare(server_url, ws_url, org, identity_url, root)`.
 /// Expects: the URLs built into the app (empty = disabled; empty
 /// `identity_url` = no access check) and the sync root.
 /// Output: the launch (root kept out of the work folder's git), or
 /// `DISABLED`, `BAD_ROOT`, `ROOT_TOO_LONG`, `NOT_INSTALLED`,
-/// `NO_EXE`, `CONFIG_WRITE`.
+/// `NO_EXE`. (`CONFIG_WRITE` comes from `Supervisor::start`, which
+/// writes the file only after the old daemon has stopped.)
 fn prepare(
     server_url: &str,
     ws_url: &str,
@@ -36,7 +37,6 @@ fn prepare(
         config::resolve(server_url, ws_url, org, identity_url, Path::new(root))?;
     config::exclude_from_git(&resolved.root);
     let bin = config::find_binary()?;
-    config::write(&resolved)?;
     Ok(Launch { bin, config: resolved })
 }
 
@@ -59,7 +59,7 @@ pub async fn heartwood_start(
     sup: State<'_, Supervisor>,
 ) -> Result<HeartwoodInfo, String> {
     match prepare(&server_url, &ws_url, &org, &identity_url, &root) {
-        Ok(launch) => Ok(sup.start(launch).await),
+        Ok(launch) => sup.start(launch).await,
         Err(code) => {
             if let Some(phase) = Phase::for_error(&code) {
                 sup.stop(phase).await;
