@@ -1,9 +1,10 @@
 // Contract between UI windows and the background window: method names,
 // window labels and pushed events. Shared by both sides.
 import type { Mode, Person, Task } from '@cognifly/wspolne/api';
-import type { CdcNotification } from '@cognifly/wspolne/cdc';
+import type { CdcNotification, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
+import type { ChoicesView, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
@@ -11,7 +12,7 @@ import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../
 export const WINDOWS = { background: 'background', main: 'main' } as const;
 
 /** Screens of the main window. */
-export type Screen = 'login' | 'inbox' | 'files' | 'settings';
+export type Screen = 'login' | 'inbox' | 'files' | 'skills' | 'settings';
 
 /** Event pushed to the main window after every view change. */
 export const INBOX_EVENT = 'cognifly://inbox';
@@ -109,7 +110,20 @@ export interface Methods {
   'task.cancel': { params: { id: string; note?: string }; result: { ok: true } };
   'session.logout': { params: Record<string, never>; result: { ok: true } };
   /** `title` names a new session (Claude is asked to do it in the prompt). */
-  'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string }; result: { ok: true } };
+  /** `agent` (a name on disk) starts the prompt with `@agent-<name>`; a bad one is refused. */
+  'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string; agent?: string }; result: { ok: true } };
+  /** The whole skills and agents screen of the active company. */
+  'skills.list': { params: Record<string, never>; result: SkillsView };
+  /** The agents to choose from at a task (from the Heartwood client, no CDC call). */
+  'skills.choices': { params: Record<string, never>; result: ChoicesView };
+  /** Downloads one item (`name`) or everything (`''`) with the Heartwood client. */
+  'skills.update': { params: { name: string }; result: { ok: boolean; report: string[] } };
+  'skills.agentStatus': { params: { id: string; status: 'aktywny' | 'wylaczony' }; result: { ok: true } };
+  /** Remembers (or with `null` clears) the agent chosen for the active company. */
+  'skills.setDefaultAgent': { params: { name: string | null }; result: { ok: true } };
+  'skills.sendChanges': { params: ReleaseTarget; result: { sent: number } };
+  'skills.preview': { params: ReleaseTarget; result: { preview: ReleasePreview; unsent: boolean } };
+  'skills.release': { params: { target: ReleaseTarget; files: ReleaseFile[]; note?: string }; result: { n: number } };
   /** The person opened a task: its unread notifications become read. */
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */

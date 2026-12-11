@@ -1864,3 +1864,88 @@ describe('Controller: company status', () => {
     expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
   });
 });
+
+
+describe('skills and agents', () => {
+  const FOLDER = '/Users/m/Praca';
+  const COMPANY_ROOT = `${FOLDER}/Pliki/pilot`;
+  const LIST = (items: unknown[]) => JSON.stringify({ firms: [{ org: 'pilot', folder: `${COMPANY_ROOT}/pilot/.claude`, items, foreign: [], above: { folder: null, items: [] }, warnings: [], notice: null, error: null }], personal: [] });
+  const AGENT = { id: 'agt_1', handle: 'ksiegowa', title: 'Księgowa', scope: 'firma', source: 'heartwood', status: 'aktywny', version: 3 };
+
+  /** A started controller whose daemon runs on the company's folder. */
+  async function running(over: { stdout?: string; agents?: unknown[] } = {}) {
+    const s = setup({ workFolder: FOLDER, tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    vi.mocked(s.ports.heartwood.info).mockResolvedValue({ state: 'running', root: COMPANY_ROOT, restarts: 0, lastError: null });
+    s.hw.skills = { code: 0, stdout: over.stdout ?? LIST([{ name: 'ksiegowa', kind: 'agent', source: 'firma', installed: 1, released: 1, state: 'aktualny' }]) };
+    s.state.cdcAnswer['/agents'] = Array.from({ length: 8 }, () => [200, over.agents ?? [AGENT]] as [number, unknown]);
+    await s.c.start();
+    return s;
+  }
+
+  it('opens a new session in the company folder with the chosen agent', async () => {
+    const { c, ports } = await running();
+    await c.handlers()['task.openInClaude']!({ id: id(1), newThread: true, agent: 'ksiegowa' });
+    const url = new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]);
+    expect(url.searchParams.get('folder')).toBe(`${COMPANY_ROOT}/pilot`);
+    expect(url.searchParams.get('q')).toBe(`@agent-ksiegowa Pracuj nad zadaniem CogniFly ${id(1)}`);
+  });
+
+  it('refuses an agent that is not a valid name, before any link is made', async () => {
+    const { c, ports } = await running();
+    vi.mocked(ports.openUrl).mockClear();
+    await expect(c.handlers()['task.openInClaude']!({ id: id(1), newThread: true, agent: 'x y' })).rejects.toMatchObject({ code: 'BAD_AGENT' });
+    expect(ports.openUrl).not.toHaveBeenCalled();
+  });
+
+  it('refuses an agent while the company folder does not run, and keeps the work folder', async () => {
+    const { c, ports, hw } = setup({ workFolder: FOLDER, tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    hw.state = 'starting';
+    await c.start();
+    await expect(c.handlers()['task.openInClaude']!({ id: id(1), newThread: true, agent: 'ksiegowa' })).rejects.toMatchObject({ code: 'NOT_READY' });
+    await c.handlers()['task.openInClaude']!({ id: id(1), newThread: true });
+    expect(new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).searchParams.get('folder')).toBe(FOLDER);
+  });
+
+  it('lists the screen from the client and CDC, and joins the agent with the disk', async () => {
+    const { c, hw } = await running();
+    const view = await c.handlers()['skills.list']!({}) as { ready: boolean; list: { rows: unknown[] }; agents: { disk: string; onDisk: boolean }[] };
+    expect(view.ready).toBe(true);
+    expect(view.list.rows).toHaveLength(1);
+    expect(view.agents).toMatchObject([{ disk: 'ksiegowa', onDisk: true }]);
+    expect(hw.skillCalls.at(-1)).toBeNull();
+  });
+
+  it('shows only a note while the company folder does not run', async () => {
+    const { c, hw } = setup({ workFolder: FOLDER });
+    hw.state = 'starting';
+    await c.start();
+    expect(await c.handlers()['skills.list']!({})).toMatchObject({ ready: false, list: null, agents: [] });
+    expect(hw.skillCalls).toEqual([]);
+  });
+
+  it('offers the agents on disk as choices', async () => {
+    const { c } = await running();
+    expect(await c.handlers()['skills.choices']!({})).toEqual({ ready: true, choices: [{ name: 'ksiegowa', download: false }], defaultAgent: null });
+    await c.handlers()['skills.setDefaultAgent']!({ name: 'ksiegowa' });
+    expect(await c.handlers()['skills.choices']!({})).toMatchObject({ defaultAgent: 'ksiegowa' });
+    await expect(c.handlers()['skills.setDefaultAgent']!({ name: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('downloads with the client: all, or one valid name', async () => {
+    const { c, hw } = await running({ stdout: 'agent ksiegowa: zainstalowany (wydanie 1).\n' });
+    expect(await c.handlers()['skills.update']!({ name: '' })).toEqual({ ok: true, report: ['agent ksiegowa: zainstalowany (wydanie 1).'] });
+    await c.handlers()['skills.update']!({ name: 'ksiegowa' });
+    expect(hw.skillCalls).toEqual(['', 'ksiegowa']);
+    await expect(c.handlers()['skills.update']!({ name: '--json' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('switches an agent with the version just read and explains a plan limit', async () => {
+    const { c, state } = await running();
+    state.cdcAnswer['/agents/agt_1'] = [200, { ...AGENT, status: 'wylaczony', version: 4 }];
+    expect(await c.handlers()['skills.agentStatus']!({ id: 'agt_1', status: 'wylaczony' })).toEqual({ ok: true });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'PATCH', path: '/agents/agt_1', body: { status: 'wylaczony' }, ifMatch: '"3"' });
+    state.cdcAnswer['/agents/agt_1'] = [403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }];
+    await expect(c.handlers()['skills.agentStatus']!({ id: 'agt_1', status: 'aktywny' })).rejects.toMatchObject({ code: 'AGENT_STATUS' });
+    await expect(c.handlers()['skills.agentStatus']!({ id: 'agt_1', status: 'x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+});
