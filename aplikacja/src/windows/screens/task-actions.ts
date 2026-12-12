@@ -435,7 +435,7 @@ function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
   row.hidden = false; // the list is always there: the default (the requester) is only the first entry when it can accept
-  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: zlecający', { id: task.id, purpose: 'acceptors' });
+  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: osoba, która zleciła zadanie', { id: task.id, purpose: 'acceptors' });
   select.onchange = () => (draft.picked = select.value ? [select.value] : []);
   byId<HTMLButtonElement>('dlg-send').textContent = 'Oddaj do akceptacji';
   form.onsubmit = (e) => {

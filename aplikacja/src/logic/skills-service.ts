@@ -14,7 +14,7 @@ import {
 import type { HwInfo } from './heartwood.js';
 
 /** Shown instead of the screen while the company's files are not running. */
-export const NOT_READY_NOTE = 'Pliki firmy nie są gotowe. Poczekaj, aż Heartwood się uruchomi, albo sprawdź folder w ustawieniach.';
+export const NOT_READY_NOTE = 'Folder plików firmy nie jest gotowy. Otwórz „Pliki”: tam jest napisane, czego brakuje (folder firmy albo uruchomiona usługa Heartwood).';
 
 /** A source with whether it has changes not sent to Heartwood and whether this person may release it. */
 export interface SourceView extends SourceRow { unsent: boolean; canRelease: boolean }

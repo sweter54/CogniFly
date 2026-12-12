@@ -64,7 +64,7 @@ pub fn args(update: &Value) -> Result<Vec<String>, String> {
 /// Expects: the home directory when known.
 /// Output: the first existing candidate of `service::binary_candidates`,
 /// or `None` when Heartwood is not installed.
-fn find_binary(home: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn find_binary(home: Option<&Path>) -> Option<PathBuf> {
     service::binary_candidates(home).into_iter().find(|p| p.is_file())
 }
 

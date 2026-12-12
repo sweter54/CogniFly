@@ -174,7 +174,7 @@
           <p id="skills-empty" class="muted" hidden>Firma nie ma jeszcze skilli ani agentów dla Ciebie.</p>
           <ul id="skills-list" class="skill-list"></ul>
           <ul id="skills-report" class="issue-lines"></ul>
-          <details id="skills-elsewhere" hidden><summary>Nie z Heartwood (tylko podgląd)</summary><ul id="skills-foreign" class="skill-list"></ul></details>
+          <details id="skills-elsewhere" hidden><summary id="skills-elsewhere-title">Nie z Heartwood (tylko podgląd)</summary><ul id="skills-foreign" class="skill-list"></ul></details>
         </section>
         <section id="skills-agents" hidden>
           <h2>Agenci</h2>
@@ -233,13 +233,13 @@
         <p class="hint">Wybrać można firmę gotową: z aktywną licencją i zadaniami już w CDC. Pozostałe są przygaszone, z powodem.</p>
         <div id="company-list" class="company-list"></div>
         <h2>Folder pracy</h2>
-        <p class="hint">Tu CogniFly i Claude trzymają pliki zadań; tu otwiera się sesja „Pracuj w Claude”.</p>
+        <p class="hint">Tu otwiera się sesja „Pracuj w Claude”, gdy folder plików firmy nie jest gotowy.</p>
         <div class="folder-row">
           <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
           <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
         </div>
         <h2>Pliki firm</h2>
-        <p class="hint">Każda firma ma własny serwer plików i własny folder na tym komputerze. Domyślnie leży w folderze pracy, ale możesz wskazać inny.</p>
+        <p class="hint">Pliki każdej firmy (synchronizuje je Heartwood) leżą we własnym folderze na tym komputerze. Folder pracy powyżej służy tylko do sesji „Pracuj w Claude”; folder plików firmy możesz tu zmienić.</p>
         <ul id="files-companies" class="files-companies"></ul>
         <details id="sync-details" class="sync-details">
           <summary id="sync-title">Wybrane przestrzenie</summary>

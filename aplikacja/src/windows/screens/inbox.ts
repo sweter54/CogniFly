@@ -336,7 +336,11 @@ export function mountInbox(call: Call): InboxScreen {
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...visible.map(row));
     if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was
-    byId('rows-empty').hidden = visible.length > 0;
+    const empty = byId('rows-empty');
+    empty.hidden = visible.length > 0;
+    empty.textContent = section === 'alarmy'
+      ? 'Brak alarmów w zadaniach, w których bierzesz udział. Alarmy wolnych zadań widać na ich liście w „Nowe”.'
+      : 'Brak zadań w tej sekcji.';
     renderDetail(next, visible);
     setStatus(statusText(next), next.offline ? 'error' : 'info');
     flash.apply();
