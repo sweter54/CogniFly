@@ -198,10 +198,13 @@ function taskItems(view: InboxView): AttentionItem[] {
  * Expects: a logged-in view.
  * Output: one item opening the files screen when the supervisor
  * reports a last error (a code gets its Polish text), else none.
+ * Nothing for `DISABLED` / `NOT_INSTALLED` (not something to do now,
+ * the files screen explains them) or while the daemon runs (the
+ * error is an old one).
  */
 function errorItems(view: InboxView): AttentionItem[] {
-  const error = view.files.info.lastError;
-  if (!error) return [];
+  const { lastError: error, state } = view.files.info;
+  if (!error || state === 'running' || error === 'DISABLED' || error === 'NOT_INSTALLED') return [];
   const text = clip(oneLine(hwMessage(error, error)), TITLE_CHARS);
   return [{ key: 'hw-error', text: `Pliki: ${text}`, action: { kind: 'screen', screen: 'files' } }];
 }

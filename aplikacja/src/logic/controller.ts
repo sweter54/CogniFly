@@ -17,7 +17,7 @@ import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, 
 import { fileRows, fileServerFor } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
-import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
+import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
   checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
@@ -35,7 +35,7 @@ import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLa
 export const POLL_INTERVAL_MS = 60_000;
 
 /** Start refusals that will not change until the app changes. */
-const FINAL_START_CODES: readonly string[] = ['DISABLED', 'NOT_INSTALLED', 'BAD_ROOT', 'ROOT_TOO_LONG'];
+const FINAL_START_CODES: readonly string[] = ['DISABLED', 'BAD_ROOT', 'ROOT_TOO_LONG'];
 /** Longest accepted space or topic name (the daemon checks more). */
 const MAX_NAME = 200;
 /** Most `work-files` pages read for one task (100 versions each). */
@@ -46,6 +46,8 @@ const MAX_ADOPT_PATHS = 1000;
 const SUB_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
 /** Most candidates set by one "Zmień kandydatów". */
 const MAX_CANDIDATES = 50;
+/** Shown when the service does not know the person (403 `BRAK_DOSTEPU` from `GET /ja`). */
+const NO_ACCOUNT_TEXT = 'Twojego konta nie ma w CogniFly. Poproś administratora firmy o dodanie.';
 /** Title of a system notification of a CDC inbox entry. */
 const NOTIFICATION_TITLE = 'CogniFly';
 
@@ -115,6 +117,10 @@ export class Controller {
   private readonly session: SessionManager;
   private pending: PendingLogin | null = null;
   private polling: Promise<InboxView> | null = null;
+  /** Counts company switches; a result read for an older one is dropped. */
+  private companyGen = 0;
+  /** The company the person picked in the settings during this login; `fitCompany` keeps it. */
+  private pickedCompany: string | null = null;
   private view: InboxView;
   /** Who the person is (`GET /ja`); null = not loaded. */
   private me: Me | null = null;
@@ -182,10 +188,26 @@ export class Controller {
    * stopped work (`blocked`) keeps the last tasks unfetched.
    */
   poll(): Promise<InboxView> {
-    this.polling ??= this.runPoll().finally(() => {
-      this.polling = null;
+    return this.polling ?? this.pollFresh();
+  }
+
+  /**
+   * Polls once more, starting after the poll in flight (if any).
+   *
+   * Call: `await this.pollFresh()` after something changed (a task
+   * action, a login, a company switch), when the poll in flight may
+   * have read the state from before the change.
+   * Expects: nothing.
+   * Output: the view after a poll that began after this call; later
+   * `poll()` calls join the newest one.
+   */
+  private pollFresh(): Promise<InboxView> {
+    const after = this.polling;
+    const run: Promise<InboxView> = (after ? after.then(() => this.runPoll()) : this.runPoll()).finally(() => {
+      if (this.polling === run) this.polling = null;
     });
-    return this.polling;
+    this.polling = run;
+    return run;
   }
 
   /**
@@ -222,6 +244,7 @@ export class Controller {
     await this.session.logout();
     clearSeen(this.ports.store);
     this.pending = null;
+    this.pickedCompany = null;
     this.me = null;
     this.forgetAccess();
     this.forgetLicences();
@@ -245,7 +268,7 @@ export class Controller {
       await this.ports.showScreen('login');
       return;
     }
-    await this.poll();
+    await this.pollFresh();
     await this.markTaskRead(id).catch((e: unknown) => this.ports.log?.(`mark read failed: ${errorCode(e)}`));
     await this.ports.showScreen('inbox', id);
   }
@@ -430,7 +453,9 @@ export class Controller {
    * Fetches tasks and notifications from CDC and notifies new ones.
    *
    * Call: `await this.fetchTasks(epoch)` from `runPoll`.
-   * Expects: the epoch the poll started with.
+   * Expects: the epoch the poll started with. A company switch after
+   * the access was settled (not the one the identity read itself
+   * makes) drops the answer read for the old company.
    * Output: none (never throws). Outside mode `cdc` (or with a
    * refused CDC address) the view says why and no CDC call is made;
    * in `cdc` tasks, notifications and saved-state labels are read
@@ -438,15 +463,18 @@ export class Controller {
    * threads and autosave status. Failures go to `pollFailed`.
    */
   private async fetchTasks(epoch: number): Promise<void> {
+    let gen: number | null = null; // known once the access (and with it the company) is settled
+    const live = () => this.isCurrent(epoch) && (gen === null || gen === this.companyGen);
     try {
       const access = await this.withLicenceRetry(() => this.currentAccess(true));
-      if (!this.isCurrent(epoch)) return;
+      if (!live()) return;
+      gen = this.companyGen;
       if (access.kind !== 'cdc') return this.showNoTasks(access);
       const [tasks, inbox, work, local] = await Promise.all([
         readWithRetry(() => access.client.mine()), readWithRetry(() => access.client.notifications()),
         this.savedWork(access.client), this.localWork(access.org),
       ]);
-      if (!this.isCurrent(epoch)) return; // logged out meanwhile
+      if (!live()) return; // logged out or company changed meanwhile
       const fresh = await this.announce(inbox.items);
       this.ports.log?.(`poll ok: tasks=${tasks.length} unread=${inbox.unread} new=${fresh}`);
       await this.showBadge(inbox.unread);
@@ -455,7 +483,7 @@ export class Controller {
         savedState: savedStateLabels(work.items), savedWork: savedWorkRows(work.items), ...local, takenHere: [...this.takenHere], updatedAt: new Date(this.time()).toISOString(),
       });
     } catch (e) {
-      await this.pollFailed(cdcFailure(e), epoch);
+      if (gen === null || gen === this.companyGen) await this.pollFailed(cdcFailure(e), epoch);
     }
   }
 
@@ -872,7 +900,7 @@ export class Controller {
    * Expects: a session (the daemon asks this app for tokens) and the
    * epoch of the calling poll.
    * Output: none; the company is remembered on success and on final
-   * refusals (`DISABLED`, `NOT_INSTALLED`), so others retry at the
+   * refusals (`DISABLED`, bad folders), so others (`NOT_INSTALLED`) retry at the
    * next poll — but only if the session and company are unchanged
    * after the await. A start that ends after a logout is stopped
    * again. Codes go to the log.
@@ -960,9 +988,10 @@ export class Controller {
    */
   private async refreshFiles(epoch: number): Promise<FilesView> {
     if (!this.isCurrent(epoch)) return this.view.files;
+    const gen = this.companyGen;
     const info = await this.hwInfo();
-    const status = info.state === 'running' ? await this.readStatus() : null;
-    if (this.isCurrent(epoch)) this.update({ files: filesView(info, status) });
+    const read = info.state === 'running' ? await this.readStatus() : null;
+    if (this.isCurrent(epoch) && gen === this.companyGen) this.update({ files: filesView(info, read?.status ?? null, read?.error) });
     return this.view.files;
   }
 
@@ -982,14 +1011,18 @@ export class Controller {
    *
    * Call: `await this.readStatus()`.
    * Expects: a running daemon.
-   * Output: the parsed status, or `null` on any failure (logged).
+   * Output: the parsed status, or its absence with the code of why:
+   * the call's error code, or `BAD_STATUS` for an unreadable reply
+   * (failures are logged).
    */
-  private async readStatus(): Promise<HwStatus | null> {
+  private async readStatus(): Promise<{ status: HwStatus | null; error?: string }> {
     try {
-      return parseStatus(await this.hwCall({ cmd: 'status' }));
+      const status = parseStatus(await this.hwCall({ cmd: 'status' }));
+      return status ? { status } : { status: null, error: 'BAD_STATUS' };
     } catch (e) {
-      this.ports.log?.(`heartwood status: ${errorCode(e)}`);
-      return null;
+      const error = errorCode(e);
+      this.ports.log?.(`heartwood status: ${error}`);
+      return { status: null, error };
     }
   }
 
@@ -1408,7 +1441,9 @@ export class Controller {
    * notifications are cleared when CDC is not on v2, refuses the
    * company or does not accept the CogniFly login, else kept;
    * CDC not answering also marks `offline`); anything else (network,
-   * server error) → `offline`, tasks kept.
+   * server error) → `offline`, tasks kept; the service refusing the
+   * person (403 `BRAK_DOSTEPU` from `GET /ja`) → not offline, its
+   * text in `tasksNote`, tasks cleared.
    */
   private async pollFailed(e: unknown, epoch: number): Promise<void> {
     this.ports.log?.(`poll failed: ${errorCode(e)}`);
@@ -1422,6 +1457,11 @@ export class Controller {
       const cleared = drop ? { tasks: [], notifications: [], unread: 0 } : {};
       this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...cleared });
       if (drop) await this.showBadge(0);
+      return;
+    }
+    if (e instanceof ApiError && e.status === 403 && e.code === 'BRAK_DOSTEPU') {
+      this.update({ offline: false, tasksNote: NO_ACCOUNT_TEXT, tasks: [], notifications: [], unread: 0 });
+      await this.showBadge(0);
       return;
     }
     this.update({ offline: true });
@@ -1439,6 +1479,7 @@ export class Controller {
   private async sessionRevoked(): Promise<void> {
     clearSeen(this.ports.store);
     this.me = null;
+    this.pickedCompany = null;
     this.forgetAccess();
     this.forgetLicences();
     this.forgetTasks();
@@ -1541,7 +1582,8 @@ export class Controller {
    *
    * Call: `await this.fitCompany(list)` in `loadIdentity`.
    * Expects: the person's companies from `GET /ja`.
-   * Output: `member` when the stored company is on the list (or the
+   * Output: `member` when the stored company is on the list and is
+   * in CDC, or the person picked it themselves in this login (or the
    * list is empty); `switched` when the person has exactly one
    * company: it becomes the stored one like a manual change, with a
    * notification and a log line; `choose` when they have several:
@@ -1553,7 +1595,7 @@ export class Controller {
     if (list.length === 0) return 'member';
     const stored = list.find((m) => m.firma === stale);
     if (stored) {
-      if (stored.tryb === 'cdc' || list.length === 1) return 'member';
+      if (stored.tryb === 'cdc' || list.length === 1 || this.pickedCompany === stale) return 'member';
       this.ports.log?.(`company ${stale} not in CDC; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
       await this.stopFiles();
@@ -1582,17 +1624,18 @@ export class Controller {
    * Call: `await this.switchCompany(member)` from `setCompany` and
    * `fitCompany`.
    * Expects: one of the person's companies.
-   * Output: none; the company stored, access check and notification
-   * memory forgotten, tasks and notifications cleared, the old
+   * Output: none; the company stored, a stop reason (`blocked`), the
+   * access check and notification memory forgotten, tasks and notifications cleared, the old
    * company's daemon stopped (the next poll checks access and starts
    * it for the new one).
    */
   private async switchCompany(member: Membership): Promise<void> {
+    this.companyGen += 1;
     this.applyChoices({ company: member.firma });
     this.forgetAccess();
     this.forgetTasks();
     clearSeen(this.ports.store);
-    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false });
+    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false, blocked: null });
     await this.stopFiles();
   }
 
@@ -1610,8 +1653,9 @@ export class Controller {
   private async setCompany(company: string): Promise<{ ok: true }> {
     const member = this.me?.companies.find((m) => m.firma === company);
     if (!member) throw new AppError('BAD_COMPANY');
+    this.pickedCompany = company;
     await this.switchCompany(member);
-    void this.poll();
+    void this.pollFresh();
     return { ok: true };
   }
 
@@ -1650,11 +1694,12 @@ export class Controller {
     }
     this.pending = null;
     this.me = null; // the next poll reads /ja of the person now logged in
+    this.pickedCompany = null;
     this.forgetAccess();
     this.forgetLicences();
     this.forgetTasks();
     this.update({ loggedIn: true, offline: false, email: pending.email, osoba: null, sub: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
-    void this.poll();
+    void this.pollFresh();
     return { email: pending.email };
   }
 
@@ -1679,11 +1724,11 @@ export class Controller {
         await op(client, task);
       } catch (e) {
         const failure = cdcFailure(e, cel);
-        if (failure instanceof RefusalError && failure.code === 'NIEAKTUALNE') void this.poll();
+        if (failure instanceof RefusalError && failure.code === 'NIEAKTUALNE') void this.pollFresh();
         throw failure;
       }
     });
-    void this.poll();
+    void this.pollFresh();
     return { ok: true };
   }
 

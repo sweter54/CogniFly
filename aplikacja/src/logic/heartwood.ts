@@ -159,7 +159,13 @@ export interface HwBrowse {
 export interface FileCounts { conflicts: number; unsent: number }
 
 /** The files part of the view. */
-export interface FilesView { info: HwInfo; status: HwStatus | null; counts: FileCounts }
+export interface FilesView {
+  info: HwInfo;
+  status: HwStatus | null;
+  counts: FileCounts;
+  /** Why a running daemon gave no status (a code, e.g. `TIMEOUT`, `BAD_STATUS`); absent when it did. */
+  statusError?: string;
+}
 
 /** Info used before the supervisor answered. */
 export const DISABLED_INFO: Readonly<HwInfo> = Object.freeze({ state: 'disabled', root: '', restarts: 0, lastError: null });
@@ -178,6 +184,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   ROOT_TOO_LONG: 'Ścieżka folderu pracy jest za długa dla plików Heartwood — wybierz krótszą.',
   DISABLED: 'Pliki tej firmy nie są jeszcze włączone.',
   TIMEOUT: 'Heartwood nie odpowiada.',
+  BAD_STATUS: 'Nieczytelna odpowiedź Heartwood.',
+  BAD_RESPONSE: 'Nieczytelna odpowiedź Heartwood.',
   OUTSIDE: 'Można wybrać tylko pliki z folderu Heartwood.',
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',
   NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.',
@@ -192,18 +200,20 @@ const MESSAGES: Readonly<Record<string, string>> = {
  * Call: `parseStatus(reply)`.
  * Expects: anything (untrusted JSON from the daemon).
  * Output: the status with `null` optional texts dropped and bad
- * conflict, copy and untracked rows dropped one by one, or `null`
- * when the reply is a refusal, the top or another list is malformed.
+ * conflict, copy, untracked, pending, skipped and issue rows dropped
+ * one by one (a missing list is empty: an older daemon sends no
+ * `issues`), or `null` when the reply is a refusal, the top fields
+ * or the spaces are malformed or a list is not a list.
  */
 export function parseStatus(v: unknown): HwStatus | null {
   const o = record(v);
   if (!o || o.ok === false || typeof o.running !== 'boolean' || typeof o.connected !== 'boolean') return null;
   const spaces = list(o.spaces, parseSpace);
-  const pending = list(o.pending, (x) => texts(x, ['space', 'op', 'path', 'status'], ['toPath', 'message']) as HwPending | null);
+  const pending = optionalRows(o.pending, (x) => texts(x, ['space', 'op', 'path', 'status'], ['toPath', 'message']) as HwPending | null);
   const conflicts = Array.isArray(o.conflicts) ? rows(o.conflicts, parseConflict) : null;
-  const skipped = list(o.skipped, (x) => texts(x, ['space', 'path', 'reason', 'reasonText'], ['suggestion', 'hint']) as HwSkipped | null);
+  const skipped = optionalRows(o.skipped, (x) => texts(x, ['space', 'path', 'reason', 'reasonText'], ['suggestion', 'hint']) as HwSkipped | null);
   const untracked = o.untracked === undefined ? [] : Array.isArray(o.untracked) ? rows(o.untracked, parseUntracked) : null;
-  const issues = list(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
+  const issues = optionalRows(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
   if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues) return null;
   const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
   return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, paused };
@@ -428,6 +438,19 @@ function list<T>(v: unknown, parse: (item: unknown) => T | null): T[] | null {
 }
 
 /**
+ * Parses an optional list, dropping bad rows.
+ *
+ * Call: `optionalRows(value, parseItem)`.
+ * Expects: anything as `value`.
+ * Output: `[]` when `value` is missing, the accepted rows of an
+ * array, or `null` when `value` is something else.
+ */
+function optionalRows<T>(v: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (v === undefined || v === null) return [];
+  return Array.isArray(v) ? rows(v, parse) : null;
+}
+
+/**
  * Parses the items of an array, dropping bad ones.
  *
  * Call: `rows(array, parseItem)`.
@@ -486,12 +509,13 @@ export function fileCounts(s: HwStatus | null): FileCounts {
 /**
  * Builds the files part of the view.
  *
- * Call: `filesView(info, status)`.
- * Expects: supervisor info and the last status (or `null`).
- * Output: both plus their counts.
+ * Call: `filesView(info, status, statusError?)`.
+ * Expects: supervisor info, the last status (or `null`) and, for a
+ * missing status, the code of why it is missing.
+ * Output: all of it plus the counts.
  */
-export function filesView(info: HwInfo, status: HwStatus | null): FilesView {
-  return { info, status, counts: fileCounts(status) };
+export function filesView(info: HwInfo, status: HwStatus | null, statusError?: string): FilesView {
+  return { info, status, counts: fileCounts(status), ...(status === null && statusError ? { statusError } : {}) };
 }
 
 /**

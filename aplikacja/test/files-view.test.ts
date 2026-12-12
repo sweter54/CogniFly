@@ -33,6 +33,13 @@ describe('filesViewModel', () => {
     expect(filesViewModel(filesView(info('running'), null)).banner).toBe('Heartwood nie odpowiada.');
   });
 
+  it('says_why_the_status_is_missing_instead_of_no_answer', () => {
+    expect(filesViewModel(filesView(info('running'), null, 'BAD_STATUS')).banner).toBe('Nieczytelna odpowiedź Heartwood.');
+    expect(filesViewModel(filesView(info('running'), null, 'BAD_RESPONSE')).banner).toBe('Nieczytelna odpowiedź Heartwood.');
+    expect(filesViewModel(filesView(info('running'), null, 'TIMEOUT')).banner).toBe('Heartwood nie odpowiada.');
+    expect(filesViewModel(filesView(info('running'), null, 'NO_SUCH')).banner).toBe('Nie udało się (NO_SUCH).');
+  });
+
   it('has no banner while starting or when connected', () => {
     expect(filesViewModel(filesView(info('starting'), null)).banner).toBeNull();
     expect(filesViewModel(running()).banner).toBeNull();

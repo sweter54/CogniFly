@@ -68,6 +68,8 @@ function fakeHeartwood() {
     state: 'running' as HwInfo['state'],
     startError: null as string | null,
     startGate: Promise.resolve() as Promise<void>,
+    /** Held until released: the daemon answers a call (computed at once) only after it. */
+    callGate: Promise.resolve() as Promise<void>,
     picked: [] as string[],
     reply: (req: HwRequest): HwReply => (req.cmd === 'status' ? STATUS_REPLY : { ok: true, paths: req.paths ?? [] }),
     calls: [] as HwRequest[],
@@ -86,7 +88,9 @@ function fakeHeartwood() {
     info: vi.fn(async () => info()),
     call: vi.fn(async (req: HwRequest) => {
       hw.calls.push(req);
-      return hw.reply(req);
+      const answer = hw.reply(req);
+      await hw.callGate;
+      return answer;
     }),
     pickFiles: vi.fn(async () => hw.picked),
   };
@@ -108,6 +112,8 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     access: { active: true } as unknown, now: NOW, apiError: null as unknown,
     /** Access token the API accepts despite `apiError` (a fresh claim). */
     licensedToken: null as string | null, refreshes: 0, accessGate: Promise.resolve() as Promise<void>,
+    /** Held until released: a CDC task list (computed at once) is delivered only after it. */
+    tasksGate: Promise.resolve() as Promise<void>,
     /** CDC answer to a change by path end (a list is used up in order), else 200 with a task. */
     cdcAnswer: {} as Record<string, [number, unknown] | [number, unknown][]>, cdcCalls: [] as CdcCall[],
   };
@@ -154,7 +160,11 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
       if (answer instanceof Error) throw answer;
       return json(200, answer);
     }
-    if (url.startsWith(CDC)) return cdc(url, init);
+    if (url.startsWith(CDC)) {
+      const answer = cdc(url, init);
+      if (new URL(url).pathname.endsWith('/tasks')) await state.tasksGate;
+      return answer;
+    }
     if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy.map((f) => ({ ...(state.noFileServer.has(f.firma) ? {} : { heartwood: hwOf(f.firma) }), ...f })) });
     if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
     return json(404, { kod: 'NIE_ZNALEZIONO' });
@@ -1856,5 +1866,128 @@ describe('Controller: company status', () => {
     await status(c);
     await c.logout();
     expect(c.current()).toMatchObject({ licences: {}, companies: [], company: '', chooseCompany: false });
+  });
+});
+
+describe('Controller: refresh races', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  /** Lets pending promises and zero timers run. */
+  const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+  /** A gate and its release. */
+  const gate = () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    return { held, release };
+  };
+
+  it('a_poll_of_the_old_company_does_not_fill_the_view_of_the_new_one', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    const g = gate();
+    state.tasksGate = g.held;
+    const running = c.poll();
+    await settle();
+    state.tasks = [task(2, 'wolne', { org: 'acme' })];
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    const asked = c.poll(); // the refresh the person asks for after the switch
+    g.release();
+    await running;
+    expect(await asked).toMatchObject({ company: 'acme', tasks: [task(2, 'wolne', { org: 'acme' })] });
+  });
+
+  it('a_status_read_of_the_old_company_does_not_repaint_the_cleared_files_view', async () => {
+    const { c, state, hw, views } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    state.firmy = [pilot, acme];
+    await c.start();
+    const g = gate();
+    hw.callGate = g.held;
+    const refreshing = c.handlers()['files.refresh']!({});
+    await settle();
+    const before = views.length;
+    hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, conflicts: [] } : { ok: true });
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    g.release();
+    await refreshing;
+    await settle();
+    // the first (pilot) status carried a conflict; nothing painted after the files view was cleared may show it
+    const cleared = views.findIndex((v, i) => i >= before && v.files.status === null);
+    expect(cleared).toBeGreaterThan(-1);
+    expect(views.slice(cleared).filter((v) => (v.files.status?.conflicts.length ?? 0) > 0)).toEqual([]);
+  });
+
+  it('a_task_action_refreshes_with_a_poll_that_began_after_it', async () => {
+    const { c, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    const g = gate();
+    state.tasksGate = g.held;
+    const running = c.poll(); // reads the task as it is before the action
+    await settle();
+    state.tasks = [task(1, 'w_trakcie', { ownerSub: ME, version: 99 })];
+    const taken = c.handlers()['inbox.take']!({ id: id(1) });
+    await settle();
+    g.release();
+    await running;
+    await taken;
+    await vi.waitFor(() => expect(c.current().tasks[0]).toMatchObject({ state: 'w_trakcie', version: 99 }));
+  });
+});
+
+describe('Controller: company choice and refusals', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+
+  it('a_company_not_in_cdc_chosen_on_purpose_stays_the_company', async () => {
+    const { c, state, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)], company: 'beta' });
+    state.firmy = [pilot, beta];
+    expect(await c.start()).toMatchObject({ chooseCompany: true, company: 'beta' });
+    await c.handlers()['config.setCompany']!({ company: 'beta' });
+    const v = await c.poll();
+    expect(v).toMatchObject({ chooseCompany: false, company: 'beta', taskMode: 'stare' });
+    expect((await c.poll()).chooseCompany).toBe(false);
+    expect(ports.heartwood.start).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), 'beta', expect.anything());
+  });
+
+  it('picking_a_company_clears_the_choice_block_even_when_identity_does_not_answer', async () => {
+    const { c, state } = setup({ tasks: [task(1)], company: 'gone' });
+    state.firmy = [pilot, acme];
+    state.access = new TypeError('offline');
+    expect(await c.start()).toMatchObject({ chooseCompany: true });
+    expect(c.current().blocked).not.toBeNull();
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    expect(c.current()).toMatchObject({ blocked: null, company: 'acme', chooseCompany: false });
+  });
+
+  it('a_403_no_access_from_ja_says_so_instead_of_no_connection', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.apiError = { kod: 'BRAK_DOSTEPU' };
+    const v = await c.start();
+    expect(v.offline).toBe(false);
+    expect(v.tasksNote).toMatch(/konta nie ma w CogniFly/);
+  });
+});
+
+describe('Controller: daemon status and start', () => {
+  it('a_status_the_daemon_refuses_or_garbles_gives_its_code_to_the_banner', async () => {
+    const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    hw.reply = (req) => (req.cmd === 'status' ? { ok: true, running: 'yes' } : { ok: true });
+    expect((await c.start()).files).toMatchObject({ status: null, statusError: 'BAD_STATUS' });
+    hw.reply = (req) => (req.cmd === 'status' ? { ok: false, code: 'BAD_RESPONSE' } : { ok: true });
+    expect((await c.poll()).files).toMatchObject({ status: null, statusError: 'BAD_RESPONSE' });
+    hw.reply = (req) => (req.cmd === 'status' ? STATUS_REPLY : { ok: true });
+    expect((await c.poll()).files.statusError ?? null).toBeNull();
+  });
+
+  it('not_installed_is_tried_again_at_the_next_poll', async () => {
+    const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    hw.state = 'not_installed';
+    hw.startError = 'NOT_INSTALLED';
+    await c.start();
+    hw.startError = null;
+    const v = await c.poll();
+    expect(ports.heartwood.start).toHaveBeenCalledTimes(2);
+    expect(v.files.info.state).toBe('running');
   });
 });

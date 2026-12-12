@@ -5,6 +5,7 @@ import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
 import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
+import { peopleCache } from '../../logic/people-cache.js';
 import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
@@ -49,8 +50,7 @@ function statusText(view: InboxView): string {
 export function mountInbox(call: Call): InboxScreen {
   let view: InboxView | null = null;
   let filesState: HwState = 'disabled';
-  let peopleList: Promise<Person[]> | null = null;
-  const names = new Map<string, string>();
+  const peopleOf = peopleCache(() => call('people.list', {}).then((r) => r.people));
   let section: SectionId = 'moje';
   let selectedId: string | null = null;
   let lostId: string | null = null;
@@ -59,27 +59,23 @@ export function mountInbox(call: Call): InboxScreen {
   const openDescriptions = new Set<string>();
 
   /**
-   * Company members (with `sub`), fetched once; names fill `names`.
+   * Members of the current company (with `sub`), fetched once per company and person.
    * Call: `people()`. Expects: nothing.
-   * Output: the list (a failed fetch is retried next time).
+   * Output: the list (a failed fetch is retried next time); the view is redrawn when names arrive.
    */
   function people(): Promise<Person[]> {
-    peopleList ??= call('people.list', {}).then((r) => {
-      for (const p of r.people) if (p.sub) names.set(p.sub, p.osoba);
-      if (view) render(view);
-      return r.people;
-    }).catch((e) => {
-      peopleList = null;
-      throw e;
+    const known = peopleOf.size();
+    return peopleOf.people().then((list) => {
+      if (view && peopleOf.size() !== known) render(view); // only when names arrived: render asks again while none are known
+      return list;
     });
-    return peopleList;
   }
 
   /**
    * Name of a person known by `sub` (the `sub` until names load).
    * Call: `nameOf(sub)`. Output: the name.
    */
-  const nameOf = (sub: string): string => names.get(sub) ?? sub;
+  const nameOf = peopleOf.nameOf;
 
   /**
    * Runs an action and shows its outcome.
@@ -322,7 +318,8 @@ export function mountInbox(call: Call): InboxScreen {
   function render(next: InboxView): void {
     view = next;
     filesState = next.files.info.state;
-    if (names.size === 0 && next.tasks.length) void people().catch(() => undefined);
+    peopleOf.use(`${next.company}\n${next.email ?? ''}`);
+    if (peopleOf.size() === 0 && next.tasks.length) void people().catch(() => undefined);
     const note = byId('tasks-note');
     note.textContent = next.tasksNote ?? '';
     note.hidden = !next.tasksNote;

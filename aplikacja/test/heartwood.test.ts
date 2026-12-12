@@ -399,3 +399,23 @@ function segmentError(seg: string): string | null {
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(seg.split('.')[0]!.normalize('NFC').toLowerCase())) return 'RESERVED_NAME';
   return Array.from(seg.normalize('NFC')).length > 255 ? 'SEGMENT_TOO_LONG' : null;
 }
+
+describe('parseStatus: tolerant rows', () => {
+  it('drops_a_bad_pending_skipped_or_issue_row_and_keeps_the_rest', () => {
+    const s = parseStatus({
+      ...STATUS_REPLY, pending: [{ nope: 1 }, STATUS_REPLY.pending[0]], skipped: [42], issues: [{ space: 'ws:w1' }, { space: 'ws:w1', message: 'x' }],
+    })!;
+    expect(s.pending).toHaveLength(1);
+    expect(s.skipped).toEqual([]);
+    expect(s.issues).toEqual([{ space: 'ws:w1', message: 'x' }]);
+  });
+
+  it('reads_a_status_of_an_older_daemon_without_issues', () => {
+    const { issues: _issues, ...old } = STATUS_REPLY as typeof STATUS_REPLY & { issues?: unknown };
+    expect(parseStatus(old)).not.toBeNull();
+  });
+
+  it('still_refuses_a_list_that_is_not_a_list', () => {
+    expect(parseStatus({ ...STATUS_REPLY, pending: 'x' })).toBeNull();
+  });
+});
