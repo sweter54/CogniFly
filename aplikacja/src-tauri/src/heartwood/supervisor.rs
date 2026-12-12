@@ -409,23 +409,36 @@ fn stop_requested(stopped: &mut oneshot::Receiver<()>) -> bool {
 
 /// Runs the daemon once, until it exits or stop is requested.
 ///
-/// Call: `run_once(&launch, &status, &mut stopped).await`.
-/// Expects: the stop receiver of this supervisor.
+/// Call: `run_once(&launch, &status, &mut stopped, adopted).await`.
+/// Expects: the stop receiver of this supervisor and the PID of the
+/// own orphan adopted by the previous run, if any.
 /// Output: `External` / `AdoptedOwn` when a daemon already answers
 /// on the socket (nothing spawned; see `on_answering`), `Stopped`
 /// (child killed) or `Crashed` with the reason and how long the
 /// child ran. Our child is recorded while it runs; a stop requested
-/// while an orphan was handled spawns nothing.
+/// while an orphan was handled spawns nothing. A recorded daemon of
+/// ours that does not answer on this socket (another company or
+/// folder, or hung) is terminated before the spawn.
 async fn run_once(
     launch: &Launch,
     status: &Shared,
     stopped: &mut oneshot::Receiver<()>,
+    adopted: Option<u32>,
 ) -> Outcome {
     let socket = socket_path(&launch.config.root);
-    if probe(&socket).await {
+    let answering = probe(&socket).await;
+    if let (Some(pid), true) = (adopted, answering) {
+        // Already checked once: no `ps` again, only the probe (O-8).
+        return Outcome::AdoptedOwn { pid };
+    }
+    if answering {
         if let Some(outcome) = on_answering(launch).await {
             return outcome;
         }
+    } else if launch.config.text.is_some() {
+        // Our daemon of an earlier root or config may still run
+        // without answering here: it must not outlive its successor.
+        orphan::reap(&launch.config.path, ORPHAN_WAIT).await;
     }
     if stop_requested(stopped) {
         return Outcome::Stopped;
@@ -576,9 +589,10 @@ async fn supervise(
     status: Shared,
     mut stopped: oneshot::Receiver<()>,
 ) {
+    let mut adopted = None;
     loop {
         let mut own = None;
-        let wait = match run_once(&launch, &status, &mut stopped).await {
+        let wait = match run_once(&launch, &status, &mut stopped, adopted).await {
             Outcome::Stopped => return,
             Outcome::External => record_external(&status),
             Outcome::AdoptedOwn { pid } => {
@@ -589,6 +603,7 @@ async fn supervise(
                 record_crash(&status, error, uptime)
             }
         };
+        adopted = own;
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = &mut stopped => {
@@ -887,6 +902,37 @@ mod process_tests {
         let gone = wait_until(Duration::from_secs(5), || !alive(fake.pid)).await;
         assert!(gone, "adopted own orphan still running after stop");
         assert!(orphan::load(&cfg).is_none(), "record kept after stop");
+    }
+
+    #[tokio::test]
+    async fn orphan_of_another_root_is_stopped_before_ours_starts() {
+        // The orphan served root A; now root B (nothing answers) starts.
+        let dir = temp_dir();
+        let cfg = dir.join("hw.toml");
+        let fake = fake_daemon(&dir, "heartwood", &cfg);
+        orphan::save(&cfg, fake.pid, "0000000000000000");
+        let root_b = dir.join("b");
+        std::fs::create_dir_all(&root_b).unwrap();
+        let marker = dir.join("spawned");
+        let body = format!("touch '{}'\nexec sleep 30", marker.display());
+        let mut l = own_launch(&dir, script(&dir, &body), "root b");
+        l.config.root = root_b;
+        let sup = Supervisor::default();
+        sup.start(l).await.unwrap();
+        assert!(wait_until(Duration::from_secs(10), || marker.exists()).await);
+        assert!(!alive(fake.pid), "orphan of the other root still runs");
+        sup.stop(Phase::Disabled).await;
+    }
+
+    #[tokio::test]
+    async fn stale_record_of_a_foreign_program_is_dropped_not_signalled() {
+        let dir = temp_dir();
+        let cfg = dir.join("hw.toml");
+        let fake = fake_daemon(&dir, "sleepy", &cfg);
+        orphan::save(&cfg, fake.pid, "0000000000000000");
+        assert!(orphan::reap(&cfg, Duration::from_millis(200)).await);
+        assert!(alive(fake.pid), "a foreign process was signalled");
+        assert!(orphan::load(&cfg).is_none());
     }
 
     #[tokio::test]

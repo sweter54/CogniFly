@@ -368,6 +368,26 @@ pub async fn terminate(
     wait_gone(pid, config, wait).await
 }
 
+/// Stops whatever daemon of ours the record names, then forgets it.
+///
+/// Call: `reap(&config_path, wait).await` before spawning (the socket
+/// of the new root does not have to answer) and after an aborted stop.
+/// Expects: the config path; a missing or foreign record is fine.
+/// Output: `true` when a daemon of ours was found and ended (or the
+/// record named nothing of ours); the record is removed once its PID
+/// is not ours any more. A PID that is not provably ours (`ps` says
+/// another program or config, or cannot tell) is never signalled and
+/// its record is dropped.
+pub async fn reap(config: &Path, wait: std::time::Duration) -> bool {
+    let Some(record) = load(config) else { return true };
+    let ended = ownership(record.pid, config).await != Ownership::Ours
+        || terminate(record.pid, config, wait).await;
+    if ended {
+        clear_if(config, record.pid);
+    }
+    ended
+}
+
 /// Non-Unix stand-in; never reached since nothing is ours there.
 ///
 /// Call: `terminate(pid, &config_path, wait).await`.
