@@ -26,6 +26,8 @@ export interface Task {
   state: TaskState;
   version: number;
   candidates: string[];
+  /** Space of the task (CDC `spaceId`); narrows the people a task can be given to. */
+  spaceId?: string;
   ownerSub?: string;
   ownerKind?: 'osoba' | 'agent' | 'maszyna';
   processingBy?: { kind: 'agent' | 'maszyna'; id: string; label: string };

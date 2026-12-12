@@ -315,6 +315,7 @@ export class Controller {
         return this.setFilesFolder(text(p, 'company'), field(p, 'path'));
       },
       'people.list': async () => ({ people: await this.api().people() }),
+      'people.allowed': (p) => this.peopleAllowed(taskIdParam(p), field(p, 'purpose') === 'acceptors' ? 'acceptors' : 'candidates'),
       'session.logout': async (p) => {
         await this.guardUnsent(p);
         await this.logout();
@@ -823,6 +824,31 @@ export class Controller {
    */
   private isBlocked(): boolean {
     return this.view.loggedIn && this.view.blocked !== null;
+  }
+
+  /**
+   * Narrows who a task can go to, using CDC.
+   *
+   * Call: rpc `people.allowed` with `{ id, purpose }`.
+   * Expects: a task of the view.
+   * Output: `{ subs }`: for `acceptors` the people CDC lists as able to
+   * accept the task; for `candidates` the members of the task's space.
+   * `subs` is `null` when nothing narrows it (task without a space,
+   * unknown task, CDC refuses or does not answer): the caller then shows
+   * the whole company list, and CDC still decides on the send.
+   * Throws: `LoginRequiredError` when the session ended.
+   */
+  private async peopleAllowed(id: string, purpose: 'acceptors' | 'candidates'): Promise<{ subs: string[] | null }> {
+    const task = this.view.tasks.find((t) => t.id === id);
+    if (!task || (purpose === 'candidates' && !task.spaceId)) return { subs: null };
+    try {
+      const client = await this.cdcClient();
+      const subs = purpose === 'acceptors' ? await client.acceptors(id) : await client.spaceMembers(task.spaceId!);
+      return { subs: subs.length > 0 ? subs : null };
+    } catch (e) {
+      if (e instanceof LoginRequiredError) throw e;
+      return { subs: null };
+    }
   }
 
   /**
