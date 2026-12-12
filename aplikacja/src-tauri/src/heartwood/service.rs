@@ -5,7 +5,7 @@
 //! CogniFly never starts, stops or configures the daemon (the
 //! `pl.siteholic.heartwood` launchd service of `heartwood service
 //! install` owns it) and never creates folders (`heartwood init --org
-//! <company>` does). It only reports one of four states for the UI.
+//! <company>` does). It only reports one of five states for the UI.
 
 use super::socket::probe;
 use serde::Serialize;
@@ -26,8 +26,11 @@ const MAX_SOCKET_PATH: usize = 103;
 pub enum State {
     /// The socket of the company folder answers.
     Running,
-    /// Heartwood and the folder exist, but nothing answers.
+    /// Heartwood and the folder exist, but the Heartwood service is not running.
     NoService,
+    /// The Heartwood service runs, but it does not serve this folder
+    /// (the folder is not in its configuration).
+    NotServed,
     /// No `heartwood` binary in the standard places.
     NotInstalled,
     /// The company folder was never created by `heartwood init`.
@@ -97,21 +100,47 @@ pub fn is_installed(home: Option<&Path>) -> bool {
 
 /// Picks the state from the three observations.
 ///
-/// Call: `classify(answers, installed, has_folder)`.
+/// Call: `classify(answers, installed, has_folder, service_up)`.
 /// Expects: whether the socket answered, whether a binary was found
-/// and whether `<folder>/.heartwood` exists.
+/// whether `<folder>/.heartwood` exists and whether the Heartwood service runs.
 /// Output: an answering socket wins (a binary outside the standard
 /// places must not hide a working service); then no binary, then no
-/// folder, else the service is missing.
-pub fn classify(answers: bool, installed: bool, has_folder: bool) -> State {
+/// folder, else `NotServed` when the service runs without this folder,
+/// else the service is missing.
+pub fn classify(answers: bool, installed: bool, has_folder: bool, service_up: bool) -> State {
     if answers {
         State::Running
     } else if !installed {
         State::NotInstalled
     } else if !has_folder {
         State::NoFolder
+    } else if service_up {
+        State::NotServed
     } else {
         State::NoService
+    }
+}
+
+/// Tells whether the Heartwood service is running (for any folder).
+///
+/// Call: `service_running(home).await`.
+/// Expects: the home directory when known.
+/// Output: true when `heartwood service status` says the service runs
+/// (the text has "działa (pid"); false when it does not, Heartwood is
+/// missing, or the question times out (3 s). Nothing is started.
+pub async fn service_running(home: Option<&Path>) -> bool {
+    let Some(bin) = binary_candidates(home).into_iter().find(|p| p.is_file()) else {
+        return false;
+    };
+    let ask = tokio::process::Command::new(bin)
+        .args(["service", "status"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(std::time::Duration::from_secs(3), ask).await {
+        Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).contains("działa (pid"),
+        _ => false,
     }
 }
 
@@ -125,7 +154,10 @@ pub async fn detect(folder: &Path, home: Option<&Path>) -> State {
     let socket = socket_path(folder);
     let short = socket.as_os_str().len() <= MAX_SOCKET_PATH;
     let answers = short && probe(&socket).await;
-    classify(answers, is_installed(home), folder.join(STATE_DIR).is_dir())
+    let installed = is_installed(home);
+    let has_folder = folder.join(STATE_DIR).is_dir();
+    let service_up = !answers && installed && has_folder && service_running(home).await;
+    classify(answers, installed, has_folder, service_up)
 }
 
 /// Checks that a socket belongs to a company folder.
@@ -169,10 +201,11 @@ mod tests {
 
     #[test]
     fn classify_orders_the_four_states() {
-        assert_eq!(classify(true, false, false), State::Running);
-        assert_eq!(classify(false, false, true), State::NotInstalled);
-        assert_eq!(classify(false, true, false), State::NoFolder);
-        assert_eq!(classify(false, true, true), State::NoService);
+        assert_eq!(classify(true, false, false, false), State::Running);
+        assert_eq!(classify(false, false, true, false), State::NotInstalled);
+        assert_eq!(classify(false, true, false, false), State::NoFolder);
+        assert_eq!(classify(false, true, true, false), State::NoService);
+        assert_eq!(classify(false, true, true, true), State::NotServed);
     }
 
     #[test]
@@ -197,7 +230,7 @@ mod tests {
         std::fs::create_dir_all(folder.join(STATE_DIR)).unwrap();
         let got = detect(&folder, None).await;
         // Depends on this computer: a binary may or may not be installed.
-        let want = classify(false, is_installed(None), true);
+        let want = classify(false, is_installed(None), true, false);
         assert_eq!(got, want);
     }
 

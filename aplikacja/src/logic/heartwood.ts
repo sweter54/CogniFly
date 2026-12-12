@@ -7,11 +7,12 @@ import { oneLine } from './notify.js';
 /**
  * State of the Heartwood service for the active company, as the Rust side
  * finds it: the socket of the company folder answers (`running`), Heartwood
- * and the folder exist but nothing answers (`no_service`), no binary in the
+ * and the folder exist but the service is not running (`no_service`) or
+ * runs without this folder (`not_served`), no binary in the
  * standard places (`not_installed`), or `heartwood init` never made the
  * folder (`no_folder`). The app starts and creates nothing.
  */
-export type HwState = 'running' | 'no_service' | 'not_installed' | 'no_folder';
+export type HwState = 'running' | 'no_service' | 'not_served' | 'not_installed' | 'no_folder';
 
 /** Service info (`heartwood_info`): the company folder in use and whether the person chose it. */
 export interface HwInfo { state: HwState; root: string; custom: boolean; company: string }
@@ -188,7 +189,8 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 const MESSAGES: Readonly<Record<string, string>> = {
   NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install',
-  NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install (po zmianie folderów: heartwood service restart)',
+  NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install',
+  NOT_SERVED: 'Heartwood działa, ale nie obsługuje folderu tej firmy. Przypisz folder w Heartwood (heartwood init --org <firma>), a potem uruchom: heartwood service restart',
   NO_FOLDER: 'Ta firma nie ma jeszcze folderu plików.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   BAD_STATUS: 'Nieczytelna odpowiedź Heartwood.',

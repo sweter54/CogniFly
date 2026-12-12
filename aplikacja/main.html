@@ -58,8 +58,8 @@
 
         <div data-pane="email">
           <h1>Witaj w CogniFly</h1>
-          <p>CogniFly pokazuje przy zegarze, ile zadań na Ciebie czeka, i powiadamia Cię, gdy pojawi się nowe
-            zadanie albo eskalacja. Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
+          <p>CogniFly pokazuje zadania Twojej firmy i powiadamia Cię, gdy pojawi się nowe zadanie albo eskalacja.
+            Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
           <form id="email-form" novalidate>
             <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
             <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Wyślij kod</button></div>
@@ -69,7 +69,7 @@
         <div data-pane="code" hidden>
           <h1>Wpisz kod z e-maila</h1>
           <p>Wysłaliśmy jednorazowy kod na <strong id="email-shown"></strong>. Kod jest ważny ok. 3 minuty.</p>
-          <p class="hint">Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong> — nadawcą jest CogniFly.</p>
+          <p class="hint">Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong>.</p>
           <form id="code-form" novalidate>
             <label>Kod <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
             <div class="actions">
@@ -83,8 +83,8 @@
 
         <div data-pane="folder" hidden>
           <h1>Wybierz folder pracy</h1>
-          <p>W tym folderze CogniFly i Claude będą trzymać pliki zadań — najlepiej folder z Twoim projektem
-            (np. klon repozytorium). Tu otworzy się sesja Claude po kliknięciu „Pracuj w Claude”.</p>
+          <p>Tu otworzy się sesja Claude po kliknięciu „Pracuj w Claude” — najlepiej folder z Twoim projektem
+            (np. klon repozytorium). Pliki firm synchronizuje osobno Heartwood, w ich własnych folderach.</p>
           <div class="folder-choice">
             <button type="button" id="setup-pick-folder">Wybierz folder…</button>
             <code id="setup-folder" class="muted">Nie wybrano folderu</code>
@@ -98,6 +98,7 @@
           <ul class="guide">
             <li>Ikona <strong>CogniFly</strong> przy zegarze pokazuje liczbę zadań, które na Ciebie czekają.</li>
             <li>Gdy pojawi się nowe zadanie lub eskalacja, dostaniesz powiadomienie. Kliknij je, aby otworzyć skrzynkę.</li>
+            <li>Pliki firmy synchronizuje Heartwood. Ekran <strong>Pliki</strong> pokazuje, czy działa, a gdy czegoś brakuje (program, usługa albo folder firmy) — co zrobić.</li>
             <li>To okno możesz zamknąć — CogniFly działa dalej w tle. Wrócisz tu z menu ikony.</li>
           </ul>
           <div class="actions"><button type="button" data-go="inbox">Przejdź do skrzynki</button></div>

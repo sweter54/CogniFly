@@ -202,8 +202,9 @@ function taskItems(view: InboxView): AttentionItem[] {
  * now, the files screen explains it).
  */
 function errorItems(view: InboxView): AttentionItem[] {
-  if (view.files.info.state !== 'no_service') return [];
-  const text = clip(oneLine(hwMessage('NO_SERVICE')), TITLE_CHARS);
+  const state = view.files.info.state;
+  if (state !== 'no_service' && state !== 'not_served') return [];
+  const text = clip(oneLine(hwMessage(state === 'no_service' ? 'NO_SERVICE' : 'NOT_SERVED')), TITLE_CHARS);
   return [{ key: 'hw-error', text: `Pliki: ${text}`, action: { kind: 'screen', screen: 'files' } }];
 }
 
