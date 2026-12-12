@@ -303,7 +303,7 @@ mod tests {
         let config = crate::heartwood::config::resolve("", "", "", "", std::path::Path::new("")).unwrap();
         let sup = Supervisor::default();
         let launch = crate::heartwood::prepare("", "", "", "", "").unwrap();
-        sup.start(launch).await;
+        sup.start(launch).await.unwrap();
         let up = crate::heartwood::testutil::wait_until(
             Duration::from_secs(20),
             || sup.info().state == Phase::Running,
