@@ -146,7 +146,7 @@ const ROOT_CODES: readonly string[] = ['BAD_ROOT', 'ROOT_TOO_LONG'];
 
 /** Supervisor states with their banner code (`hwMessage`). */
 const STATE_CODES: Partial<Record<HwState, string>> = {
-  disabled: 'DISABLED', not_installed: 'NOT_INSTALLED', restarting: 'NOT_RUNNING',
+  disabled: 'DISABLED', not_installed: 'NOT_INSTALLED', restarting: 'NOT_RUNNING', failed: 'FAILED',
 };
 
 /** Banner when the daemon works but cannot reach the server. */

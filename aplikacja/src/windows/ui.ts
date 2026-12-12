@@ -61,6 +61,7 @@ const MESSAGES: Record<string, string> = {
   BRAK_PR: 'Nie ma takiego PR (albo CogniFly go nie widzi).',
   PR_ZAMKNIETY: 'Ten PR jest już zamknięty.',
   NO_WORK_FOLDER: 'Najpierw wybierz folder pracy.',
+  UNSENT_FILES: 'Masz niewysłane zmiany w plikach firmy — po tej czynności zostaną w starym folderze i nie zostaną wysłane. Wyślij je na ekranie Pliki albo powtórz czynność w ciągu 15 s, by kontynuować mimo to.',
   BAD_FOLDER: 'Tego folderu nie można użyć. Wybierz folder na tym Macu (pełna ścieżka).',
   BLOCKED: 'Praca w CogniFly jest wstrzymana — zobacz komunikat na górze.',
   BRAK_LICENCJI: licenceMessage('BRAK_LICENCJI'),
@@ -81,6 +82,33 @@ export function messageFor(e: unknown): string {
   if (e instanceof RpcError && e.detail) return e.detail;
   const code = e instanceof RpcError ? e.code : 'UNEXPECTED';
   return MESSAGES[code] ?? `Coś poszło nie tak (${code}).`;
+}
+
+/** How long a refused step may be repeated to confirm it (ms). */
+const UNSENT_CONFIRM_MS = 15_000;
+
+/** Steps refused for unsent files and until when a repeat confirms them. */
+const unsentArmed = new Map<string, number>();
+
+/**
+ * Runs a step that stops the file daemon; the same step repeated
+ * shortly after an `UNSENT_FILES` refusal confirms it.
+ *
+ * Call: `await confirmUnsent('logout', (yes) => call('session.logout', { yes }))`.
+ * Expects: a key naming the step and a call taking the confirmation.
+ * Output: the call's result; `yes` is true only for a repeat within
+ * `UNSENT_CONFIRM_MS` of a refusal. The refusal is rethrown (show it
+ * with `messageFor`).
+ */
+export async function confirmUnsent<T>(key: string, run: (yes: boolean) => Promise<T>): Promise<T> {
+  const yes = (unsentArmed.get(key) ?? 0) > Date.now();
+  unsentArmed.delete(key);
+  try {
+    return await run(yes);
+  } catch (e) {
+    if (!yes && e instanceof RpcError && e.code === 'UNSENT_FILES') unsentArmed.set(key, Date.now() + UNSENT_CONFIRM_MS);
+    throw e;
+  }
 }
 
 /**

@@ -84,9 +84,9 @@ export interface Methods {
       files: { firma: string; server: string | null; folder: string | null; custom: boolean }[];
     };
   };
-  'config.setCompany': { params: { company: string }; result: { ok: true } };
+  'config.setCompany': { params: { company: string; yes?: boolean }; result: { ok: true } };
   /** Chooses the folder of a company's files (`path` null = back to the default under the work folder). */
-  'config.setFilesFolder': { params: { company: string; path: string | null }; result: { ok: true } };
+  'config.setFilesFolder': { params: { company: string; path: string | null; yes?: boolean }; result: { ok: true } };
   /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
   'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };
@@ -107,7 +107,7 @@ export interface Methods {
   /** "Do poprawy" (`reason` required). */
   'task.sendBack': { params: { id: string; reason: string }; result: { ok: true } };
   'task.cancel': { params: { id: string; note?: string }; result: { ok: true } };
-  'session.logout': { params: Record<string, never>; result: { ok: true } };
+  'session.logout': { params: { yes?: boolean }; result: { ok: true } };
   /** `title` names a new session (Claude is asked to do it in the prompt). */
   'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */
@@ -115,7 +115,7 @@ export interface Methods {
   /** Marks notifications read (ids from the view). */
   'notifications.read': { params: { ids: string[] }; result: { ok: true } };
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
-  'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
+  'config.setWorkFolder': { params: { path: string; yes?: boolean }; result: { ok: true } };
   'people.list': { params: Record<string, never>; result: { people: Person[] } };
   'files.get': { params: Record<string, never>; result: FilesView };
   'files.refresh': { params: Record<string, never>; result: FilesView };

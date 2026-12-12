@@ -3,7 +3,7 @@
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
-import { button, byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { button, byId, confirmUnsent, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -47,7 +47,7 @@ const NO_FOLDER_TEXT = 'wybierz folder pracy';
  */
 async function saveFilesFolder(call: Call, company: string, path: string | null, reload: () => Promise<void>): Promise<void> {
   try {
-    await call('config.setFilesFolder', { company, path });
+    await confirmUnsent('files-folder', (yes) => call('config.setFilesFolder', { company, path, yes }));
     setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${company}.` : `Zapisano folder plików firmy ${company}.`, 'ok');
     await reload();
   } catch (e) {
@@ -108,7 +108,7 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
   try {
     const path = await pickFolder(call, shown.title);
     if (path === null) return false;
-    await call('config.setWorkFolder', { path });
+    await confirmUnsent('work-folder', (yes) => call('config.setWorkFolder', { path, yes }));
     setPath(shown, path);
     setStatus('Zapisano folder pracy.', 'ok');
     return true;

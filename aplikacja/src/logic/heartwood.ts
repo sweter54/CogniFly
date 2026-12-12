@@ -5,7 +5,7 @@ import { AppError, RefusalError } from './errors.js';
 import { oneLine } from './notify.js';
 
 /** Daemon state reported by the Rust supervisor. */
-export type HwState = 'disabled' | 'not_installed' | 'starting' | 'running' | 'restarting';
+export type HwState = 'disabled' | 'not_installed' | 'starting' | 'running' | 'restarting' | 'failed';
 
 /** Supervisor info (`heartwood_info`). */
 export interface HwInfo { state: HwState; root: string; restarts: number; lastError: string | null }
@@ -173,6 +173,7 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 /** Polish texts of app-side codes; daemon refusals bring their own. */
 const MESSAGES: Readonly<Record<string, string>> = {
   NOT_RUNNING: 'Heartwood nie działa — uruchamiam ponownie…',
+  FAILED: 'Heartwood przestał się uruchamiać. Kliknij odświeżenie plików, by spróbować ponownie.',
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze.',
   BAD_ROOT: 'Najpierw wybierz folder pracy w Ustawieniach.',
   ROOT_TOO_LONG: 'Ścieżka folderu pracy jest za długa dla plików Heartwood — wybierz krótszą.',

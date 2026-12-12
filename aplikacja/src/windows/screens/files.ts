@@ -13,7 +13,7 @@ import { workRows } from '../../logic/work-context.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
+  armed, button, byId, confirmUnsent, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
   type Call, type Said,
 } from '../ui.js';
 
@@ -377,7 +377,7 @@ export function mountFiles(call: Call): FilesScreen {
     const firma = view?.company ?? '';
     if (firma === '') return;
     try {
-      await call('config.setFilesFolder', { company: firma, path });
+      await confirmUnsent('files-folder', (yes) => call('config.setFilesFolder', { company: firma, path, yes }));
       setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${firma}.` : `Zapisano folder plików firmy ${firma}.`, 'ok');
       refresh(false);
     } catch (e) {

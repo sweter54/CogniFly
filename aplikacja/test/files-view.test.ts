@@ -33,6 +33,10 @@ describe('filesViewModel', () => {
     expect(filesViewModel(filesView(info('running'), null)).banner).toBe('Heartwood nie odpowiada.');
   });
 
+  it('explains the failed state, which a refresh retries', () => {
+    expect(filesViewModel(filesView(info('failed'), null)).banner).toContain('przestał się uruchamiać');
+  });
+
   it('has no banner while starting or when connected', () => {
     expect(filesViewModel(filesView(info('starting'), null)).banner).toBeNull();
     expect(filesViewModel(running()).banner).toBeNull();

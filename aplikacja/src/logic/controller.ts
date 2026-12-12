@@ -20,7 +20,7 @@ import { claudeLink, threadLink } from './claude-link.js';
 import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
-  checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
+  checkReply, companyRoot, DISABLED_INFO, fileCounts, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
   conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
@@ -275,7 +275,10 @@ export class Controller {
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
         files: fileRows(this.me?.companies ?? [], this.config.region, this.config.workFolder, this.config.filesFolders),
       }),
-      'config.setCompany': (p) => this.setCompany(text(p, 'company')),
+      'config.setCompany': async (p) => {
+        await this.guardUnsent(p);
+        return this.setCompany(text(p, 'company'));
+      },
       'company.status': async (p) => {
         await this.refreshLicences(field(p, 'force') === true);
         return { ok: true as const };
@@ -287,10 +290,17 @@ export class Controller {
       ...this.taskHandlers(),
       'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
-      'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
-      'config.setFilesFolder': (p) => this.setFilesFolder(text(p, 'company'), field(p, 'path')),
+      'config.setWorkFolder': async (p) => {
+        if (companyRoot(text(p, 'path'), this.config.company, this.config.filesFolders) !== this.rootOfActive()) await this.guardUnsent(p);
+        return this.setWorkFolder(text(p, 'path'));
+      },
+      'config.setFilesFolder': async (p) => {
+        if (text(p, 'company') === this.config.company) await this.guardUnsent(p);
+        return this.setFilesFolder(text(p, 'company'), field(p, 'path'));
+      },
       'people.list': async () => ({ people: await this.api().people() }),
-      'session.logout': async () => {
+      'session.logout': async (p) => {
+        await this.guardUnsent(p);
         await this.logout();
         return { ok: true };
       },
@@ -352,7 +362,15 @@ export class Controller {
   private fileHandlers(): Pick<Record<keyof Methods, Handler>, FileMethod> {
     return {
       'files.get': async () => this.view.files,
-      'files.refresh': () => this.refreshFiles(this.session.epoch()),
+      'files.refresh': async () => {
+        const epoch = this.session.epoch();
+        // The manual refresh is the way out of `failed`: start again.
+        if (this.view.files.info.state === 'failed') {
+          this.filesOrg = null;
+          await this.syncFiles(epoch);
+        }
+        return this.refreshFiles(epoch);
+      },
       'files.history': async (p) => {
         const target = await this.fileTarget(p, true);
         const r = await this.fileAction({ cmd: 'history', ...target });
@@ -921,6 +939,42 @@ export class Controller {
   private filesKey(): string {
     const server = this.fileServer();
     return `${this.config.company}\n${server?.url ?? ''}\n${server?.wsUrl ?? ''}\n${this.rootOfActive()}`;
+  }
+
+  /**
+   * Refuses a step that would strand unsent file changes.
+   *
+   * Call: `await this.guardUnsent(params)` before logout, a company
+   * change or a change of the active company's folder.
+   * Expects: rpc params; `yes: true` is the person's confirmation.
+   * Output: none; nothing when the daemon does not run, its status
+   * cannot be read or nothing waits to be sent.
+   * Throws: `AppError('UNSENT_FILES')` when `status` shows unsent
+   * changes: stopping would leave them in a folder nothing syncs.
+   */
+  private async guardUnsent(params: unknown): Promise<void> {
+    if (field(params, 'yes') === true || this.view.files.info.state !== 'running') return;
+    const status = await this.readStatus();
+    if (status && fileCounts(status).unsent > 0) throw new AppError('UNSENT_FILES');
+  }
+
+  /**
+   * Logs out from the tray unless unsent file changes would be stranded.
+   *
+   * Call: `await controller.logoutFromTray()` from the tray menu.
+   * Expects: nothing.
+   * Output: `true` after the logout; `false` (nothing done) when unsent
+   * file changes wait: the caller shows the files screen instead.
+   */
+  async logoutFromTray(): Promise<boolean> {
+    try {
+      await this.guardUnsent({});
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'UNSENT_FILES') return false;
+      throw e;
+    }
+    await this.logout();
+    return true;
   }
 
   /**
