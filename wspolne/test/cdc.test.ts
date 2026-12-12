@@ -426,6 +426,14 @@ describe('agents and releases', () => {
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ status: 'wylaczony' });
   });
 
+  test('agent_and_skill_rights_are_read_when_cdc_gives_them', async () => {
+    const withRights = { ...agent, canEdit: false, canRelease: false, reason: 'ADMIN_ONLY' };
+    const { fetchFn } = fake(reply(200, [withRights, { id: 'x' }]));
+    const [a] = await client(fetchFn).skills();
+    expect(a).toMatchObject({ canEdit: false, canRelease: false, reason: 'ADMIN_ONLY' });
+    expect((await client(fake(reply(200, [agent])).fetchFn).agents())[0]!.canEdit).toBeUndefined();
+  });
+
   test('my_role_reads_the_role_from_me', async () => {
     const { fetchFn, calls } = fake(reply(200, { org: 'pilot', sub: 's', role: 'admin', spaces: [] }));
     expect(await client(fetchFn).myRole()).toBe('admin');

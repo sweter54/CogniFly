@@ -106,7 +106,7 @@ export function mountSkills(call: Call): SkillsScreen {
    * Output: none.
    */
   function setBusy(on: boolean): void {
-    for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('#screen-skills button'))) b.disabled = on;
+    for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('#screen-skills button'))) b.disabled = on || b.dataset.locked === 'true';
   }
 
   /**
@@ -214,6 +214,11 @@ export function mountSkills(call: Call): SkillsScreen {
     fill('agents-list', v.agents.map((a) => {
       const on = a.status === 'aktywny';
       const toggle = button(on ? 'Wyłącz' : 'Włącz', 'secondary');
+      if (a.canEdit === false) {
+        toggle.disabled = true;
+        toggle.dataset.locked = 'true'; // stays off when the screen switches its buttons back on
+        toggle.title = a.reason === 'ADMIN_ONLY' ? 'Tylko administrator firmy' : 'Brak uprawnień do tego agenta';
+      }
       toggle.addEventListener('click', () => void run(async () => {
         await call('skills.agentStatus', { id: a.id, status: on ? 'wylaczony' : 'aktywny' });
         return on ? 'Agent wyłączony.' : 'Agent włączony.';

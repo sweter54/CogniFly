@@ -101,6 +101,28 @@ export class SkillsService {
   }
 
   /**
+   * What CDC says about the right to release each item.
+   *
+   * Call: `await this.rights()`.
+   * Output: `kind:scope:handle` to `canRelease` for every item CDC listed
+   * with that field; empty when CDC is older, unreachable or silent (the
+   * caller then falls back to the role, and CDC's refusal stays final).
+   */
+  private async rights(): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>();
+    try {
+      const cdc = await this.deps.cdc();
+      const [agents, skills] = await Promise.all([cdc.agents(), cdc.skills()]);
+      for (const [kind, items] of [['agent', agents], ['skill', skills]] as const) {
+        for (const i of items) if (typeof i.canRelease === 'boolean') out.set(`${kind}:${i.scope}:${i.handle}`, i.canRelease);
+      }
+    } catch {
+      // no rights known: the role decides what is shown
+    }
+    return out;
+  }
+
+  /**
    * The person's role in the company, read from CDC.
    *
    * Call: `await this.role()`.
@@ -127,11 +149,12 @@ export class SkillsService {
     const here = new Set((status?.spaces ?? []).map((s) => s.space));
     const out: SourceView[] = [];
     const role = await this.role();
+    const rights = await this.rights();
     for (const loc of sourceLocations(this.deps.sub())) {
       if (!here.has(loc.space)) continue;
       const level = await this.browse(loc.space, loc.folder);
       if (!level) continue;
-      for (const s of sourcesOfLevel(level, loc.kind, loc.scope)) out.push({ ...s, unsent: hasUnsent(status, s), canRelease: loc.scope === 'osoba' || role !== 'member' });
+      for (const s of sourcesOfLevel(level, loc.kind, loc.scope)) out.push({ ...s, unsent: hasUnsent(status, s), canRelease: rights.get(`${loc.kind}:${loc.scope}:${s.handle}`) ?? (loc.scope === 'osoba' || role !== 'member') });
     }
     return out;
   }

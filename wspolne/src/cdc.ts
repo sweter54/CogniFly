@@ -112,6 +112,8 @@ export interface CdcClient {
   agents(): Promise<CdcAgent[]>;
   /** Turns an agent on or off; `version` adds `If-Match`. Returns the agent. */
   setAgentStatus(id: string, status: 'aktywny' | 'wylaczony', version: number): Promise<CdcAgent>;
+  /** The skills the person sees, in the same shape as agents (rights included); malformed entries are skipped. */
+  skills(): Promise<CdcAgent[]>;
   /** The person's role in the company (`GET /orgs/{org}/me`): `admin`, `member`, or `null` when CDC does not say. */
   myRole(): Promise<string | null>;
   /** What releasing the source would do; changes nothing. */
@@ -153,6 +155,12 @@ export interface CdcAgent {
   version: number;
   /** Number of the pinned release, when released from Heartwood. */
   pinnedRelease?: number;
+  /** CDC says whether the person may change or delete the item; absent on an older CDC. */
+  canEdit?: boolean;
+  /** CDC says whether the person may preview and make releases of the item; absent on an older CDC. */
+  canRelease?: boolean;
+  /** First refusal when a right is missing (`ADMIN_ONLY`, `PERSON_ONLY`, `NOT_FROM_HEARTWOOD`). */
+  reason?: string;
 }
 
 /** One file of a release snapshot, exactly as the preview gives it. */
@@ -482,6 +490,20 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const list = Array.isArray(body) ? body : itemsOf(body);
       return list.filter(isObject).map(toAgent);
     },
+    async skills() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/skills` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      const out: CdcAgent[] = [];
+      for (const v of list) {
+        if (!isObject(v)) continue;
+        try {
+          out.push(toAgent(v));
+        } catch {
+          // an item of a shape this client does not know is not offered for release
+        }
+      }
+      return out;
+    },
     async myRole() {
       const { body } = await send({ method: 'GET', path: `${orgPath}/me` });
       return isObject(body) && typeof body.role === 'string' ? body.role : null;
@@ -524,7 +546,7 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
  * status or version.
  */
 function toAgent(v: Record<string, unknown>): CdcAgent {
-  const { id, handle, title, scope, source, status, version, pinnedRelease } = v;
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
   if (typeof id !== 'string' || typeof handle !== 'string' || typeof version !== 'number') throw local('CDC_NIEZGODNE');
   if (scope !== 'firma' && scope !== 'osoba') throw local('CDC_NIEZGODNE');
   if (status !== 'aktywny' && status !== 'wylaczony') throw local('CDC_NIEZGODNE');
@@ -533,6 +555,9 @@ function toAgent(v: Record<string, unknown>): CdcAgent {
     title: typeof title === 'string' ? title : handle,
     source: source === 'katalog' || source === 'heartwood' ? source : 'wlasny',
     ...(typeof pinnedRelease === 'number' ? { pinnedRelease } : {}),
+    ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
+    ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
+    ...(typeof reason === 'string' ? { reason } : {}),
   };
 }
 

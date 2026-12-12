@@ -268,3 +268,5 @@ i pobierania oraz co przy przerwaniu.
 - Folder sesji dla zadania to `<root>/<firma>` (tam leży `.claude/`), zmiana firmy oznacza nową sesję; zgodne z implementacją.
 - Znana luka poza CogniFly: blokady zadań `cdc:<id>` dają 403 `NOT_WRITER`, dopóki nikt nie ustawia `writer` przez `PUT /int/orgs/{org}/work/{workId}`. To decyzja po stronie CDC/Heartwood, aplikacja jej nie obchodzi.
 - Brak w CDC tras „wybrany agent osoby” i „limity dla klienta”: domyślny agent zostaje lokalny, limit widać tylko z odmowy `PLAN_LIMIT` lub `checks: LIMIT`.
+
+- Prawa per pozycja (CDC PR #43, niescalony i niewdrożony): `canEdit`, `canRelease`, `reason` na pozycjach `GET agents|skills|me/items`. CogniFly używa ich, gdy są: „Wydaj…” zależy od `canRelease`, przełącznik agenta jest wyłączony przy `canEdit === false`. Gdy pól brak (starszy CDC) albo pozycji jeszcze nie ma w CDC (pierwsze wydanie), wraca do roli z `/me`, a odmowa CDC jest ostateczna. Flagi nie obejmują prawa zapisu w Heartwood, limitu planu ani dostępności źródła.
