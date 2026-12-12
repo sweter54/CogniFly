@@ -190,7 +190,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install',
   NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install',
-  NOT_SERVED: 'Heartwood działa, ale nie obsługuje folderu tej firmy. Przypisz folder w Heartwood (heartwood init --org <firma>), a potem uruchom: heartwood service restart',
+  NOT_SERVED: 'Heartwood działa, ale nie obsługuje folderu tej firmy. Przyłącz go poleceniem: heartwood attach <folder> --org <firma>',
   NO_FOLDER: 'Ta firma nie ma jeszcze folderu plików.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   BAD_STATUS: 'Nieczytelna odpowiedź Heartwood.',
