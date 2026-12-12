@@ -17,7 +17,7 @@ import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, 
 import { fileRows, fileServerFor } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
-import { AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
+import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
   checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
@@ -46,6 +46,8 @@ const MAX_ADOPT_PATHS = 1000;
 const SUB_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
 /** Most candidates set by one "Zmień kandydatów". */
 const MAX_CANDIDATES = 50;
+/** Shown when the service does not know the person (403 `BRAK_DOSTEPU` from `GET /ja`). */
+const NO_ACCOUNT_TEXT = 'Twojego konta nie ma w CogniFly. Poproś administratora firmy o dodanie.';
 /** Title of a system notification of a CDC inbox entry. */
 const NOTIFICATION_TITLE = 'CogniFly';
 
@@ -117,6 +119,8 @@ export class Controller {
   private polling: Promise<InboxView> | null = null;
   /** Counts company switches; a result read for an older one is dropped. */
   private companyGen = 0;
+  /** The company the person picked in the settings during this login; `fitCompany` keeps it. */
+  private pickedCompany: string | null = null;
   private view: InboxView;
   /** Who the person is (`GET /ja`); null = not loaded. */
   private me: Me | null = null;
@@ -240,6 +244,7 @@ export class Controller {
     await this.session.logout();
     clearSeen(this.ports.store);
     this.pending = null;
+    this.pickedCompany = null;
     this.me = null;
     this.forgetAccess();
     this.forgetLicences();
@@ -1432,7 +1437,9 @@ export class Controller {
    * notifications are cleared when CDC is not on v2, refuses the
    * company or does not accept the CogniFly login, else kept;
    * CDC not answering also marks `offline`); anything else (network,
-   * server error) → `offline`, tasks kept.
+   * server error) → `offline`, tasks kept; the service refusing the
+   * person (403 `BRAK_DOSTEPU` from `GET /ja`) → not offline, its
+   * text in `tasksNote`, tasks cleared.
    */
   private async pollFailed(e: unknown, epoch: number): Promise<void> {
     this.ports.log?.(`poll failed: ${errorCode(e)}`);
@@ -1446,6 +1453,11 @@ export class Controller {
       const cleared = drop ? { tasks: [], notifications: [], unread: 0 } : {};
       this.update({ offline: e.code === 'CDC_NIEDOSTEPNE', tasksNote: e.text ?? null, ...cleared });
       if (drop) await this.showBadge(0);
+      return;
+    }
+    if (e instanceof ApiError && e.status === 403 && e.code === 'BRAK_DOSTEPU') {
+      this.update({ offline: false, tasksNote: NO_ACCOUNT_TEXT, tasks: [], notifications: [], unread: 0 });
+      await this.showBadge(0);
       return;
     }
     this.update({ offline: true });
@@ -1463,6 +1475,7 @@ export class Controller {
   private async sessionRevoked(): Promise<void> {
     clearSeen(this.ports.store);
     this.me = null;
+    this.pickedCompany = null;
     this.forgetAccess();
     this.forgetLicences();
     this.forgetTasks();
@@ -1565,7 +1578,8 @@ export class Controller {
    *
    * Call: `await this.fitCompany(list)` in `loadIdentity`.
    * Expects: the person's companies from `GET /ja`.
-   * Output: `member` when the stored company is on the list (or the
+   * Output: `member` when the stored company is on the list and is
+   * in CDC, or the person picked it themselves in this login (or the
    * list is empty); `switched` when the person has exactly one
    * company: it becomes the stored one like a manual change, with a
    * notification and a log line; `choose` when they have several:
@@ -1577,7 +1591,7 @@ export class Controller {
     if (list.length === 0) return 'member';
     const stored = list.find((m) => m.firma === stale);
     if (stored) {
-      if (stored.tryb === 'cdc' || list.length === 1) return 'member';
+      if (stored.tryb === 'cdc' || list.length === 1 || this.pickedCompany === stale) return 'member';
       this.ports.log?.(`company ${stale} not in CDC; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
       await this.stopFiles();
@@ -1606,8 +1620,8 @@ export class Controller {
    * Call: `await this.switchCompany(member)` from `setCompany` and
    * `fitCompany`.
    * Expects: one of the person's companies.
-   * Output: none; the company stored, access check and notification
-   * memory forgotten, tasks and notifications cleared, the old
+   * Output: none; the company stored, a stop reason (`blocked`), the
+   * access check and notification memory forgotten, tasks and notifications cleared, the old
    * company's daemon stopped (the next poll checks access and starts
    * it for the new one).
    */
@@ -1617,7 +1631,7 @@ export class Controller {
     this.forgetAccess();
     this.forgetTasks();
     clearSeen(this.ports.store);
-    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false });
+    this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false, blocked: null });
     await this.stopFiles();
   }
 
@@ -1635,6 +1649,7 @@ export class Controller {
   private async setCompany(company: string): Promise<{ ok: true }> {
     const member = this.me?.companies.find((m) => m.firma === company);
     if (!member) throw new AppError('BAD_COMPANY');
+    this.pickedCompany = company;
     await this.switchCompany(member);
     void this.pollFresh();
     return { ok: true };
@@ -1675,6 +1690,7 @@ export class Controller {
     }
     this.pending = null;
     this.me = null; // the next poll reads /ja of the person now logged in
+    this.pickedCompany = null;
     this.forgetAccess();
     this.forgetLicences();
     this.forgetTasks();

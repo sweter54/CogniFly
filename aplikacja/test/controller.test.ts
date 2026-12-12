@@ -1933,3 +1933,38 @@ describe('Controller: refresh races', () => {
     await vi.waitFor(() => expect(c.current().tasks[0]).toMatchObject({ state: 'w_trakcie', version: 99 }));
   });
 });
+
+describe('Controller: company choice and refusals', () => {
+  const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
+  const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+
+  it('a_company_not_in_cdc_chosen_on_purpose_stays_the_company', async () => {
+    const { c, state, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)], company: 'beta' });
+    state.firmy = [pilot, beta];
+    expect(await c.start()).toMatchObject({ chooseCompany: true, company: 'beta' });
+    await c.handlers()['config.setCompany']!({ company: 'beta' });
+    const v = await c.poll();
+    expect(v).toMatchObject({ chooseCompany: false, company: 'beta', taskMode: 'stare' });
+    expect((await c.poll()).chooseCompany).toBe(false);
+    expect(ports.heartwood.start).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), 'beta', expect.anything());
+  });
+
+  it('picking_a_company_clears_the_choice_block_even_when_identity_does_not_answer', async () => {
+    const { c, state } = setup({ tasks: [task(1)], company: 'gone' });
+    state.firmy = [pilot, acme];
+    state.access = new TypeError('offline');
+    expect(await c.start()).toMatchObject({ chooseCompany: true });
+    expect(c.current().blocked).not.toBeNull();
+    await c.handlers()['config.setCompany']!({ company: 'acme' });
+    expect(c.current()).toMatchObject({ blocked: null, company: 'acme', chooseCompany: false });
+  });
+
+  it('a_403_no_access_from_ja_says_so_instead_of_no_connection', async () => {
+    const { c, state } = setup({ tasks: [] });
+    state.apiError = { kod: 'BRAK_DOSTEPU' };
+    const v = await c.start();
+    expect(v.offline).toBe(false);
+    expect(v.tasksNote).toMatch(/konta nie ma w CogniFly/);
+  });
+});
