@@ -5,7 +5,7 @@ import { createServer as createHttps } from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildCli, buildHook } from '../../mcp/zbuduj.mjs';
+import { buildCli, buildHook } from '../../zbuduj.mjs';
 
 /**
  * Creates a self-signed certificate for 127.0.0.1 with openssl.

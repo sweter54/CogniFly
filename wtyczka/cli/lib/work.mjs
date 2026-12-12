@@ -95,7 +95,7 @@ function byDeadline(promise, deadline) {
  *
  * Call: `await summary(deps, deadline)` for `cognifly podsumowanie`.
  * Expects: `deps` and the time (ms epoch) by which all work ends;
- * `/ja` runs under the context's signal, CDC gets the rest.
+ * `/me` runs under the context's signal, CDC gets the rest.
  * Output: `{stan: 'OK', linia}` with counts only (no task text);
  * `linia: ''` when the mode is not `cdc`, on timeout, when CDC is
  * unavailable or on any other error of the summary itself.

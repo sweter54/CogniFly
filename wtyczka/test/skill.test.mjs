@@ -76,7 +76,7 @@ describe('skill cognifly', () => {
     const handoff = section(SKILL, 'Przekazanie pracy');
     expect(handoff).toMatch(/czy pliki zostały wysłane do Heartwood/);
     expect(handoff).toMatch(/przypomnij o plikach niewysłanych/);
-    expect(section(SKILL, 'Pliki zadań (narzędzia `cognifly-zadania`)')).toContain('`cdc:<id>`');
+    expect(SKILL).toContain('`cdc:<id>`');
   });
 
   it('skill_notes_package_older_than_task_change', () => {

@@ -24,8 +24,11 @@ Co zapamiętać przed zniszczeniem (z dawnego runbooka wdrożenia):
 - pula Cognito może mieć włączoną ochronę przed usunięciem (`--deletion-protection INACTIVE`);
 - stos `heartwood-test` należy do repo Heartwood i nie jest ruszany.
 
-## Co zostaje i wymaga decyzji
+## Wtyczka po usunięciu serwera
 
-Wtyczka (`wtyczka/`): CLI `cognifly`, serwer MCP `cognifly-zadania` i hook startu sesji wołają
-jeszcze `GET /ja` oraz `GET /zadania/{id}/pliki` serwera. Po zniszczeniu stosu przestaną
-działać; trzeba je przepisać na Platformę (konektor `platforma-firmy`) albo usunąć wtyczkę.
+CLI `cognifly` czyta firmy i adres CDC z `GET /me` Platformy Identity (`--adres-tozsamosci`),
+zadania z CDC. Zostało tylko to, czego konektor `platforma-firmy` nie ma: kontekst pracy
+(`pakiet-*`, autozapis, wątki sesji), `podsumowanie` dla hooka startu oraz `skrzynka`.
+Usunięty został serwer MCP `cognifly-zadania`: `moje_zadania` i `blokada_pliku` mają
+odpowiedniki w konektorze (`zadania_lista`, `pliki_info`), a `pliki_zadania` i
+`zadania_dla_pliku` opierały się wyłącznie na endpoincie serwera.

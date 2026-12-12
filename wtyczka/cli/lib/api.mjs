@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, kod, wyloguj } from './sesja.mjs';
-import { firmaPolecenia, KODY_LICENCJI, odmowaDostepu, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
+import { firmaPolecenia, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
 import { autosaveStatus, clearSnapshots, setAutosave } from './autosave.mjs';
 import { inbox, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
 
@@ -16,15 +16,14 @@ export function wczytajKonfiguracje(env = process.env) {
   let k = {};
   try { k = JSON.parse(readFileSync(env.COGNIFLY_KONFIGURACJA || DOMYSLNA_KONF, 'utf8')); } catch {}
   const pole = (v) => (typeof v === 'string' ? v.trim() : '');
-  const wtyczki = { adresApi: pole(k.adresApi), region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
-  const zEnv = { adresApi: pole(env.COGNIFLY_ADRES_API), region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
+  const wtyczki = { region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
+  const zEnv = { region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
   let u = {};
   if (Object.keys(wtyczki).some((n) => !zEnv[n] && !wtyczki[n])) {
     const z = czytaj(katalog(env), 'konfiguracja.json');
     if (z && typeof z === 'object') u = z;
   }
   return {
-    adresApi: pole(env.COGNIFLY_ADRES_API) || wtyczki.adresApi || pole(u.adresApi),
     region: pole(env.COGNIFLY_REGION) || wtyczki.region || pole(u.region) || 'eu-central-1',
     klientCognito: pole(env.COGNIFLY_KLIENT) || wtyczki.klientCognito || pole(u.klientCognito),
     firmaDomyslna: pole(env.COGNIFLY_FIRMA) || wtyczki.firmaDomyslna || pole(u.firmaDomyslna),
@@ -33,10 +32,7 @@ export function wczytajKonfiguracje(env = process.env) {
   };
 }
 
-/** Accepted shape of the API address. */
-const ADRES = /^https?:\/\/[^\s]+$/;
-
-/** Identity address: https only (a bearer token is sent there). */
+/** Platforma Identity address: https only (a bearer token is sent there). */
 const ADRES_TOZSAMOSCI = /^https:\/\/[^\s]+$/;
 
 /** CDC host as `URL.host` gives it: name or IPv4 and an optional port. */
@@ -46,27 +42,23 @@ const HOST_CDC = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?
  * Saves the user's configuration to `<katalog>/konfiguracja.json`.
  *
  * Call: `konfiguruj(kat, opcje)` for `cognifly konfiguruj`.
- * Expects: `--adres-api`, `--klient`, optional `--region`, `--firma`,
- * `--adres-tozsamosci` (Identity, https only; empty or missing
- * → the plugin does not check access) and `--adres-cdc` (the one CDC
+ * Expects: `--adres-tozsamosci` (Platforma Identity, https only),
+ * `--klient`, optional `--region`, `--firma` and `--adres-cdc` (the one CDC
  * host the person's token may be sent to, e.g. `cdc.example.com`;
  * stored lower-case as `cdcHost`).
  * Output: `{stan: 'KONFIGURACJA_ZAPISANA'}`.
  * Throws: `Stan('BLAD', {kod: 'ZLE_PARAMETRY_KONFIGURACJI'})`.
  */
 function konfiguruj(kat, opcje) {
-  const adres = opcje['adres-api'], klient = opcje.klient, region = opcje.region ?? 'eu-central-1', firma = opcje.firma ?? '';
-  const tozsamosc = opcje['adres-tozsamosci'] ?? '';
+  const tozsamosc = opcje['adres-tozsamosci'], klient = opcje.klient, region = opcje.region ?? 'eu-central-1', firma = opcje.firma ?? '';
   const cdc = typeof opcje['adres-cdc'] === 'string' ? opcje['adres-cdc'].trim().toLowerCase() : opcje['adres-cdc'] ?? '';
   if (typeof cdc !== 'string' || (cdc !== '' && !HOST_CDC.test(cdc))) throw new Stan('BLAD', { kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
-  if (typeof adres !== 'string' || !ADRES.test(adres) || typeof klient !== 'string' || !/^[A-Za-z0-9]{1,128}$/.test(klient)
-    || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma)
-    || typeof tozsamosc !== 'string' || (tozsamosc !== '' && !ADRES_TOZSAMOSCI.test(tozsamosc))) {
+  if (typeof tozsamosc !== 'string' || !ADRES_TOZSAMOSCI.test(tozsamosc) || typeof klient !== 'string' || !/^[A-Za-z0-9]{1,128}$/.test(klient)
+    || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma)) {
     throw new Stan('BLAD', { kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
   }
   zapisz(kat, 'konfiguracja.json', {
-    adresApi: adres.replace(/\/+$/, ''), region, klientCognito: klient, firmaDomyslna: firma,
-    ...(tozsamosc ? { adresTozsamosci: tozsamosc.replace(/\/+$/, '') } : {}),
+    adresTozsamosci: tozsamosc.replace(/\/+$/, ''), region, klientCognito: klient, firmaDomyslna: firma,
     ...(cdc ? { cdcHost: cdc } : {}),
   });
   return { stan: 'KONFIGURACJA_ZAPISANA' };
@@ -85,9 +77,8 @@ export function parsuj(argv) {
   return { poz, opcje };
 }
 
-async function wywolaj(url, metoda, sesja, firma, body, signal) {
+async function wywolaj(url, metoda, sesja, body, signal) {
   const naglowki = { Authorization: `Bearer ${sesja.accessToken}` };
-  if (firma) naglowki['X-Cognifly-Firma'] = firma;
   if (body !== undefined) naglowki['Content-Type'] = 'application/json';
   let r;
   try {
@@ -125,50 +116,20 @@ export async function sesjaAktualna(ctx) {
 /** Arguments of `odswiez` taken from a call context. */
 const daneOdswiezenia = (ctx) => ({ kat: ctx.kat, konf: ctx.konf, endpoint: ctx.endpoint, signal: ctx.signal });
 
-/** Tells whether an API answer is a 403 licence refusal. */
-const odmowaLicencji = (r) => r.status === 403 && Object.hasOwn(KODY_LICENCJI, r.json?.kod ?? '');
-
 /**
- * Handles a 403 licence refusal of the API: the stored access
- * answer is dropped and Identity asked again; when it says active
- * (or is not configured / unreachable), the token is refreshed once
- * (its licence claim may be stale) and the call repeated once.
+ * Calls Platforma Identity with the stored session.
  *
- * Call: `await poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono)`.
- * Expects: `wyslij(sesja)` repeating the call; the refused answer.
- * Output: the answer of the repeated call.
- * Throws: `Stan('BRAK_DOSTEPU_FIRMY', {powod, komunikat})` when
- * refused again or Identity says inactive; `WYMAGA_LOGOWANIA`.
- */
-async function poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono) {
-  zapomnijDostep(ctx.kat);
-  await wymagajDostepu(ctx, sesja);
-  if (odswiezono) throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r.json.kod]);
-  const r2 = await wyslij(await odswiez({ ...daneOdswiezenia(ctx), sesja }));
-  if (r2.status === 401) throw new Stan('WYMAGA_LOGOWANIA');
-  if (odmowaLicencji(r2)) {
-    zapomnijDostep(ctx.kat);
-    throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r2.json.kod]);
-  }
-  return r2;
-}
-
-/**
- * Calls the CogniFly API with the stored session.
- *
- * Call: `await zSesja(ctx, 'GET', '/skrzynka')`.
+ * Call: `await zSesja(ctx, 'GET', '/me')`.
  * Expects: a context from `kontekst()`; a path starting with `/`.
  * Output: `{status, json}`; the token is refreshed when it is close
- * to expiry or on a 401 (at most once); a 403 licence refusal is
- * handled by `poOdmowieLicencji`.
+ * to expiry or on a 401 (at most once).
  * Throws: `Stan('WYMAGA_LOGOWANIA')`, `Stan('BLAD_SIECI')`,
  * `Stan('BRAK_DOSTEPU_FIRMY', {powod, komunikat})`, ...
  */
 export async function zSesja(ctx, metoda, sciezka, body) {
   let { sesja, odswiezono } = await sesjaAktualna(ctx);
-  const url = ctx.konf.adresApi.replace(/\/+$/, '') + sciezka;
-  const firma = firmaPolecenia(ctx);
-  const wyslij = (s) => wywolaj(url, metoda, s, firma, body, ctx.signal);
+  const url = ctx.konf.adresTozsamosci.replace(/\/+$/, '') + sciezka;
+  const wyslij = (s) => wywolaj(url, metoda, s, body, ctx.signal);
   let r = await wyslij(sesja);
   if (r.status === 401) {
     if (odswiezono) throw new Stan('WYMAGA_LOGOWANIA');
@@ -177,7 +138,6 @@ export async function zSesja(ctx, metoda, sciezka, body) {
     r = await wyslij(sesja);
     if (r.status === 401) throw new Stan('WYMAGA_LOGOWANIA');
   }
-  if (odmowaLicencji(r)) return poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono);
   return r;
 }
 
@@ -187,11 +147,11 @@ export async function zSesja(ctx, metoda, sciezka, body) {
  * Call: `kontekst(env, opcje, AbortSignal.timeout(10_000))`.
  * Expects: the environment, parsed options and an abort signal.
  * Output: `{kat, konf, endpoint, signal, opcje}` for `zSesja`.
- * Throws: `Stan('BRAK_KONFIGURACJI')` without API address or client.
+ * Throws: `Stan('BRAK_KONFIGURACJI')` without Identity address or client.
  */
 export function kontekst(env, opcje, signal) {
   const konf = wczytajKonfiguracje(env);
-  if (!konf.adresApi || !konf.klientCognito) throw new Stan('BRAK_KONFIGURACJI');
+  if (!konf.adresTozsamosci || !konf.klientCognito) throw new Stan('BRAK_KONFIGURACJI');
   return { kat: katalog(env), konf, endpoint: punktCognito(konf, env), signal, opcje };
 }
 

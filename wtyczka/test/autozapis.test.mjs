@@ -33,8 +33,8 @@ beforeEach(async () => {
   writeFileSync(join(kat, 'sesja.json'), JSON.stringify({ accessToken: 'A', idToken: 'I', refreshToken: 'R', wygasa: Date.now() + 3_600_000, klient: 'k' }), { mode: 0o600 });
   writeFileSync(join(tmp, 'konf.json'), JSON.stringify({ klientCognito: 'k', region: 'eu-central-1', firmaDomyslna: 'f' }));
   cdcHandler = (r) => (r.method === 'PUT' ? { status: 204 } : { status: 404, body: {} });
-  api = await fakeServer((r) => (r.url === '/ja'
-    ? { status: 200, body: { sub: 'sub-ja', cdcUrl: cdc.url, firmy: [{ firma: 'f', osoba: 'ja', tryb: 'cdc' }] } }
+  api = await fakeServer((r) => (r.url === '/me'
+    ? { status: 200, body: { sub: 'sub-ja', email: 'a@b.pl', orgs: [{ org: 'f', status: 'active', endpoints: { cdc: cdc.url } }] } }
     : { status: 404, body: {} }));
   cdc = await fakeServer((r) => cdcHandler(r), cert);
 });
@@ -42,7 +42,7 @@ afterEach(() => { api.s.close(); cdc.s.close(); rmSync(tmp, { recursive: true, f
 
 const env = (extra = {}) => ({
   PATH: process.env.PATH, COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: join(tmp, 'konf.json'),
-  COGNIFLY_ADRES_API: api.url, COGNIFLY_ADRES_CDC: cdc.host, NODE_EXTRA_CA_CERTS: cert.certPath, ...extra,
+  COGNIFLY_ADRES_TOZSAMOSCI: api.url, COGNIFLY_ADRES_CDC: cdc.host, NODE_EXTRA_CA_CERTS: cert.certPath, ...extra,
 });
 
 /** Spawns a script, feeds stdin and collects the result. */
@@ -89,7 +89,7 @@ function ready(records = [user('Cześć'), assistant('Dzień dobry')]) {
 // === CLI: autozapis wlacz|wylacz|stan|wyczysc ===========================
 describe('autozapis CLI', () => {
   it('autozapis_is_off_by_default_and_toggles_in_settings_file', async () => {
-    const bezKonfiguracji = { COGNIFLY_ADRES_API: '', COGNIFLY_KONFIGURACJA: join(tmp, 'brak.json') };
+    const bezKonfiguracji = { COGNIFLY_ADRES_TOZSAMOSCI: '', COGNIFLY_KONFIGURACJA: join(tmp, 'brak.json') };
     expect((await cli(['autozapis', 'stan'], bezKonfiguracji)).json).toEqual({ stan: 'OK', wlaczony: false });
     expect(existsSync(settingsFile())).toBe(false);
     writeFileSync(settingsFile(), JSON.stringify({ inne: 1 }), { mode: 0o600 });
@@ -554,12 +554,12 @@ describe('autosave hook', () => {
     cdcHandler = () => ({ status: 404, body: {} });
     await hook(hookInput({ hook_event_name: 'SessionEnd' }));
     expect(readState()).toMatchObject({ ostatniSukces: sukces, ostatniBlad: 'BRAK_MAGAZYNU' });
-    // non-cdc mode and CDC down are recorded, silently
+    // inactive company and CDC down are recorded, silently
     api.s.close();
-    api = await fakeServer(() => ({ status: 200, body: { sub: 's', cdcUrl: cdc.url, firmy: [{ firma: 'f', osoba: 'ja', tryb: 'przerwa' }] } }));
-    const r = await hook(hookInput({ hook_event_name: 'SessionEnd' }), { COGNIFLY_ADRES_API: api.url });
+    api = await fakeServer(() => ({ status: 200, body: { sub: 's', email: 'a@b.pl', orgs: [{ org: 'f', status: 'suspended', endpoints: { cdc: cdc.url } }] } }));
+    const r = await hook(hookInput({ hook_event_name: 'SessionEnd' }), { COGNIFLY_ADRES_TOZSAMOSCI: api.url });
     expect(r).toMatchObject({ out: '', err: '', code: 0 });
-    expect(readState().ostatniBlad).toBe('PRZELACZANIE');
+    expect(readState().ostatniBlad).toBe('BRAK_DOSTEPU_FIRMY');
     // an error text never carries a token or snapshot text
     expect(JSON.stringify(readState())).not.toMatch(/Bearer|Dzień dobry/);
   });
@@ -603,7 +603,7 @@ describe('autosave hook', () => {
     rmSync(join(kat, 'sesja.json'));
     expect(await hook(hookInput({ hook_event_name: 'SessionEnd' }))).toMatchObject({ out: '', err: '', code: 0 });
     expect(readState().ostatniBlad).toBe('WYMAGA_LOGOWANIA');
-    expect(await hook(hookInput(), { COGNIFLY_ADRES_API: '', COGNIFLY_KONFIGURACJA: join(tmp, 'brak.json') })).toMatchObject({ out: '', err: '', code: 0 });
+    expect(await hook(hookInput(), { COGNIFLY_ADRES_TOZSAMOSCI: '', COGNIFLY_KONFIGURACJA: join(tmp, 'brak.json') })).toMatchObject({ out: '', err: '', code: 0 });
   }, 20_000);
 
   it('session_id_in_hook_input_equals_env_id (either one binds the session)', async () => {
