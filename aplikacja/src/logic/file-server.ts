@@ -6,7 +6,7 @@
 // SSM parameter and the role that may write it).
 import type { FileServer } from '@cognifly/wspolne/api';
 import type { Membership } from './api.js';
-import { companyRoot } from './heartwood.js';
+import { folderLabel } from './heartwood.js';
 
 /** Host pattern of one API Gateway in a region (no port, no extra labels). */
 function gatewayHost(region: string): RegExp {
@@ -55,29 +55,29 @@ export interface FileRow {
   firma: string;
   /** Host of the company's file server, `null` when it has none the app trusts. */
   server: string | null;
-  /** The company's local folder, `null` until a work folder is chosen. */
-  folder: string | null;
-  /** The person chose this folder (it is not the default under the work folder). */
+  /** The company's local folder (`~/Heartwood/<company>` unless the person chose another). */
+  folder: string;
+  /** The person chose this folder (it is not the `heartwood init` default). */
   custom: boolean;
 }
 
 /**
  * What each company's files are: its server and its local folder.
  *
- * Call: `fileRows(me.companies, config.region, config.workFolder, config.filesFolders)`.
- * Expects: the person's companies from `GET /ja`, the build region, the
- * work folder (`''` = none) and the folders chosen per company.
+ * Call: `fileRows(me.companies, config.region, config.filesFolders)`.
+ * Expects: the person's companies from `GET /ja`, the build region and
+ * the folders chosen per company.
  * Output: one row per company sorted by name; the server is the host
  * of the trusted address (`fileServerFor`), the folder is the company's
- * root (`companyRoot`) and `custom` tells it was chosen by the person.
+ * `heartwood init` folder (`folderLabel`) and `custom` tells it was chosen by the person.
  */
-export function fileRows(companies: readonly Membership[], region: string, workFolder: string, folders: Readonly<Record<string, string>>): FileRow[] {
+export function fileRows(companies: readonly Membership[], region: string, folders: Readonly<Record<string, string>>): FileRow[] {
   return [...companies]
     .sort((a, b) => a.firma.localeCompare(b.firma))
     .map((m) => ({
       firma: m.firma,
       server: ((s) => (s ? new URL(s.url).host : null))(fileServerFor(m.heartwood, region)),
-      folder: companyRoot(workFolder, m.firma, folders) || null,
+      folder: folderLabel(m.firma, folders),
       custom: Object.hasOwn(folders, m.firma),
     }));
 }

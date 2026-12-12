@@ -141,12 +141,9 @@ export interface TaskRef { id: string; workId: string; title: string }
 /** One step of the folder path above the browser. */
 export interface Crumb { label: string; folder: string }
 
-/** Start refusals about the folder chosen in the settings. */
-const ROOT_CODES: readonly string[] = ['BAD_ROOT', 'ROOT_TOO_LONG'];
-
-/** Supervisor states with their banner code (`hwMessage`). */
+/** Service states that are not `running`, with their banner code (`hwMessage`). */
 const STATE_CODES: Partial<Record<HwState, string>> = {
-  disabled: 'DISABLED', not_installed: 'NOT_INSTALLED', restarting: 'NOT_RUNNING',
+  no_service: 'NO_SERVICE', not_installed: 'NOT_INSTALLED', no_folder: 'NO_FOLDER',
 };
 
 /** Banner when the daemon works but cannot reach the server. */
@@ -217,21 +214,21 @@ export function syncSummary(m: FilesModel): SyncSummary {
 }
 
 /**
- * Banner text for the supervisor state and connection.
+ * Banner text for the service state and connection.
  *
  * Call: `bannerText(info, hasStatus, connected, paused, statusError?)`.
- * Expects: supervisor info; whether a status is known and online; the
+ * Expects: service info; whether a status is known and online; the
  * reason the daemon paused its sync (`null` = not paused); the code
  * of why a running daemon gave no status.
- * Output: the folder refusal (`BAD_ROOT`, `ROOT_TOO_LONG`) or the
- * state's `hwMessage`, the status error's text ("no answer" by
- * default) for a running daemon without status, the offline text, or `null` (also while starting).
+ * Output: `null` before a folder is known; the state's `hwMessage` (for a
+ * missing folder with the `heartwood init --org <company>` command); the
+ * status error's text ("no answer" by default) for a running daemon
+ * without status; the paused or offline text, or `null`.
  */
 function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null, statusError?: string): string | null {
-  if (info.state === 'disabled' && info.lastError && ROOT_CODES.includes(info.lastError)) return hwMessage(info.lastError);
+  if (info.root === '') return null;
   const code = STATE_CODES[info.state];
-  if (code) return hwMessage(code);
-  if (info.state !== 'running') return null;
+  if (code) return info.state === 'no_folder' ? `${hwMessage(code)} Utwórz go poleceniem: heartwood init --org ${info.company}` : hwMessage(code);
   if (!hasStatus) return hwMessage(statusError ?? 'TIMEOUT');
   if (paused !== null) return `Synchronizacja wstrzymana: ${reasonText(paused)}`;
   return connected ? null : OFFLINE;
@@ -375,10 +372,10 @@ export function adoptErrorText(e: unknown): string {
  * Expects: the user's `sub` (null when unknown).
  * Output: true for the owner of a task in progress and for the
  * acceptor of a task waiting for acceptance, while files can work
- * on this computer (not disabled or missing).
+ * on this computer (the service answers).
  */
 export function canLockFiles(task: Task, sub: string | null, state: HwState): boolean {
-  if (!sub || state === 'disabled' || state === 'not_installed') return false;
+  if (!sub || state !== 'running') return false;
   if (task.state === 'do_akceptacji') return task.acceptorSub === sub;
   return task.state === 'w_trakcie' && task.ownerSub === sub;
 }
@@ -649,7 +646,7 @@ export function taskRefs(tasks: readonly Task[]): TaskRef[] {
  *
  * Call: `lockableTasks(view.tasks, view.sub, info.state)`.
  * Expects: tasks of the inbox, the user's `sub`, the
- * supervisor state.
+ * service state.
  * Output: references of the tasks that pass `canLockFiles`.
  */
 export function lockableTasks(tasks: readonly Task[], sub: string | null, state: HwState): TaskRef[] {

@@ -3,7 +3,7 @@
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
-import { button, byId, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { button, byId, confirmUnsent, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -34,9 +34,6 @@ function renderAccount(account: Account): void {
 /** Text of a company's server line when it has none the app trusts. */
 const NO_SERVER_TEXT = 'nie skonfigurowany';
 
-/** Text of a company's folder line before a work folder is chosen. */
-const NO_FOLDER_TEXT = 'wybierz folder pracy';
-
 /**
  * Saves the folder chosen for a company's files and redraws the list.
  *
@@ -47,7 +44,7 @@ const NO_FOLDER_TEXT = 'wybierz folder pracy';
  */
 async function saveFilesFolder(call: Call, company: string, path: string | null, reload: () => Promise<void>): Promise<void> {
   try {
-    await call('config.setFilesFolder', { company, path });
+    await confirmUnsent(`folder:${company}`, (yes) => call('config.setFilesFolder', { company, path, yes }));
     setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${company}.` : `Zapisano folder plików firmy ${company}.`, 'ok');
     await reload();
   } catch (e) {
@@ -73,13 +70,13 @@ function renderFiles(rows: Account['files'], call: Call, reload: () => Promise<v
     const server = el('span', '', 'files-line');
     server.append('Serwer: ', el('code', r.server ?? NO_SERVER_TEXT, r.server ? '' : 'muted'));
     const folder = el('span', '', 'files-line');
-    folder.append('Folder: ', r.folder ? pathEl('code', r.folder) : el('code', NO_FOLDER_TEXT, 'muted'));
+    folder.append('Folder: ', pathEl('code', r.folder));
     if (r.custom) folder.append(el('span', ' · wybrany przez Ciebie', 'muted'));
     const actions = el('span', '', 'files-row-actions');
     const change = button('Zmień folder…', 'secondary');
     change.addEventListener('click', () => void (async () => {
       try {
-        const path = await pickFolder(call, r.folder ?? '');
+        const path = await pickFolder(call, r.custom ? r.folder : '');
         if (path !== null) await saveFilesFolder(call, r.firma, path, reload);
       } catch (e) {
         setStatus(messageFor(e), 'error');

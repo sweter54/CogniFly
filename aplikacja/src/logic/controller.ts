@@ -14,13 +14,13 @@ import { ApiClient, type Me, type Membership } from './api.js';
 import type { Licence } from './company-rows.js';
 import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
-import { fileRows, fileServerFor } from './file-server.js';
+import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { claudeLink, threadLink } from './claude-link.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
-  checkReply, companyRoot, DISABLED_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
+  checkReply, chosenFolder, fileCounts, NO_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
   conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
   type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
@@ -34,8 +34,6 @@ import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLa
 /** Poll interval (ms). */
 export const POLL_INTERVAL_MS = 60_000;
 
-/** Start refusals that will not change until the app changes. */
-const FINAL_START_CODES: readonly string[] = ['DISABLED', 'BAD_ROOT', 'ROOT_TOO_LONG'];
 /** Longest accepted space or topic name (the daemon checks more). */
 const MAX_NAME = 200;
 /** Most `work-files` pages read for one task (100 versions each). */
@@ -56,7 +54,7 @@ export interface Ports {
   store: KeyValueStore;
   vault: Vault;
   fetch: FetchFn;
-  /** Heartwood daemon, its local API and the file picker. */
+  /** Heartwood service (detected, never started), its local API and the file picker. */
   heartwood: HeartwoodPort;
   /** Shows one system notification. */
   notify(title: string, body: string): Promise<void>;
@@ -93,7 +91,7 @@ export interface Ports {
 export function initialView(workFolder: string): InboxView {
   return {
     loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, workFolder,
-    files: filesView(DISABLED_INFO, null), blocked: null, ...NO_COMPANIES, ...NO_TASKS,
+    files: filesView(NO_INFO, null), blocked: null, ...NO_COMPANIES, ...NO_TASKS,
   };
 }
 
@@ -130,8 +128,6 @@ export class Controller {
   private announcedInRun = false;
   /** Tasks taken with "Biorę" in this app run. */
   private readonly takenHere = new Set<string>();
-  /** Company + root the daemon was started for; null = not started. */
-  private filesOrg: string | null = null;
   /** The access check in flight (shared by concurrent callers). */
   private accessCheck: Promise<void> | null = null;
   /** Time of the last successful access check; null = never. */
@@ -250,7 +246,7 @@ export class Controller {
     this.forgetLicences();
     this.forgetTasks();
     this.update({ loggedIn: false, offline: false, email: null, osoba: null, sub: null, updatedAt: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
-    await this.stopFiles();
+    this.clearFiles();
   }
 
   /**
@@ -296,9 +292,12 @@ export class Controller {
     return {
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
-        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.workFolder, this.config.filesFolders),
+        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.filesFolders),
       }),
-      'config.setCompany': (p) => this.setCompany(text(p, 'company')),
+      'config.setCompany': async (p) => {
+        if (text(p, 'company') !== this.config.company) await this.guardUnsent(p);
+        return this.setCompany(text(p, 'company'));
+      },
       'company.status': async (p) => {
         await this.refreshLicences(field(p, 'force') === true);
         return { ok: true as const };
@@ -311,9 +310,13 @@ export class Controller {
       'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
-      'config.setFilesFolder': (p) => this.setFilesFolder(text(p, 'company'), field(p, 'path')),
+      'config.setFilesFolder': async (p) => {
+        if (text(p, 'company') === this.config.company) await this.guardUnsent(p);
+        return this.setFilesFolder(text(p, 'company'), field(p, 'path'));
+      },
       'people.list': async () => ({ people: await this.api().people() }),
-      'session.logout': async () => {
+      'session.logout': async (p) => {
+        await this.guardUnsent(p);
         await this.logout();
         return { ok: true };
       },
@@ -877,147 +880,127 @@ export class Controller {
   }
 
   /**
-   * Keeps the daemon running for the company and reads its status.
+   * Reads the service state and status of the active company's folder.
    *
    * Call: `await this.syncFiles(epoch)` at the end of each poll.
    * Expects: the epoch the poll started with.
    * Output: none (never throws); nothing before the company is known
-   * (`GET /ja`), while the stored company is not one of the
-   * person's companies, or before the work folder is chosen; the
-   * daemon is (re)started when the company or the folder changed.
+   * (`GET /ja`) or while the stored company is not one of the
+   * person's companies. The app starts nothing: the Heartwood
+   * service syncs the folder of `heartwood init`.
    */
   private async syncFiles(epoch: number): Promise<void> {
     if (!this.me?.companies.some((m) => m.firma === this.config.company) || this.view.chooseCompany) return;
-    if (!this.config.workFolder || !this.isCurrent(epoch)) return;
-    if (this.filesOrg !== this.filesKey()) await this.startFiles(epoch);
     await this.refreshFiles(epoch);
   }
 
   /**
-   * Starts the daemon for the current company.
+   * Forgets the files view of the previous company or session.
    *
-   * Call: `await this.startFiles(epoch)` from `syncFiles`.
-   * Expects: a session (the daemon asks this app for tokens) and the
-   * epoch of the calling poll.
-   * Output: none; the company is remembered on success and on final
-   * refusals (`DISABLED`, bad folders), so others (`NOT_INSTALLED`) retry at the
-   * next poll — but only if the session and company are unchanged
-   * after the await. A start that ends after a logout is stopped
-   * again. Codes go to the log.
+   * Call: `this.clearFiles()` on logout, a revoked session or a
+   * company or folder change.
+   * Expects: nothing.
+   * Output: none; old state, status and counts are gone at once and
+   * the next poll reads them for the folder now in use. Nothing is
+   * stopped: the Heartwood service keeps syncing whatever folders it has.
    */
-  private async startFiles(epoch: number): Promise<void> {
-    const org = this.config.company;
-    const key = this.filesKey();
-    let code: string | null = null;
+  private clearFiles(): void {
+    this.update({ files: filesView(NO_INFO, null) });
+  }
+
+  /**
+   * Refuses a step that would leave unsent file changes behind.
+   *
+   * Call: `await this.guardUnsent(params)` before logout, a company
+   * change or a change of the active company's folder.
+   * Expects: rpc params; `yes: true` is the person's confirmation.
+   * Output: none; nothing when the service does not run, its status
+   * cannot be read or nothing waits to be sent.
+   * Throws: `AppError('UNSENT_FILES')` when `status` shows unsent
+   * changes: they would stay in a folder this app no longer watches.
+   */
+  private async guardUnsent(params: unknown): Promise<void> {
+    if (field(params, 'yes') === true || this.view.files.info.state !== 'running') return;
+    const { status } = await this.readStatus();
+    if (status && fileCounts(status).unsent > 0) throw new AppError('UNSENT_FILES');
+  }
+
+  /**
+   * Logs out from the tray unless unsent file changes would be left behind.
+   *
+   * Call: `await controller.logoutFromTray()` from the tray menu.
+   * Expects: nothing.
+   * Output: `true` after the logout; `false` (nothing done) when unsent
+   * file changes wait: the caller shows the files screen instead.
+   */
+  async logoutFromTray(): Promise<boolean> {
     try {
-      const server = this.fileServer();
-      await this.ports.heartwood.start(server?.url ?? '', server?.wsUrl ?? '', this.config.identityUrl, org, this.rootOfActive());
+      await this.guardUnsent({});
     } catch (e) {
-      code = errorCode(hwError(e));
-      this.ports.log?.(`heartwood start: ${code}`);
+      if (e instanceof AppError && e.code === 'UNSENT_FILES') return false;
+      throw e;
     }
-    if (!this.view.loggedIn) {
-      if (code === null) await this.stopDaemon();
-      return;
-    }
-    if (!this.isCurrent(epoch) || key !== this.filesKey()) return;
-    if (code === null || FINAL_START_CODES.includes(code)) this.filesOrg = key;
+    await this.logout();
+    return true;
   }
 
   /**
-   * The file server of the current company, as the service handed it out.
-   *
-   * Call: `this.fileServer()` in `startFiles` / `filesKey`.
-   * Expects: nothing.
-   * Output: the address when `GET /ja` gave one the app trusts
-   * (`fileServerFor`), else `null`: files stay off for the company
-   * (an empty address makes the daemon answer `DISABLED`).
-   */
-  private fileServer(): FileServer | null {
-    const member = this.me?.companies.find((m) => m.firma === this.config.company);
-    return fileServerFor(member?.heartwood, this.config.region);
-  }
-
-  /**
-   * What the daemon must run for: company, its file server and sync root.
-   *
-   * Call: `this.filesKey()` in `syncFiles` / `startFiles`.
-   * Expects: nothing.
-   * Output: `<company>`, `<url>`, `<wsUrl>` and `<work folder>/Pliki/<company>`,
-   * one per line; a changed address (either one) restarts the daemon.
-   */
-  private filesKey(): string {
-    const server = this.fileServer();
-    return `${this.config.company}\n${server?.url ?? ''}\n${server?.wsUrl ?? ''}\n${this.rootOfActive()}`;
-  }
-
-  /**
-   * Stops the daemon and clears the files view.
-   *
-   * Call: `await this.stopFiles()` on logout, a revoked session or a
-   * company change.
-   * Expects: nothing.
-   * Output: none (never throws); the next poll of a live session
-   * starts it again; old status and counts are gone at once.
-   */
-  private async stopFiles(): Promise<void> {
-    this.filesOrg = null;
-    await this.stopDaemon();
-    this.update({ files: filesView(await this.hwInfo(), null) });
-  }
-
-  /**
-   * Asks the supervisor to stop the daemon.
-   *
-   * Call: `await this.stopDaemon()`.
-   * Expects: nothing.
-   * Output: none (never throws); failures go to the log.
-   */
-  private async stopDaemon(): Promise<void> {
-    await this.ports.heartwood.stop().catch((e: unknown) => this.ports.log?.(`heartwood stop: ${errorCode(hwError(e))}`));
-  }
-
-  /**
-   * Reads supervisor info and, when running, the daemon status.
+   * Reads the service state and, when it runs, the daemon status.
    *
    * Call: `await this.refreshFiles(epoch)` from polls, rpc
    * `files.refresh` and after each file action.
    * Expects: the epoch read before the call.
    * Output: the files view (never throws); unchanged when logged
-   * out; status `null` when the daemon does not run or fails.
+   * out or when the company or its folder changed meanwhile; status
+   * `null` when the service does not run or fails.
    */
   private async refreshFiles(epoch: number): Promise<FilesView> {
     if (!this.isCurrent(epoch)) return this.view.files;
     const gen = this.companyGen;
+    const key = this.filesKey();
+    const same = () => this.isCurrent(epoch) && gen === this.companyGen && key === this.filesKey();
     const info = await this.hwInfo();
-    const read = info.state === 'running' ? await this.readStatus() : null;
-    if (this.isCurrent(epoch) && gen === this.companyGen) this.update({ files: filesView(info, read?.status ?? null, read?.error) });
+    if (!same()) return this.view.files;
+    const read = info.state === 'running' ? await this.readStatus(info.root) : null;
+    if (same()) this.update({ files: filesView(info, read?.status ?? null, read?.error) });
     return this.view.files;
   }
 
   /**
-   * Supervisor info.
+   * What the files view is for: the company and the folder chosen for it.
+   *
+   * Call: `this.filesKey()` before and after an await.
+   * Expects: nothing.
+   * Output: `<company>` and the chosen folder (`''` = default), one per
+   * line; a change means the answer belongs to another folder.
+   */
+  private filesKey(): string {
+    return `${this.config.company}\n${this.chosenOfActive()}`;
+  }
+
+  /**
+   * State of the Heartwood service for the active company.
    *
    * Call: `await this.hwInfo()`.
    * Expects: nothing.
    * Output: the info, or the last known one if the call fails.
    */
   private async hwInfo(): Promise<HwInfo> {
-    return this.ports.heartwood.info().catch(() => this.view.files.info);
+    return this.ports.heartwood.info(this.config.company, this.chosenOfActive()).catch(() => this.view.files.info);
   }
 
   /**
    * Asks the daemon for its status.
    *
-   * Call: `await this.readStatus()`.
-   * Expects: a running daemon.
+   * Call: `await this.readStatus(folder?)`.
+   * Expects: a running service; `folder` defaults to the folder in the view.
    * Output: the parsed status, or its absence with the code of why:
    * the call's error code, or `BAD_STATUS` for an unreadable reply
    * (failures are logged).
    */
-  private async readStatus(): Promise<{ status: HwStatus | null; error?: string }> {
+  private async readStatus(folder = this.view.files.info.root): Promise<{ status: HwStatus | null; error?: string }> {
     try {
-      const status = parseStatus(await this.hwCall({ cmd: 'status' }));
+      const status = parseStatus(await this.hwCall({ cmd: 'status' }, folder));
       return status ? { status } : { status: null, error: 'BAD_STATUS' };
     } catch (e) {
       const error = errorCode(e);
@@ -1029,15 +1012,18 @@ export class Controller {
   /**
    * One local API call with refusals turned into errors.
    *
-   * Call: `await this.hwCall(request)`.
-   * Expects: a request built from checked params.
+   * Call: `await this.hwCall(request, folder?)`.
+   * Expects: a request built from checked params; `folder` defaults to
+   * the company folder in the view (never taken from a window).
    * Output: the `ok: true` reply.
-   * Throws: `AppError(code)` for transport failures and refusals.
+   * Throws: `AppError(code)` for transport failures and refusals,
+   * `NOT_RUNNING` before a folder is known.
    */
-  private async hwCall(req: HwRequest): Promise<HwReply> {
+  private async hwCall(req: HwRequest, folder = this.view.files.info.root): Promise<HwReply> {
+    if (folder === '') throw new AppError('NOT_RUNNING');
     let reply: HwReply;
     try {
-      reply = await this.ports.heartwood.call(req);
+      reply = await this.ports.heartwood.call(folder, req);
     } catch (e) {
       throw hwError(e);
     }
@@ -1060,18 +1046,18 @@ export class Controller {
   }
 
   /**
-   * Heartwood root of a usable files feature.
+   * Company folder of a usable files feature.
    *
    * Call: `await this.filesRoot()` before picking or checking paths.
    * Expects: nothing.
-   * Output: the root folder.
-   * Throws: `AppError('DISABLED')` / `AppError('NOT_INSTALLED')`
-   * when files cannot work on this computer.
+   * Output: the folder of `heartwood init` (or the one the person chose).
+   * Throws: `AppError('NOT_INSTALLED')` / `AppError('NO_FOLDER')`
+   * when files cannot work on this computer yet.
    */
   private async filesRoot(): Promise<string> {
     const info = this.view.files.info.root ? this.view.files.info : await this.hwInfo();
-    if (info.state === 'disabled') throw new AppError('DISABLED');
     if (info.state === 'not_installed') throw new AppError('NOT_INSTALLED');
+    if (info.state === 'no_folder') throw new AppError('NO_FOLDER');
     return info.root;
   }
 
@@ -1121,14 +1107,14 @@ export class Controller {
    * Shows the active company's files folder in Finder.
    *
    * Call: rpc `files.revealRoot`.
-   * Expects: nothing (the folder is built here from the work folder and
-   * the company, never from the window).
+   * Expects: nothing (the folder comes from the service info, never
+   * from the window).
    * Output: `{ ok: true }`.
-   * Throws: `NO_ROOT` without a work folder or company, `OPEN_FAILED`
-   * when the OS refuses (e.g. the folder does not exist yet).
+   * Throws: `NO_ROOT` before the folder is known, `OPEN_FAILED`
+   * when the OS refuses (e.g. `heartwood init` did not make it yet).
    */
   private async revealRoot(): Promise<{ ok: true }> {
-    const root = this.rootOfActive();
+    const root = this.view.files.info.root;
     if (root === '') throw new AppError('NO_ROOT');
     await this.ports.revealFolder(root).catch(() => {
       throw new AppError('OPEN_FAILED');
@@ -1485,7 +1471,7 @@ export class Controller {
     this.forgetTasks();
     await this.showBadge(0);
     this.update({ loggedIn: false, offline: false, osoba: null, sub: null, blocked: null, ...NO_COMPANIES, ...NO_TASKS });
-    await this.stopFiles();
+    this.clearFiles();
     await this.ports.showScreen('login');
   }
 
@@ -1598,7 +1584,7 @@ export class Controller {
       if (stored.tryb === 'cdc' || list.length === 1 || this.pickedCompany === stale) return 'member';
       this.ports.log?.(`company ${stale} not in CDC; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
-      await this.stopFiles();
+      this.clearFiles();
       return 'choose';
     }
     const only = list.length === 1 ? list[0] : undefined;
@@ -1606,7 +1592,7 @@ export class Controller {
       this.ports.log?.(`company ${stale || '(none)'} left; choice needed among ${list.length}`);
       this.update({ ...NO_TASKS });
       if (stale !== '') this.block(companyChoiceMessage(stale)); // a fresh install left nothing: the panel just asks to choose
-      await this.stopFiles();
+      this.clearFiles();
       return 'choose';
     }
     await this.switchCompany(only);
@@ -1636,7 +1622,7 @@ export class Controller {
     this.forgetTasks();
     clearSeen(this.ports.store);
     this.update({ osoba: member.osoba, ...NO_TASKS, taskMode: member.tryb, company: member.firma, chooseCompany: false, blocked: null });
-    await this.stopFiles();
+    this.clearFiles();
   }
 
   /**
@@ -1783,15 +1769,15 @@ export class Controller {
   }
 
   /**
-   * Folder of the active company's files on this computer.
+   * Folder the person chose for the active company's files.
    *
-   * Call: `this.rootOfActive()`.
+   * Call: `this.chosenOfActive()`.
    * Expects: nothing.
-   * Output: the folder the person chose for the company, else
-   * `<work folder>/Pliki/<company>`; `''` when neither exists yet.
+   * Output: the chosen folder, `''` for the default `~/Heartwood/<company>`
+   * (the folder `heartwood init` makes; the Rust side resolves it).
    */
-  private rootOfActive(): string {
-    return companyRoot(this.config.workFolder, this.config.company, this.config.filesFolders);
+  private chosenOfActive(): string {
+    return chosenFolder(this.config.company, this.config.filesFolders);
   }
 
   /**
@@ -1799,10 +1785,11 @@ export class Controller {
    *
    * Call: rpc `config.setFilesFolder`.
    * Expects: one of the person's companies and an absolute path from the
-   * folder picker, or `null` for the default under the work folder.
-   * Output: `{ ok: true }`; stored. The active company's daemon is
-   * stopped and the next poll starts it in the new folder; another
-   * company only gets the setting.
+   * folder picker (a folder made by `heartwood init`), or `null` for the
+   * default `~/Heartwood/<company>`.
+   * Output: `{ ok: true }`; stored. For the active company the files
+   * view is cleared and the next poll reads the new folder's service;
+   * nothing is stopped. Another company only gets the setting.
    * Throws: `AppError('BAD_COMPANY')` for a company the person is not in,
    * `AppError('BAD_FOLDER')` for an unsafe path.
    */
@@ -1813,7 +1800,7 @@ export class Controller {
     else if (typeof path === 'string' && isSafeFolder(path.trim())) folders[company] = path.trim();
     else throw new AppError('BAD_FOLDER');
     this.applyChoices({ filesFolders: folders });
-    if (company === this.config.company) await this.stopFiles();
+    if (company === this.config.company) this.clearFiles();
     return { ok: true };
   }
 

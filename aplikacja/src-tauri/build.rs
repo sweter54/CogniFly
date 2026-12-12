@@ -11,8 +11,6 @@ fn main() {
         "vault_read",
         "vault_write",
         "vault_delete",
-        "heartwood_start",
-        "heartwood_stop",
         "heartwood_info",
         "heartwood_call",
         "pick_files",

@@ -4,11 +4,17 @@
 import { AppError, RefusalError } from './errors.js';
 import { oneLine } from './notify.js';
 
-/** Daemon state reported by the Rust supervisor. */
-export type HwState = 'disabled' | 'not_installed' | 'starting' | 'running' | 'restarting';
+/**
+ * State of the Heartwood service for the active company, as the Rust side
+ * finds it: the socket of the company folder answers (`running`), Heartwood
+ * and the folder exist but nothing answers (`no_service`), no binary in the
+ * standard places (`not_installed`), or `heartwood init` never made the
+ * folder (`no_folder`). The app starts and creates nothing.
+ */
+export type HwState = 'running' | 'no_service' | 'not_installed' | 'no_folder';
 
-/** Supervisor info (`heartwood_info`). */
-export interface HwInfo { state: HwState; root: string; restarts: number; lastError: string | null }
+/** Service info (`heartwood_info`): the company folder in use and whether the person chose it. */
+export interface HwInfo { state: HwState; root: string; custom: boolean; company: string }
 
 /** Commands the Rust side lets through to the daemon. */
 export type HwCommand =
@@ -24,16 +30,12 @@ export type HwReply = Record<string, unknown>;
 /** Platform effects of the files feature (background window only). */
 export interface HeartwoodPort {
   /**
-   * Starts (or keeps) the daemon with the sync root chosen by
-   * CogniFly; rejects with a code string.
+   * State of the Heartwood service for a company; `folder` is the one the
+   * person chose (`''` = `~/Heartwood/<company>`). Rejects with a code string.
    */
-  start(serverUrl: string, wsUrl: string, identityUrl: string, org: string, root: string): Promise<HwInfo>;
-  /** Stops the daemon (logout). */
-  stop(): Promise<void>;
-  /** Current supervisor state. */
-  info(): Promise<HwInfo>;
-  /** One local API call; rejects with a transport code string. */
-  call(req: HwRequest): Promise<HwReply>;
+  info(company: string, folder: string): Promise<HwInfo>;
+  /** One local API call to the daemon of a company folder; rejects with a transport code string. */
+  call(folder: string, req: HwRequest): Promise<HwReply>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }
@@ -167,8 +169,8 @@ export interface FilesView {
   statusError?: string;
 }
 
-/** Info used before the supervisor answered. */
-export const DISABLED_INFO: Readonly<HwInfo> = Object.freeze({ state: 'disabled', root: '', restarts: 0, lastError: null });
+/** Info used before the Rust side answered (no folder known yet). */
+export const NO_INFO: Readonly<HwInfo> = Object.freeze({ state: 'no_folder', root: '', custom: false, company: '' });
 
 const CODE = /^[A-Z][A-Z_]{0,39}$/;
 /** Longest daemon text sent to a window (characters). */
@@ -178,17 +180,16 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 
 /** Polish texts of app-side codes; daemon refusals bring their own. */
 const MESSAGES: Readonly<Record<string, string>> = {
-  NOT_RUNNING: 'Heartwood nie działa — uruchamiam ponownie…',
-  NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze.',
-  BAD_ROOT: 'Najpierw wybierz folder pracy w Ustawieniach.',
-  ROOT_TOO_LONG: 'Ścieżka folderu pracy jest za długa dla plików Heartwood — wybierz krótszą.',
-  DISABLED: 'Pliki tej firmy nie są jeszcze włączone.',
+  NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
+  NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install',
+  NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install (po zmianie folderów: heartwood service restart)',
+  NO_FOLDER: 'Ta firma nie ma jeszcze folderu plików.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   BAD_STATUS: 'Nieczytelna odpowiedź Heartwood.',
   BAD_RESPONSE: 'Nieczytelna odpowiedź Heartwood.',
   OUTSIDE: 'Można wybrać tylko pliki z folderu Heartwood.',
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',
-  NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.',
+  NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — utwórz go poleceniem: heartwood init --org <firma>.',
   OPEN_FAILED: 'Nie udało się pokazać folderu w Finderze.',
   TASK_NOT_LOCKABLE: 'Do tego zadania nie można teraz dołączyć plików.',
   NOT_COPY: 'To nie jest kopia konfliktu.',
@@ -652,50 +653,29 @@ export function checkReply(reply: HwReply): void {
   throw new RefusalError(reply.code, text || undefined);
 }
 
-/** Name of the Heartwood folder inside the work folder. */
-export const FILES_FOLDER = 'Pliki';
-
 /**
- * Sync root of Heartwood chosen by CogniFly, one per company.
+ * Folder the person chose for a company's files.
  *
- * Call: `heartwoodRoot('/Users/m/Praca', 'pilot')`.
- * Expects: the work folder from the settings (`''` = not chosen) and the
- * company id (`''` = none yet).
- * Output: `<work folder>/Pliki/<company>` (trailing `/` dropped), or `''`
- * without a work folder or a company. Companies never share a root:
- * the daemon keeps its state and the spaces of one company in it.
+ * Call: `chosenFolder('pilot', config.filesFolders)`.
+ * Expects: the company id and the folders chosen per company.
+ * Output: the chosen folder (trailing `/` dropped), `''` when none was
+ * chosen: the folder is then the one `heartwood init` makes,
+ * `~/Heartwood/<company>`, which the Rust side resolves.
  */
-export function heartwoodRoot(workFolder: string, company: string): string {
-  const base = workFolder.replace(/\/+$/, '');
-  return base && company ? `${base}/${FILES_FOLDER}/${company}` : '';
+export function chosenFolder(company: string, folders: Readonly<Record<string, string>>): string {
+  const own = company !== '' && Object.hasOwn(folders, company) ? folders[company]! : '';
+  return own.replace(/(.)\/+$/, '$1');
 }
 
 /**
- * Folder of a company's files on this computer.
+ * Shows where a company's files are, for lists.
  *
- * Call: `companyRoot(config.workFolder, 'pilot', config.filesFolders)`.
- * Expects: the work folder (`''` = not chosen), the company id (`''` = none)
- * and the folders the person chose per company.
- * Output: the folder chosen for the company (trailing `/` dropped), else
- * `heartwoodRoot` (`<work folder>/Pliki/<company>`); `''` without a company,
- * or without a work folder when nothing was chosen for the company.
+ * Call: `folderLabel('pilot', config.filesFolders)`.
+ * Expects: a company id and the folders chosen per company.
+ * Output: the chosen folder, else `~/Heartwood/<company>`.
  */
-export function companyRoot(workFolder: string, company: string, folders: Readonly<Record<string, string>>): string {
-  if (company === '') return '';
-  const own = Object.hasOwn(folders, company) ? folders[company]! : '';
-  return own !== '' ? own.replace(/(.)\/+$/, '$1') : heartwoodRoot(workFolder, company);
-}
-
-/**
- * Tells whether a company's folder was chosen by the person.
- *
- * Call: `isCustomRoot(view.workFolder, view.company, view.files.info.root)`.
- * Expects: the work folder, the company id and the folder in use.
- * Output: true when the folder in use differs from the default
- * (`heartwoodRoot`); false for no folder or no company.
- */
-export function isCustomRoot(workFolder: string, company: string, root: string): boolean {
-  return root !== '' && company !== '' && root !== heartwoodRoot(workFolder, company);
+export function folderLabel(company: string, folders: Readonly<Record<string, string>>): string {
+  return chosenFolder(company, folders) || `~/Heartwood/${company}`;
 }
 
 /**

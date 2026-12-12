@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, companyRoot, isCustomRoot, existingTaskFolder, heartwoodRoot, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, chosenFolder, folderLabel, existingTaskFolder, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -52,11 +52,11 @@ describe('paths and ids', () => {
 
 describe('hwMessage', () => {
   it.each([
-    ['NOT_RUNNING', undefined, 'Heartwood nie działa — uruchamiam ponownie…'],
-    ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze.'],
-    ['DISABLED', undefined, 'Pliki tej firmy nie są jeszcze włączone.'],
+    ['NOT_RUNNING', undefined, 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install'],
+    ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install'],
+    ['NO_FOLDER', undefined, 'Ta firma nie ma jeszcze folderu plików.'],
     ['TIMEOUT', undefined, 'Heartwood nie odpowiada.'],
-    ['NO_ROOT', undefined, 'Folder plików tej firmy jest jeszcze niedostępny — wybierz folder pracy w Ustawieniach.'],
+    ['NO_ROOT', undefined, 'Folder plików tej firmy jest jeszcze niedostępny — utwórz go poleceniem: heartwood init --org <firma>.'],
     ['LOCKED', 'Plik blokuje Ania.', 'Plik blokuje Ania.'],
     ['LOCKED', undefined, 'Nie udało się (LOCKED).'],
   ])('%s', (code, message, text) => expect(hwMessage(code, message)).toBe(text));
@@ -169,46 +169,23 @@ describe('parseBrowse', () => {
   ])('refuses junk %j', (v) => expect(parseBrowse(v)).toBeNull());
 });
 
-describe('heartwoodRoot', () => {
-  it('gives every company its own folder in Pliki inside the work folder', () => {
-    expect(heartwoodRoot('/Users/m/Praca', 'pilot')).toBe('/Users/m/Praca/Pliki/pilot');
-    expect(heartwoodRoot('/Users/m/Praca/', 'pilot-bearly')).toBe('/Users/m/Praca/Pliki/pilot-bearly');
+describe('chosenFolder', () => {
+  it('is_the_folder_the_person_chose_for_the_company_without_a_trailing_slash', () => {
+    const folders = { 'pilot-bearly': '/Volumes/Dane/bearly', a: '/x/y/' };
+    expect(chosenFolder('pilot-bearly', folders)).toBe('/Volumes/Dane/bearly');
+    expect(chosenFolder('a', folders)).toBe('/x/y');
   });
 
-  it('has no root without a work folder or without a company', () => {
-    expect(heartwoodRoot('', 'pilot')).toBe('');
-    expect(heartwoodRoot('/Users/m/Praca', '')).toBe('');
-  });
-});
-
-describe('companyRoot', () => {
-  it('uses_the_folder_chosen_for_the_company_else_the_default_under_the_work_folder', () => {
-    const folders = { 'pilot-bearly': '/Volumes/Dane/bearly' };
-    expect(companyRoot('/Users/m/Praca', 'pilot-bearly', folders)).toBe('/Volumes/Dane/bearly');
-    expect(companyRoot('/Users/m/Praca', 'pilot', folders)).toBe('/Users/m/Praca/Pliki/pilot');
-  });
-
-  it('a_chosen_folder_loses_its_trailing_slash_and_nothing_chosen_without_a_company_is_empty', () => {
-    expect(companyRoot('/w', 'a', { a: '/x/y/' })).toBe('/x/y');
-    expect(companyRoot('/w', '', { '': '/x' })).toBe('');
-    expect(companyRoot('', 'a', {})).toBe('');
-  });
-
-  it('a_company_with_its_own_folder_needs_no_work_folder_for_the_path_itself', () => {
-    expect(companyRoot('', 'a', { a: '/x' })).toBe('/x');
+  it('is_empty_when_nothing_was_chosen_so_the_heartwood_init_folder_is_used', () => {
+    expect(chosenFolder('pilot', { 'pilot-bearly': '/x' })).toBe('');
+    expect(chosenFolder('', { '': '/x' })).toBe('');
   });
 });
 
-describe('isCustomRoot', () => {
-  it('is_true_only_for_a_folder_other_than_the_default_under_the_work_folder', () => {
-    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Volumes/Dane/pilot')).toBe(true);
-    expect(isCustomRoot('/Users/m/Praca', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
-    expect(isCustomRoot('/Users/m/Praca/', 'pilot', '/Users/m/Praca/Pliki/pilot')).toBe(false);
-  });
-
-  it('is_false_without_a_root_or_a_company', () => {
-    expect(isCustomRoot('/Users/m/Praca', 'pilot', '')).toBe(false);
-    expect(isCustomRoot('/Users/m/Praca', '', '/x')).toBe(false);
+describe('folderLabel', () => {
+  it('shows_the_heartwood_init_folder_unless_another_was_chosen', () => {
+    expect(folderLabel('pilot', {})).toBe('~/Heartwood/pilot');
+    expect(folderLabel('pilot', { pilot: '/Volumes/Dane/pilot/' })).toBe('/Volumes/Dane/pilot');
   });
 });
 
