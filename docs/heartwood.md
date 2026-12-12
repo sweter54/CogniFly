@@ -11,6 +11,10 @@ stają się zadaniami i powiadomieniami. Aplikacja pokazuje zakładkę „Pliki�
 > o nadzorcy, `token_command` (D8), pliku `heartwood.toml`, PID i skrypcie `heartwood-smoke.sh`
 > opisują poprzednią wersję i są nieaktualne.
 
+> **Serwer CogniFly (`serwer/`, `infra/`) został usunięty z repo** (patrz `docs/serwer-usuniety.md`).
+> Fragmenty niżej o strumieniu DynamoDB, regułach zdarzeń, `GET /zadania/{id}/pliki`, skrypcie
+> `zasil-heartwood` i wdrożeniu stosu opisują ten serwer i są historyczne.
+
 ## Jak to działa
 
 - **Praca → rejestr** (`serwer/src/heartwood/strumien.ts`). Strumień DynamoDB

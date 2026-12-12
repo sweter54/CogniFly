@@ -1,6 +1,0 @@
-services:
-  dynamodb-local:
-    image: amazon/dynamodb-local
-    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
-    ports:
-      - "8000:8000"

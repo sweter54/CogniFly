@@ -168,7 +168,6 @@ function wyloguj(kat) {
 var PLIK = "dostep.json";
 var WAZNOSC_MS = 3e5;
 var POWODY_WYLOGOWANIA = ["TOKEN_REVOKED", "ACCOUNT_DISABLED", "NOT_MEMBER"];
-var KODY_LICENCJI = { BRAK_LICENCJI: "NO_LICENCE", LICENCJA_WYGASLA: "LICENCE_EXPIRED" };
 var WZOR_POWODU = /^[A-Z][A-Z0-9_]{0,63}$/;
 var PREFIKS = "Brak dost\u0119pu do CogniFly: ";
 var TEKSTY = {
@@ -243,6 +242,10 @@ async function wymagajDostepu(ctx, sesja) {
   const d = await sprawdzDostep({ kat: ctx.kat, konf: ctx.konf, sesja, firma: firmaPolecenia(ctx), signal });
   if (!d.aktywny) throw odmowaDostepu(ctx.kat, d.powod);
 }
+
+// cli/lib/autosave.mjs
+import { closeSync as closeSync3, fstatSync, lstatSync as lstatSync2, openSync as openSync3, readdirSync, readSync } from "node:fs";
+import { join as join3 } from "node:path";
 
 // ../wspolne/src/api.ts
 var TASK_STATES = ["wolne", "w_trakcie", "do_akceptacji", "zrobione", "anulowane"];
@@ -390,6 +393,12 @@ function itemsOf(body) {
   if (isObject(body) && Array.isArray(body.items)) return body.items;
   throw local("CDC_NIEZGODNE");
 }
+function subsOf(body) {
+  const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body.items) ? body.items : null;
+  if (list === null) throw local("CDC_NIEZGODNE");
+  const subs = list.map((x) => typeof x === "string" ? x : isObject(x) && typeof x.sub === "string" ? x.sub : "").filter((x) => x !== "");
+  return [...new Set(subs)];
+}
 function listOf(body) {
   if (Array.isArray(body) && body.every(isObject)) return body;
   throw local("CDC_NIEZGODNE");
@@ -473,6 +482,14 @@ function cdcClient(opts) {
     async results(id) {
       return listOf((await send({ method: "GET", path: `${taskPath(id)}/results` })).body);
     },
+    async acceptors(id) {
+      const { body } = await send({ method: "GET", path: `${taskPath(id)}/acceptors` });
+      return subsOf(body);
+    },
+    async spaceMembers(spaceId) {
+      const { body } = await send({ method: "GET", path: `${orgPath}/spaces/${encodeURIComponent(spaceId)}/members` });
+      return subsOf(body);
+    },
     async events(id) {
       return listOf((await send({ method: "GET", path: `${taskPath(id)}/events` })).body);
     },
@@ -502,6 +519,43 @@ function cdcClient(opts) {
       }));
       return { items };
     }, { items: [] }),
+    async agents() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/agents` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      return list.filter(isObject).map(toAgent);
+    },
+    async skills() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/skills` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      const out = [];
+      for (const v of list) {
+        if (!isObject(v)) continue;
+        try {
+          out.push(toAgent(v));
+        } catch {
+        }
+      }
+      return out;
+    },
+    async myRole() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me` });
+      return isObject(body) && typeof body.role === "string" ? body.role : null;
+    },
+    async setAgentStatus(id, status, version) {
+      const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
+      if (!isObject(body)) throw local("CDC_NIEZGODNE");
+      return toAgent(body);
+    },
+    async previewSource(target) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/releases/preview`, body: target });
+      return toPreview(body);
+    },
+    async releaseSource(target, files, note) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/releases`, body: { ...target, files, ...note ? { note } : {} } });
+      const n = isObject(body) && isObject(body.release) ? body.release.n : void 0;
+      if (typeof n !== "number") throw local("CDC_NIEZGODNE");
+      return { n };
+    },
     async notifications() {
       const { body } = await send({ method: "GET", path: `${orgPath}/notifications?unread=1` });
       const items = itemsOf(body);
@@ -512,6 +566,63 @@ function cdcClient(opts) {
       const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
     }
+  };
+}
+function toAgent(v) {
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
+  if (typeof id !== "string" || typeof handle !== "string" || typeof version !== "number") throw local("CDC_NIEZGODNE");
+  if (scope !== "firma" && scope !== "osoba") throw local("CDC_NIEZGODNE");
+  if (status !== "aktywny" && status !== "wylaczony") throw local("CDC_NIEZGODNE");
+  return {
+    id,
+    handle,
+    scope,
+    status,
+    version,
+    title: typeof title === "string" ? title : handle,
+    source: source === "katalog" || source === "heartwood" ? source : "wlasny",
+    ...typeof pinnedRelease === "number" ? { pinnedRelease } : {},
+    ...typeof canEdit === "boolean" ? { canEdit } : {},
+    ...typeof canRelease === "boolean" ? { canRelease } : {},
+    ...typeof reason === "string" ? { reason } : {}
+  };
+}
+function toPreview(body) {
+  if (!isObject(body)) throw local("CDC_NIEZGODNE");
+  const list = (v) => Array.isArray(v) ? v.filter(isObject) : [];
+  const files = list(body.files).map((f) => {
+    if (typeof f.path !== "string" || typeof f.versionId !== "string" || typeof f.sha256 !== "string") throw local("CDC_NIEZGODNE");
+    return {
+      path: f.path,
+      versionId: f.versionId,
+      sha256: f.sha256,
+      ...typeof f.size === "number" ? { size: f.size } : {},
+      ...typeof f.author === "string" ? { author: f.author } : {}
+    };
+  });
+  const diff = isObject(body.diff) ? body.diff : {};
+  const paths = (v) => list(v).filter((x) => typeof x.path === "string").map((x) => ({ path: String(x.path), ...typeof x.author === "string" ? { author: x.author } : {} }));
+  const pinned = isObject(body.pinned) && typeof body.pinned.n === "number" ? { n: body.pinned.n, ...typeof body.pinned.releasedAt === "string" ? { releasedAt: body.pinned.releasedAt } : {}, ...typeof body.pinned.releasedBy === "string" ? { releasedBy: body.pinned.releasedBy } : {} } : void 0;
+  return {
+    exists: body.exists === true,
+    ...pinned ? { pinned } : {},
+    files,
+    diff: { added: paths(diff.added), changed: paths(diff.changed), removed: paths(diff.removed).map((x) => ({ path: x.path })), unchanged: typeof diff.unchanged === "number" ? diff.unchanged : 0 },
+    pending: list(body.pending).filter((x) => typeof x.path === "string").map((x) => ({
+      path: String(x.path),
+      ...typeof x.by === "string" ? { by: x.by } : {},
+      ...typeof x.since === "string" ? { since: x.since } : {}
+    })),
+    checks: list(body.checks).filter((x) => typeof x.code === "string").map((x) => ({
+      code: String(x.code),
+      message: typeof x.message === "string" ? x.message : "",
+      ...typeof x.path === "string" ? { path: x.path } : {}
+    })),
+    agentsUsing: list(body.agentsUsing).filter((x) => typeof x.id === "string" && typeof x.handle === "string").map((x) => ({
+      id: String(x.id),
+      handle: String(x.handle),
+      scope: String(x.scope ?? "")
+    }))
   };
 }
 function str(dane, key) {
@@ -538,9 +649,9 @@ function refusalOf(e) {
 }
 
 // cli/lib/cdc-session.mjs
-var NO_CDC_HOST = "Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-api \u2026 --klient \u2026 --adres-cdc <host>.";
-var NO_CDC_URL = "CogniFly nie zna adresu CDC (serwer go nie poda\u0142); nic nie wys\u0142ano. Spr\xF3buj p\xF3\u017Aniej albo daj zna\u0107 prowadz\u0105cemu.";
-var FOREIGN_HOST = "Adres CDC podany przez serwer nie zgadza si\u0119 z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wys\u0142ano.";
+var NO_CDC_HOST = "Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-tozsamosci \u2026 --klient \u2026 --adres-cdc <host>.";
+var NO_CDC_URL = "CogniFly nie zna adresu CDC (Platforma go nie poda\u0142a); nic nie wys\u0142ano. Spr\xF3buj p\xF3\u017Aniej albo daj zna\u0107 prowadz\u0105cemu.";
+var FOREIGN_HOST = "Adres CDC podany przez Platform\u0119 nie zgadza si\u0119 z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wys\u0142ano.";
 function refusalState(refusal) {
   const { kod: kod2, status, ...fields } = refusal;
   const text = komunikat(refusal);
@@ -564,9 +675,9 @@ function asStan(e) {
   const { stan, ...dane } = refusalState(refusalOf(e));
   return new Stan(stan, dane);
 }
-function pickCompany(firmy, chosen) {
-  const list = Array.isArray(firmy) ? firmy.filter((f) => f && typeof f.firma === "string") : [];
-  if (chosen) return list.find((f) => f.firma === chosen);
+function pickCompany(orgs, chosen) {
+  const list = Array.isArray(orgs) ? orgs.filter((f) => f && typeof f.org === "string") : [];
+  if (chosen) return list.find((f) => f.org === chosen);
   return list.length === 1 ? list[0] : void 0;
 }
 function tokenSource(deps) {
@@ -587,33 +698,28 @@ function tokenSource(deps) {
   return { token, fetchFn };
 }
 async function openCdc(deps, { timeoutMs } = {}) {
-  const r = await deps.api("GET", "/ja");
+  const r = await deps.api("GET", "/me");
   if (r.status === 403) throw new Stan("BRAK_DOSTEPU");
   if (r.status !== 200) {
     const { stan, ...dane } = apiFailure(r);
     throw new Stan(stan, dane);
   }
-  const entry = pickCompany(r.json?.firmy, deps.company);
-  if (!entry) throw new Stan("BRAK_DOSTEPU_FIRMY", { komunikat: komunikat({ kod: "BRAK_DOSTEPU_FIRMY" }) });
-  if (entry.tryb !== "cdc") throw new Stan("PRZELACZANIE", { komunikat: komunikat({ kod: "PRZERWA" }) });
+  const entry = pickCompany(r.json?.orgs, deps.company);
+  if (!entry || entry.status !== "active") throw new Stan("BRAK_DOSTEPU_FIRMY", { komunikat: komunikat({ kod: "BRAK_DOSTEPU_FIRMY" }) });
   if (!deps.cdcHost) throw new Stan("BRAK_KONFIGURACJI", { komunikat: NO_CDC_HOST });
-  const cdcUrl = typeof r.json.cdcUrl === "string" ? r.json.cdcUrl.trim() : "";
+  const cdcUrl = typeof entry.endpoints?.cdc === "string" ? entry.endpoints.cdc.trim() : "";
   if (!cdcUrl) throw new Stan("BLAD", { kod: "ADRES_CDC", komunikat: NO_CDC_URL });
   const { token, fetchFn } = tokenSource(deps);
   const client = cdcClient({
     cdcUrl,
     allowedHost: deps.cdcHost,
     token,
-    org: entry.firma,
+    org: entry.org,
     fetchFn,
     ...timeoutMs !== void 0 ? { timeoutMs } : {}
   });
-  return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.firma };
+  return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.org };
 }
-
-// cli/lib/autosave.mjs
-import { closeSync as closeSync3, fstatSync, lstatSync as lstatSync2, openSync as openSync3, readdirSync, readSync } from "node:fs";
-import { join as join3 } from "node:path";
 
 // cli/lib/threads.mjs
 import { closeSync as closeSync2, constants as constants2, openSync as openSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
@@ -714,23 +820,10 @@ function summaryLine(c) {
 var MAX_OUTPUT_CHARS = 3e4;
 var LAST_RESULTS = 5;
 var LAST_EVENTS = 10;
-var EVENT_ID = /^evt_[0-9a-f]{24}$/;
 var MAX_STDIN = 2e5;
 function isLoud(e) {
   if (!(e instanceof Stan)) return false;
   return ["WYMAGA_LOGOWANIA", "ODMOWA"].includes(e.stan) || e.stan === "BRAK_DOSTEPU_FIRMY" && Boolean(e.dane?.powod);
-}
-function odchudz(z) {
-  if (!z || typeof z !== "object") return z;
-  const { dane, podmiot, ...reszta } = z;
-  const wynik = {};
-  for (const k of ["id", "czas", "typ", "zrodlo", "opis"]) if (k in reszta) wynik[k] = reszta[k];
-  if (podmiot && typeof podmiot === "object") {
-    const { galaz, ...p } = podmiot;
-    wynik.podmiot = p;
-  }
-  if ("wymagaPracy" in reszta) wynik.wymagaPracy = reszta.wymagaPracy;
-  return wynik;
 }
 async function cdc(run) {
   try {
@@ -779,17 +872,6 @@ async function summary(deps, deadline) {
     if (isLoud(e)) throw e;
     return { stan: "OK", linia: "" };
   }
-}
-function eventIdOf(task) {
-  if (typeof task?.sourceKey !== "string") return null;
-  const id = task.sourceKey.split(":").pop();
-  return EVENT_ID.test(id) ? id : null;
-}
-async function eventSummary(deps, id) {
-  const r = await deps.api("GET", `/zdarzenia/${id}`);
-  if (r.status === 200) return odchudz(r.json);
-  if (r.status === 404) return null;
-  throw new Stan("BLAD", { kod: `HTTP_${r.status}` });
 }
 function changedSince(events, zapisano) {
   const saved = Date.parse(zapisano);
@@ -841,22 +923,15 @@ function capOutput(out, max = MAX_OUTPUT_CHARS) {
     shrinkSlot(out, "pakiet", max);
   }
   if (over() && shrinkField(out, out.zadanie, "description", max)) note("opis_zadania");
-  if (over() && shrinkField(out, out.zdarzenie, "opis", max)) note("zdarzenie");
-  if (over() && out.zdarzenie) {
-    out.zdarzenie = null;
-    note("zdarzenie");
-  }
   return out;
 }
 async function taskDetails(deps, id, env) {
   const { client, firma } = await openCdc(deps);
   const zadanie = await cdc(() => client.task(id));
   const missing = [];
-  const eventId = eventIdOf(zadanie);
-  const [results, events, zdarzenie] = await Promise.all([
+  const [results, events] = await Promise.all([
     optional(() => client.results(id), [], missing, "wyniki"),
-    optional(() => client.events(id), [], missing, "historia"),
-    eventId ? optional(() => eventSummary(deps, eventId), null, missing, "zdarzenie") : null
+    optional(() => client.events(id), [], missing, "historia")
   ]);
   const [pakiet, autozapis] = await Promise.all([
     contextOf(client, id, "package", events, missing, "pakiet"),
@@ -871,7 +946,6 @@ async function taskDetails(deps, id, env) {
     pakiet,
     autozapis,
     ...pakiet ? {} : { kontekst: "BRAK_PAKIETU" },
-    zdarzenie,
     watek,
     ...missing.length ? { niepobrane: missing } : {}
   };
@@ -1000,10 +1074,7 @@ async function clearSnapshots(deps) {
 }
 
 // cli/lib/api.mjs
-var DOBA = 864e5;
 var ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
-var REPO = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_.-]+$/;
-var SHA = /^[0-9a-f]{40}$/;
 var DOMYSLNA_KONF = fileURLToPath(new URL("../../konfiguracja.json", import.meta.url));
 function wczytajKonfiguracje(env = process.env) {
   let k = {};
@@ -1012,15 +1083,14 @@ function wczytajKonfiguracje(env = process.env) {
   } catch {
   }
   const pole = (v) => typeof v === "string" ? v.trim() : "";
-  const wtyczki = { adresApi: pole(k.adresApi), region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
-  const zEnv = { adresApi: pole(env.COGNIFLY_ADRES_API), region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
+  const wtyczki = { region: pole(k.region), klientCognito: pole(k.klientCognito), firmaDomyslna: pole(k.firmaDomyslna), adresTozsamosci: pole(k.adresTozsamosci), cdcHost: pole(k.cdcHost) };
+  const zEnv = { region: pole(env.COGNIFLY_REGION), klientCognito: pole(env.COGNIFLY_KLIENT), firmaDomyslna: pole(env.COGNIFLY_FIRMA), adresTozsamosci: pole(env.COGNIFLY_ADRES_TOZSAMOSCI), cdcHost: pole(env.COGNIFLY_ADRES_CDC) };
   let u = {};
   if (Object.keys(wtyczki).some((n) => !zEnv[n] && !wtyczki[n])) {
     const z = czytaj(katalog(env), "konfiguracja.json");
     if (z && typeof z === "object") u = z;
   }
   return {
-    adresApi: pole(env.COGNIFLY_ADRES_API) || wtyczki.adresApi || pole(u.adresApi),
     region: pole(env.COGNIFLY_REGION) || wtyczki.region || pole(u.region) || "eu-central-1",
     klientCognito: pole(env.COGNIFLY_KLIENT) || wtyczki.klientCognito || pole(u.klientCognito),
     firmaDomyslna: pole(env.COGNIFLY_FIRMA) || wtyczki.firmaDomyslna || pole(u.firmaDomyslna),
@@ -1028,28 +1098,25 @@ function wczytajKonfiguracje(env = process.env) {
     cdcHost: (zEnv.cdcHost || wtyczki.cdcHost || pole(u.cdcHost)).toLowerCase()
   };
 }
-var ADRES = /^https?:\/\/[^\s]+$/;
 var ADRES_TOZSAMOSCI = /^https:\/\/[^\s]+$/;
 var HOST_CDC = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
 function konfiguruj(kat, opcje) {
-  const adres = opcje["adres-api"], klient = opcje.klient, region = opcje.region ?? "eu-central-1", firma = opcje.firma ?? "";
-  const tozsamosc = opcje["adres-tozsamosci"] ?? "";
+  const tozsamosc = opcje["adres-tozsamosci"], klient = opcje.klient, region = opcje.region ?? "eu-central-1", firma = opcje.firma ?? "";
   const cdc2 = typeof opcje["adres-cdc"] === "string" ? opcje["adres-cdc"].trim().toLowerCase() : opcje["adres-cdc"] ?? "";
   if (typeof cdc2 !== "string" || cdc2 !== "" && !HOST_CDC.test(cdc2)) throw new Stan("BLAD", { kod: "ZLE_PARAMETRY_KONFIGURACJI" });
-  if (typeof adres !== "string" || !ADRES.test(adres) || typeof klient !== "string" || !/^[A-Za-z0-9]{1,128}$/.test(klient) || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma) || typeof tozsamosc !== "string" || tozsamosc !== "" && !ADRES_TOZSAMOSCI.test(tozsamosc)) {
+  if (typeof tozsamosc !== "string" || !ADRES_TOZSAMOSCI.test(tozsamosc) || typeof klient !== "string" || !/^[A-Za-z0-9]{1,128}$/.test(klient) || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region) || !/^[a-z0-9-]{0,40}$/.test(firma)) {
     throw new Stan("BLAD", { kod: "ZLE_PARAMETRY_KONFIGURACJI" });
   }
   zapisz(kat, "konfiguracja.json", {
-    adresApi: adres.replace(/\/+$/, ""),
+    adresTozsamosci: tozsamosc.replace(/\/+$/, ""),
     region,
     klientCognito: klient,
     firmaDomyslna: firma,
-    ...tozsamosc ? { adresTozsamosci: tozsamosc.replace(/\/+$/, "") } : {},
     ...cdc2 ? { cdcHost: cdc2 } : {}
   });
   return { stan: "KONFIGURACJA_ZAPISANA" };
 }
-var FLAGI = ["dane", "autozapis"];
+var FLAGI = ["autozapis"];
 function parsuj(argv) {
   const poz = [], opcje = {};
   for (let i = 0; i < argv.length; i++) {
@@ -1064,29 +1131,8 @@ function parsuj(argv) {
   }
   return { poz, opcje };
 }
-function data(v) {
-  if (!/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(v ?? "")) throw new Stan("ZLY_PRZEDZIAL");
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) throw new Stan("ZLY_PRZEDZIAL");
-  return d;
-}
-function przedzial(opcje, teraz = /* @__PURE__ */ new Date()) {
-  let od, doC;
-  if (opcje.od !== void 0 || opcje.do !== void 0) {
-    doC = opcje.do !== void 0 ? data(opcje.do) : teraz;
-    od = opcje.od !== void 0 ? data(opcje.od) : new Date(doC.getTime() - DOBA);
-  } else {
-    const m = /^(\d{1,4})([hd])$/.exec(opcje.ostatnie ?? "24h");
-    if (!m) throw new Stan("ZLY_PRZEDZIAL");
-    doC = teraz;
-    od = new Date(teraz.getTime() - Number(m[1]) * (m[2] === "h" ? 36e5 : DOBA));
-  }
-  if (od.getTime() > doC.getTime() || doC.getTime() - od.getTime() > 31 * DOBA) throw new Stan("ZLY_PRZEDZIAL");
-  return { od: od.toISOString(), do: doC.toISOString() };
-}
-async function wywolaj(url, metoda, sesja, firma, body, signal) {
+async function wywolaj(url, metoda, sesja, body, signal) {
   const naglowki = { Authorization: `Bearer ${sesja.accessToken}` };
-  if (firma) naglowki["X-Cognifly-Firma"] = firma;
   if (body !== void 0) naglowki["Content-Type"] = "application/json";
   let r;
   try {
@@ -1113,24 +1159,10 @@ async function sesjaAktualna(ctx) {
   return { sesja: await odswiez({ ...daneOdswiezenia(ctx), sesja }), odswiezono: true };
 }
 var daneOdswiezenia = (ctx) => ({ kat: ctx.kat, konf: ctx.konf, endpoint: ctx.endpoint, signal: ctx.signal });
-var odmowaLicencji = (r) => r.status === 403 && Object.hasOwn(KODY_LICENCJI, r.json?.kod ?? "");
-async function poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono) {
-  zapomnijDostep(ctx.kat);
-  await wymagajDostepu(ctx, sesja);
-  if (odswiezono) throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r.json.kod]);
-  const r2 = await wyslij(await odswiez({ ...daneOdswiezenia(ctx), sesja }));
-  if (r2.status === 401) throw new Stan("WYMAGA_LOGOWANIA");
-  if (odmowaLicencji(r2)) {
-    zapomnijDostep(ctx.kat);
-    throw odmowaDostepu(ctx.kat, KODY_LICENCJI[r2.json.kod]);
-  }
-  return r2;
-}
 async function zSesja(ctx, metoda, sciezka, body) {
   let { sesja, odswiezono } = await sesjaAktualna(ctx);
-  const url = ctx.konf.adresApi.replace(/\/+$/, "") + sciezka;
-  const firma = firmaPolecenia(ctx);
-  const wyslij = (s) => wywolaj(url, metoda, s, firma, body, ctx.signal);
+  const url = ctx.konf.adresTozsamosci.replace(/\/+$/, "") + sciezka;
+  const wyslij = (s) => wywolaj(url, metoda, s, body, ctx.signal);
   let r = await wyslij(sesja);
   if (r.status === 401) {
     if (odswiezono) throw new Stan("WYMAGA_LOGOWANIA");
@@ -1139,12 +1171,11 @@ async function zSesja(ctx, metoda, sciezka, body) {
     r = await wyslij(sesja);
     if (r.status === 401) throw new Stan("WYMAGA_LOGOWANIA");
   }
-  if (odmowaLicencji(r)) return poOdmowieLicencji(ctx, wyslij, sesja, r, odswiezono);
   return r;
 }
 function kontekst(env, opcje, signal) {
   const konf = wczytajKonfiguracje(env);
-  if (!konf.adresApi || !konf.klientCognito) throw new Stan("BRAK_KONFIGURACJI");
+  if (!konf.adresTozsamosci || !konf.klientCognito) throw new Stan("BRAK_KONFIGURACJI");
   return { kat: katalog(env), konf, endpoint: punktCognito(konf, env), signal, opcje };
 }
 function sessionDeps(ctx) {
@@ -1158,23 +1189,8 @@ function sessionDeps(ctx) {
     ...ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}
   };
 }
-var POLECENIA = [
-  "zaloguj",
-  "kod",
-  "zdarzenia",
-  "skrzynka",
-  "zadanie",
-  "ocena-dostarczenia",
-  "dostarczenie",
-  "osoby",
-  "zglos-cr",
-  "podsumowanie",
-  "pakiet-zapisz",
-  "pakiet-pokaz",
-  "pakiet-usun",
-  "autozapis"
-];
-var PRACA = ["skrzynka", "zadanie", "zglos-cr", "podsumowanie", "zdarzenia", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var POLECENIA = ["zaloguj", "kod", "skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var PRACA = ["skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
 var AUTOSAVE = ["wlacz", "wylacz", "stan", "wyczysc"];
 var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
 var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
@@ -1183,77 +1199,14 @@ function budzet(polecenie) {
   if (polecenie === "podsumowanie") return CZAS_PODSUMOWANIA;
   return CDC.includes(polecenie) ? 4e4 : 1e4;
 }
-function osobaZApi(o) {
-  const out = { osoba: String(o?.osoba ?? "") };
-  if (typeof o?.github === "string") out.github = o.github;
-  if (typeof o?.sub === "string") out.sub = o.sub;
-  return out;
-}
-function argumenty(polecenie, poz, opcje) {
+function argumenty(polecenie, poz) {
   const a = {};
-  if (polecenie === "zdarzenia") {
-    const q = new URLSearchParams(przedzial(opcje));
-    if (opcje.zrodlo) q.set("zrodlo", opcje.zrodlo);
-    if (opcje.typ) q.set("typ", opcje.typ);
-    a.zapytanie = `?${q}`;
-  }
   if (Z_ZADANIEM.includes(polecenie)) {
     a.id = poz[1];
     if (!ID_ZADANIA.test(a.id ?? "")) throw new Stan("NIE_ZNALEZIONO");
   }
   if (polecenie === "autozapis" && !AUTOSAVE.includes(poz[1])) throw new Stan("ZLE_PARAMETRY");
-  if (polecenie === "zglos-cr") {
-    a.recenzenci = String(opcje.recenzenci ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    if (!a.recenzenci.length || !a.recenzenci.every((x) => /^[A-Za-z0-9._-]{1,64}$/.test(x))) throw new Stan("ZLE_PARAMETRY");
-  }
-  if (["ocena-dostarczenia", "dostarczenie", "zglos-cr"].includes(polecenie)) {
-    a.dostawa = { repo: opcje.repo, pr: Number(opcje.pr) };
-    const zle = typeof a.dostawa.repo !== "string" || !REPO.test(a.dostawa.repo) || a.dostawa.repo.split("/").includes("..") || !Number.isInteger(a.dostawa.pr) || a.dostawa.pr < 1 || polecenie === "dostarczenie" && (!ID_ZADANIA.test(opcje.zadanie ?? "") || !SHA.test(opcje.sha ?? ""));
-    if (zle) throw new Stan("ZLE_PARAMETRY");
-  }
   return a;
-}
-async function polecenieApi(ctx, polecenie, a, opcje) {
-  switch (polecenie) {
-    case "zdarzenia": {
-      const r = await zSesja(ctx, "GET", `/zdarzenia${a.zapytanie}`);
-      if (r.status === 200) {
-        const lista = Array.isArray(r.json.zdarzenia) ? r.json.zdarzenia : [];
-        return { stan: "OK", zdarzenia: opcje.dane === true ? lista : lista.map(odchudz) };
-      }
-      if (r.status === 400 && r.json?.kod === "ZLY_PRZEDZIAL") return { stan: "ZLY_PRZEDZIAL" };
-      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
-      return apiFailure(r);
-    }
-    case "ocena-dostarczenia": {
-      const q = new URLSearchParams({ repo: a.dostawa.repo, pr: String(a.dostawa.pr) });
-      const r = await zSesja(ctx, "GET", `/dostarczenia/ocena?${q}`);
-      if (r.status === 200) return { stan: "OK", ocena: r.json.ocena };
-      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
-      return apiFailure(r);
-    }
-    case "dostarczenie": {
-      const r = await zSesja(ctx, "POST", "/dostarczenia", { ...a.dostawa, zadanieId: opcje.zadanie, sha: opcje.sha });
-      if (r.status === 200) return { stan: "NASLUCH", ocena: r.json.ocena };
-      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
-      if (r.status === 404) return { stan: "NIE_ZNALEZIONO" };
-      return apiFailure(r);
-    }
-    case "osoby": {
-      const r = await zSesja(ctx, "GET", "/osoby");
-      if (r.status === 200) return { stan: "OK", osoby: Array.isArray(r.json.osoby) ? r.json.osoby.map(osobaZApi) : [] };
-      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
-      return apiFailure(r);
-    }
-    case "zglos-cr": {
-      const r = await zSesja(ctx, "POST", "/recenzje", { ...a.dostawa, recenzenci: a.recenzenci });
-      if (r.status === 200) return { stan: "ZGLOSZONO", zadanie: r.json.zadanie };
-      if (["ZLI_RECENZENCI", "BRAK_PR", "PR_ZAMKNIETY"].includes(r.json?.kod)) return { stan: r.json.kod };
-      if (r.status === 403) return { stan: "BRAK_DOSTEPU" };
-      return apiFailure(r);
-    }
-  }
-  return { stan: "BLAD", kod: "NIEZNANE_POLECENIE" };
 }
 function localAutosave(kat, sub) {
   if (sub === "stan") return autosaveStatus(kat);
@@ -1270,7 +1223,7 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
     }
     if (polecenie === "konfiguruj") return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan("BLAD", { kod: "NIEZNANE_POLECENIE" });
-    const a = argumenty(polecenie, poz, opcje);
+    const a = argumenty(polecenie, poz);
     if (polecenie === "autozapis" && poz[1] !== "wyczysc") return localAutosave(kat, poz[1]);
     const tekst = polecenie === "pakiet-zapisz" ? await readStdin(stdin ?? process.stdin) : void 0;
     const start = Date.now();
@@ -1297,7 +1250,7 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
       case "autozapis":
         return await clearSnapshots(deps);
       default:
-        return await polecenieApi(ctx, polecenie, a, opcje);
+        return { stan: "BLAD", kod: "NIEZNANE_POLECENIE" };
     }
   } catch (e) {
     if (e instanceof Stan) return { stan: e.stan, ...e.dane };

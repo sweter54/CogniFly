@@ -8,12 +8,7 @@
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",
-    "build": "node mcp/zbuduj.mjs",
-    "build:mcp": "node mcp/zbuduj.mjs"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^3.25.76"
+    "build": "node zbuduj.mjs"
   },
   "devDependencies": {
     "esbuild": "0.21.5"

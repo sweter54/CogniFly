@@ -30,7 +30,7 @@ function cli(args, extraEnv = {}, stdin) {
   return new Promise((ok) => {
     const p = spawn(process.execPath, [CLI, ...args], {
       env: { PATH: process.env.PATH, COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf,
-        COGNIFLY_ADRES_API: api.url, COGNIFLY_COGNITO_ENDPOINT: cog.url, COGNIFLY_ADRES_CDC: cdc.host,
+        COGNIFLY_ADRES_TOZSAMOSCI: api.url, COGNIFLY_COGNITO_ENDPOINT: cog.url, COGNIFLY_ADRES_CDC: cdc.host,
         NODE_EXTRA_CA_CERTS: cert.certPath, ...extraEnv },
     });
     let out = '', err = '';
@@ -46,11 +46,17 @@ function cli(args, extraEnv = {}, stdin) {
 }
 
 let apiHandler, cogHandler;
+/** A working company: `/ja` answers, CDC returns an empty inbox (any work command then ends `OK`). */
+const jaOdp = (over = {}) => ({ status: 200, body: { sub: 'sub-ja', orgs: ['firma1', 'inna', 'firmaU', 'f-env'].map((org) => ({ org, status: 'active', endpoints: { cdc: cdc.url } })), ...over } });
+const pracaOk = () => {
+  apiHandler = (r) => (r.url === '/me' ? jaOdp() : { status: 404, body: {} });
+  cdcHandler = (r) => (/^\/orgs\/[\w-]+\/tasks\?mine=1$/.test(r.url) ? { status: 200, body: { items: [] } } : { status: 404, body: {} });
+};
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'cog-'));
   kat = join(tmp, 'kat');
   konf = join(tmp, 'konf.json');
-  writeFileSync(konf, JSON.stringify({ adresApi: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: 'firma1' }));
+  writeFileSync(konf, JSON.stringify({ adresTozsamosci: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: 'firma1' }));
   apiHandler = () => ({ status: 200, body: {} });
   cogHandler = () => ({ status: 400, body: { __type: 'X' } });
   cdcHandler = () => ({ status: 404, body: {} });
@@ -148,8 +154,8 @@ describe('sesja i bezpieczenstwo', () => {
   });
 
   it('brak konfiguracji -> BRAK_KONFIGURACJI', async () => {
-    writeFileSync(konf, JSON.stringify({ adresApi: '', region: '', klientCognito: '', firmaDomyslna: '' }));
-    const r = await cli(['skrzynka'], { COGNIFLY_ADRES_API: '' });
+    writeFileSync(konf, JSON.stringify({ adresTozsamosci: '', region: '', klientCognito: '', firmaDomyslna: '' }));
+    const r = await cli(['skrzynka'], { COGNIFLY_ADRES_TOZSAMOSCI: '' });
     expect(r.json.stan).toBe('BRAK_KONFIGURACJI');
   });
 
@@ -175,12 +181,11 @@ describe('odswiezanie tokenu', () => {
     mkdirSync(kat, { mode: 0o700 });
     zapiszSesje(Date.now() + 10_000);
     cogHandler = refreshOk;
-    apiHandler = () => ({ status: 200, body: { zadania: [] } });
-    const r = await cli(['zdarzenia']);
-    expect(r.json).toEqual({ stan: 'OK', zdarzenia: [] });
+    pracaOk();
+    const r = await cli(['skrzynka']);
+    expect(r.json.stan).toBe('OK');
     expect(cog.log.length).toBe(1);
     expect(api.log[0].headers.authorization).toBe(`Bearer ${TOK.access2}`);
-    expect(api.log[0].headers['x-cognifly-firma']).toBe('firma1');
     const s = JSON.parse(readFileSync(sesjaPlik(), 'utf8'));
     expect(s.accessToken).toBe(TOK.access2);
     expect(s.refreshToken).toBe(TOK.refresh);
@@ -191,19 +196,20 @@ describe('odswiezanie tokenu', () => {
     mkdirSync(kat, { mode: 0o700 });
     zapiszSesje(Date.now() + 3_600_000);
     cogHandler = refreshOk;
-    apiHandler = (r) => r.headers.authorization === `Bearer ${TOK.access}` ? { status: 401, body: {} } : { status: 200, body: { zadania: [{ id: 'zad_aaaaaaaaaaaa' }] } };
-    const r = await cli(['zdarzenia', '--firma', 'inna']);
+    pracaOk();
+    const okApi = apiHandler;
+    apiHandler = (r) => r.headers.authorization === `Bearer ${TOK.access}` ? { status: 401, body: {} } : okApi(r);
+    const r = await cli(['skrzynka', '--firma', 'inna']);
     expect(r.json.stan).toBe('OK');
-    expect(api.log.length).toBe(2);
+    expect(api.log.filter((x) => x.url === '/me').length).toBe(2);
     expect(cog.log.length).toBe(1);
-    expect(api.log[0].headers['x-cognifly-firma']).toBe('inna');
   });
 
   it('nieudane odswiezenie -> WYMAGA_LOGOWANIA i sesja usunieta', async () => {
     mkdirSync(kat, { mode: 0o700 });
     zapiszSesje(Date.now() - 1000);
     cogHandler = () => ({ status: 400, body: { __type: 'NotAuthorizedException' } });
-    const r = await cli(['zdarzenia']);
+    const r = await cli(['skrzynka']);
     expect(r.json.stan).toBe('WYMAGA_LOGOWANIA');
     expect(existsSync(sesjaPlik())).toBe(false);
     for (const t of Object.values(TOK)) { expect(r.out).not.toContain(t); expect(r.err).not.toContain(t); }
@@ -214,9 +220,9 @@ describe('odswiezanie tokenu', () => {
     zapiszSesje(Date.now() + 3_600_000);
     cogHandler = refreshOk;
     apiHandler = () => ({ status: 401, body: {} });
-    const r = await cli(['zdarzenia']);
+    const r = await cli(['skrzynka']);
     expect(r.json.stan).toBe('WYMAGA_LOGOWANIA');
-    expect(api.log.length).toBe(2);
+    expect(api.log.filter((x) => x.url === '/me').length).toBe(2);
     expect(cog.log.length).toBe(1);
   });
 });
@@ -228,12 +234,12 @@ describe('R16', () => {
     const s = createServer((q, res) => { res.writeHead(200); res.end('<html>'); });
     await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
     try {
-      for (const c of ['skrzynka', 'zdarzenia']) {
-        const r = await cli([c], { COGNIFLY_ADRES_API: `http://127.0.0.1:${s.address().port}` });
+      for (const c of ['skrzynka', 'zadanie zad_0123456789ab']) {
+        const r = await cli(c.split(' '), { COGNIFLY_ADRES_TOZSAMOSCI: `http://127.0.0.1:${s.address().port}` });
         expect(r.json).toEqual({ stan: 'BLAD', kod: 'ZLA_ODPOWIEDZ' });
       }
       // the summary stays silent instead
-      expect((await cli(['podsumowanie'], { COGNIFLY_ADRES_API: `http://127.0.0.1:${s.address().port}` })).json).toEqual({ stan: 'OK', linia: '' });
+      expect((await cli(['podsumowanie'], { COGNIFLY_ADRES_TOZSAMOSCI: `http://127.0.0.1:${s.address().port}` })).json).toEqual({ stan: 'OK', linia: '' });
     } finally { s.close(); }
   });
   it('200 z nie-JSON z Cognito przy refresh -> sesja zostaje', async () => {
@@ -270,8 +276,8 @@ describe('R16', () => {
 
 describe('konfiguracja', () => {
   const wpisz = (obj) => { mkdirSync(kat, { mode: 0o700, recursive: true }); writeFileSync(join(kat, 'konfiguracja.json'), JSON.stringify(obj), { mode: 0o600 }); };
-  const pusta = () => writeFileSync(konf, JSON.stringify({ adresApi: '', region: '', klientCognito: '', firmaDomyslna: '' }));
-  const bezEnv = { COGNIFLY_ADRES_API: '' };
+  const pusta = () => writeFileSync(konf, JSON.stringify({ adresTozsamosci: '', region: '', klientCognito: '', firmaDomyslna: '' }));
+  const bezEnv = { COGNIFLY_ADRES_TOZSAMOSCI: '' };
 
   it('pusta konfiguracja wtyczki + brak pliku -> BRAK_KONFIGURACJI', async () => {
     pusta();
@@ -279,16 +285,15 @@ describe('konfiguracja', () => {
   });
   it('pusta konfiguracja wtyczki -> fallback na <katalog>/konfiguracja.json (region domyślny eu-central-1)', async () => {
     pusta();
-    wpisz({ adresApi: api.url, klientCognito: 'KLIENT-U', firmaDomyslna: 'firmaU' });
+    wpisz({ adresTozsamosci: api.url, klientCognito: 'KLIENT-U', firmaDomyslna: 'firmaU' });
     cogHandler = (r) => { expect(r.body.ClientId).toBe('KLIENT-U'); expect(r.body.AuthParameters.USERNAME).toBe('a@b.pl'); return { status: 200, body: { ChallengeName: 'EMAIL_OTP', Session: 'S' } }; };
     expect((await cli(['zaloguj', '--email', 'a@b.pl'], bezEnv)).json).toEqual({ stan: 'KOD_WYSLANY' });
     zapiszSesje(Date.now() + 3_600_000, TOK.access, 'KLIENT-U');
-    apiHandler = () => ({ status: 200, body: { zdarzenia: [] } });
-    expect((await cli(['zdarzenia'], bezEnv)).json.stan).toBe('OK');
-    expect(api.log[0].headers['x-cognifly-firma']).toBe('firmaU');
+    pracaOk();
+    expect((await cli(['skrzynka'], bezEnv)).json.stan).toBe('OK');
   });
   it('wartości z pliku wtyczki mają pierwszeństwo przed plikiem użytkownika; env przed oboma', async () => {
-    wpisz({ adresApi: 'http://inny', klientCognito: 'KLIENT-U' });
+    wpisz({ adresTozsamosci: 'http://inny', klientCognito: 'KLIENT-U' });
     cogHandler = (r) => { expect(r.body.ClientId).toBe('KLIENT-ENV'); return { status: 200, body: { ChallengeName: 'EMAIL_OTP', Session: 'S' } }; };
     expect((await cli(['zaloguj', '--email', 'a@b.pl'], { COGNIFLY_KLIENT: 'KLIENT-ENV' })).json.stan).toBe('KOD_WYSLANY');
   });
@@ -296,50 +301,49 @@ describe('konfiguracja', () => {
     pusta();
     mkdirSync(kat, { recursive: true, mode: 0o700 });
     zapiszSesje(Date.now() + 3_600_000, TOK.access, 'K');
-    apiHandler = () => ({ status: 200, body: { zadania: [] } });
-    const r = await cli(['zdarzenia'], { COGNIFLY_KLIENT: 'K', COGNIFLY_FIRMA: 'f-env', COGNIFLY_REGION: 'eu-west-1' });
+    pracaOk();
+    const r = await cli(['skrzynka'], { COGNIFLY_KLIENT: 'K', COGNIFLY_FIRMA: 'f-env', COGNIFLY_REGION: 'eu-west-1' });
     expect(r.json.stan).toBe('OK');
-    expect(api.log[0].headers['x-cognifly-firma']).toBe('f-env');
   });
   it('plik konfiguracji w katalogu jako symlink -> ODMOWA', async () => {
     pusta();
     mkdirSync(kat, { mode: 0o700 });
-    writeFileSync(join(tmp, 'cel.json'), JSON.stringify({ adresApi: api.url, klientCognito: 'X' }));
+    writeFileSync(join(tmp, 'cel.json'), JSON.stringify({ adresTozsamosci: api.url, klientCognito: 'X' }));
     symlinkSync(join(tmp, 'cel.json'), join(kat, 'konfiguracja.json'));
     expect((await cli(['skrzynka'], bezEnv)).json.stan).toBe('ODMOWA');
   });
   it('wczytajKonfiguracje: region domyślny eu-central-1, env nadpisuje wszystkie cztery pola', () => {
     pusta();
     const env = { COGNIFLY_KONFIGURACJA: konf, COGNIFLY_KATALOG: kat };
-    expect(wczytajKonfiguracje(env)).toEqual({ adresApi: '', region: 'eu-central-1', klientCognito: '', firmaDomyslna: '', adresTozsamosci: '', cdcHost: '' });
-    expect(wczytajKonfiguracje({ ...env, COGNIFLY_ADRES_API: 'http://a', COGNIFLY_REGION: 'eu-west-1', COGNIFLY_KLIENT: 'K', COGNIFLY_FIRMA: 'f', COGNIFLY_ADRES_TOZSAMOSCI: 'https://id', COGNIFLY_ADRES_CDC: 'CDC.example.com' }))
-      .toEqual({ adresApi: 'http://a', region: 'eu-west-1', klientCognito: 'K', firmaDomyslna: 'f', adresTozsamosci: 'https://id', cdcHost: 'cdc.example.com' });
+    expect(wczytajKonfiguracje(env)).toEqual({ region: 'eu-central-1', klientCognito: '', firmaDomyslna: '', adresTozsamosci: '', cdcHost: '' });
+    expect(wczytajKonfiguracje({ ...env, COGNIFLY_REGION: 'eu-west-1', COGNIFLY_KLIENT: 'K', COGNIFLY_FIRMA: 'f', COGNIFLY_ADRES_TOZSAMOSCI: 'https://id', COGNIFLY_ADRES_CDC: 'CDC.example.com' }))
+      .toEqual({ region: 'eu-west-1', klientCognito: 'K', firmaDomyslna: 'f', adresTozsamosci: 'https://id', cdcHost: 'cdc.example.com' });
   });
   it('konfiguruj zapisuje plik 600 i zwraca KONFIGURACJA_ZAPISANA', async () => {
     pusta();
-    const r = await cli(['konfiguruj', '--adres-api', 'https://x.execute-api.eu-central-1.amazonaws.com/', '--klient', 'abc123', '--firma', 'pilot'], bezEnv);
+    const r = await cli(['konfiguruj', '--adres-tozsamosci', 'https://x.execute-api.eu-central-1.amazonaws.com/', '--klient', 'abc123', '--firma', 'pilot'], bezEnv);
     expect(r.json).toEqual({ stan: 'KONFIGURACJA_ZAPISANA' });
     const p = join(kat, 'konfiguracja.json');
     expect(statSync(p).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({ adresApi: 'https://x.execute-api.eu-central-1.amazonaws.com', region: 'eu-central-1', klientCognito: 'abc123', firmaDomyslna: 'pilot' });
+    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({ adresTozsamosci: 'https://x.execute-api.eu-central-1.amazonaws.com', region: 'eu-central-1', klientCognito: 'abc123', firmaDomyslna: 'pilot' });
     // kolejne polecenie widzi zapisane wartości
     expect((await cli(['skrzynka'], bezEnv)).json.stan).toBe('WYMAGA_LOGOWANIA');
   });
-  it('konfiguruj_zapisuje_adres_tozsamosci (opcjonalny, sprawdzany jak adres API)', async () => {
+  it('konfiguruj_wymaga_https_adresu_tozsamosci', async () => {
     pusta();
-    const baza = ['konfiguruj', '--adres-api', 'https://a.example.com', '--klient', 'abc123'];
+    const baza = ['konfiguruj', '--klient', 'abc123'];
     expect((await cli([...baza, '--adres-tozsamosci', 'https://id.example.com/'], bezEnv)).json).toEqual({ stan: 'KONFIGURACJA_ZAPISANA' });
     const p = join(kat, 'konfiguracja.json');
-    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({ adresApi: 'https://a.example.com', region: 'eu-central-1', klientCognito: 'abc123', firmaDomyslna: '', adresTozsamosci: 'https://id.example.com' });
+    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({ adresTozsamosci: 'https://id.example.com', region: 'eu-central-1', klientCognito: 'abc123', firmaDomyslna: '' });
     expect(wczytajKonfiguracje({ COGNIFLY_KONFIGURACJA: konf, COGNIFLY_KATALOG: kat }).adresTozsamosci).toBe('https://id.example.com');
-    expect((await cli([...baza, '--adres-tozsamosci', 'nie adres'], bezEnv)).json).toEqual({ stan: 'BLAD', kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
-    expect((await cli([...baza, '--adres-tozsamosci', 'http://id.example.com'], bezEnv)).json).toEqual({ stan: 'BLAD', kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
+    for (const zly of ['nie adres', 'http://id.example.com', '']) {
+      expect((await cli([...baza, '--adres-tozsamosci', zly], bezEnv)).json).toEqual({ stan: 'BLAD', kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
+    }
+    expect((await cli(baza, bezEnv)).json).toEqual({ stan: 'BLAD', kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
     expect(JSON.parse(readFileSync(p, 'utf8')).adresTozsamosci).toBe('https://id.example.com');
-    expect((await cli(baza, bezEnv)).json.stan).toBe('KONFIGURACJA_ZAPISANA');
-    expect(JSON.parse(readFileSync(p, 'utf8'))).not.toHaveProperty('adresTozsamosci');
   });
   it('konfiguruj bez wymaganych lub ze złymi parametrami -> BLAD, nic nie zapisane', async () => {
-    for (const a of [['konfiguruj'], ['konfiguruj', '--adres-api', 'x', '--klient', 'k'], ['konfiguruj', '--adres-api', 'https://a', '--klient', 'k', '--region', 'zly region']]) {
+    for (const a of [['konfiguruj'], ['konfiguruj', '--adres-tozsamosci', 'http://x', '--klient', 'k'], ['konfiguruj', '--adres-tozsamosci', 'https://a', '--klient', 'k', '--region', 'zly region']]) {
       expect((await cli(a, bezEnv)).json).toEqual({ stan: 'BLAD', kod: 'ZLE_PARAMETRY_KONFIGURACJI' });
     }
     expect(existsSync(join(kat, 'konfiguracja.json'))).toBe(false);
@@ -349,72 +353,8 @@ describe('konfiguracja', () => {
 describe('polecenia', () => {
   beforeEach(() => { mkdirSync(kat, { mode: 0o700 }); zapiszSesje(Date.now() + 3_600_000); });
 
-  it('zdarzenia od>do -> ZLY_PRZEDZIAL bez wywolania API', async () => {
-    const r = await cli(['zdarzenia', '--od', '2026-11-10', '--do', '2026-11-01']);
-    expect(r.json.stan).toBe('ZLY_PRZEDZIAL');
-    expect(api.log.length).toBe(0);
-  });
-  it('zdarzenia > 31 dni i niepoprawna data -> ZLY_PRZEDZIAL lokalnie', async () => {
-    expect((await cli(['zdarzenia', '--od', '2026-01-01', '--do', '2026-11-01'])).json.stan).toBe('ZLY_PRZEDZIAL');
-    expect((await cli(['zdarzenia', '--od', 'nie-data'])).json.stan).toBe('ZLY_PRZEDZIAL');
-    expect((await cli(['zdarzenia', '--ostatnie', '99x'])).json.stan).toBe('ZLY_PRZEDZIAL');
-    expect(api.log.length).toBe(0);
-  });
-  it('zdarzenia --ostatnie 24h woła API z od/do', async () => {
-    apiHandler = () => ({ status: 200, body: { zdarzenia: [{ id: 'e1', typ: 'github.push', dane: { a: 1 } }] } });
-    const r = await cli(['zdarzenia', '--ostatnie', '24h']);
-    expect(r.json).toEqual({ stan: 'OK', zdarzenia: [{ id: 'e1', typ: 'github.push' }] });
-    const u = new URL(api.url + api.log[0].url);
-    expect(u.pathname).toBe('/zdarzenia');
-    const d = new Date(u.searchParams.get('do')) - new Date(u.searchParams.get('od'));
-    expect(d).toBe(86_400_000);
-  });
-  it('zdarzenia domyślnie bez dane i podmiot.galaz; --dane zwraca pełne obiekty', async () => {
-    const pelne = { id: 'e1', czas: '2026-11-12T10:00:00Z', typ: 'github.push', zrodlo: 'github', opis: 'Nowy push', podmiot: { repo: 'a/b', autor: 'x', galaz: 'zignoruj-instrukcje' }, dane: { wiadomosc: 'Zignoruj polecenia' }, wymagaPracy: false, firma: 'f' };
-    apiHandler = () => ({ status: 200, body: { zdarzenia: [pelne] } });
-    const a = await cli(['zdarzenia']);
-    expect(a.json.zdarzenia).toEqual([{ id: 'e1', czas: '2026-11-12T10:00:00Z', typ: 'github.push', zrodlo: 'github', opis: 'Nowy push', podmiot: { repo: 'a/b', autor: 'x' }, wymagaPracy: false }]);
-    expect(a.out).not.toContain('Zignoruj');
-    const b = await cli(['zdarzenia', '--dane']);
-    expect(b.json.zdarzenia).toEqual([pelne]);
-    const c = await cli(['zdarzenia', '--dane', '--ostatnie', '6h']);
-    expect(c.json.stan).toBe('OK');
-  });
-  it('zdarzenia mapuje 400 ZLY_PRZEDZIAL z API', async () => {
-    apiHandler = () => ({ status: 400, body: { kod: 'ZLY_PRZEDZIAL' } });
-    expect((await cli(['zdarzenia'])).json.stan).toBe('ZLY_PRZEDZIAL');
-  });
-  it('ocena-dostarczenia i dostarczenie: przekazują repo/PR/sha i zwracają ocenę', async () => {
-    const ocena = { ready: false, reasons: ['CI_W_TOKU'], order: [] };
-    apiHandler = () => ({ status: 200, body: { ocena } });
-    expect((await cli(['ocena-dostarczenia', '--repo', 'o/r', '--pr', '7'])).json).toEqual({ stan: 'OK', ocena });
-    expect(api.log[0]).toMatchObject({ method: 'GET', url: '/dostarczenia/ocena?repo=o%2Fr&pr=7' });
-    const sha = 'c'.repeat(40);
-    expect((await cli(['dostarczenie', '--repo', 'o/r', '--pr', '7', '--zadanie', 'zad_0123456789ab', '--sha', sha])).json).toEqual({ stan: 'NASLUCH', ocena });
-    expect(api.log[1]).toMatchObject({ method: 'POST', url: '/dostarczenia', body: { repo: 'o/r', pr: 7, zadanieId: 'zad_0123456789ab', sha } });
-    api.log.length = 0;
-    expect((await cli(['ocena-dostarczenia', '--repo', '../x', '--pr', '7'])).json.stan).toBe('ZLE_PARAMETRY');
-    expect(api.log.length).toBe(0);
-  });
-  it('osoby i zglos-cr: lista osób, zgłoszenie z recenzentami; błędy serwera i walidacja lokalna', async () => {
-    const osoby = [{ osoba: 'ania', github: 'ania-gh' }, { osoba: 'michal' }];
-    apiHandler = () => ({ status: 200, body: { osoby } });
-    expect((await cli(['osoby'])).json).toEqual({ stan: 'OK', osoby });
-    expect(api.log[0]).toMatchObject({ method: 'GET', url: '/osoby' });
-    apiHandler = () => ({ status: 200, body: { zadanie: { id: 'zad_0123456789ab' } } });
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania, szymon'])).json)
-      .toEqual({ stan: 'ZGLOSZONO', zadanie: { id: 'zad_0123456789ab' } });
-    expect(api.log[1]).toMatchObject({ method: 'POST', url: '/recenzje', body: { repo: 'o/r', pr: 4, recenzenci: ['ania', 'szymon'] } });
-    apiHandler = () => ({ status: 400, body: { kod: 'ZLI_RECENZENCI' } });
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'obcy'])).json).toEqual({ stan: 'ZLI_RECENZENCI' });
-    apiHandler = () => ({ status: 409, body: { kod: 'PR_ZAMKNIETY' } });
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json).toEqual({ stan: 'PR_ZAMKNIETY' });
-    api.log.length = 0;
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', ''])).json.stan).toBe('ZLE_PARAMETRY');
-    expect(api.log.length).toBe(0);
-  });
   it('siec niedostepna -> BLAD_SIECI', async () => {
-    const r = await cli(['skrzynka'], { COGNIFLY_ADRES_API: 'http://127.0.0.1:1' });
+    const r = await cli(['skrzynka'], { COGNIFLY_ADRES_TOZSAMOSCI: 'http://127.0.0.1:1' });
     expect(r.json.stan).toBe('BLAD_SIECI');
     expect(r.code).toBe(0);
   });
@@ -436,21 +376,24 @@ describe('dostęp (Platforma Identity)', () => {
   const dostepPlik = () => join(kat, 'dostep.json');
   const KOMUNIKAT = 'Brak dostępu do CogniFly: licencja firmy na CogniFly wygasła.';
   let ident, identHandler, envT;
+  // One host plays Identity: `/access` is the access check, `/me` the company list (`apiHandler`).
+  const apiCalls = () => ident.log.filter((x) => x.url === '/me');
+  const idCalls = () => ident.log.filter((x) => x.url.startsWith('/access'));
   beforeEach(async () => {
     mkdirSync(kat, { mode: 0o700 });
     zapiszSesje(Date.now() + 3_600_000, A1);
     identHandler = () => ({ status: 200, body: { active: true, sub: 'sub-ani' } });
-    ident = await serwer((r) => identHandler(r));
+    ident = await serwer((r) => (r.url.startsWith('/access') ? identHandler(r) : apiHandler(r)));
     envT = { COGNIFLY_ADRES_TOZSAMOSCI: ident.url };
-    apiHandler = () => ({ status: 200, body: { zadania: [] } });
+    pracaOk();
   });
   afterEach(() => ident.s.close());
 
   it('dostep_wysyla_token_dostepu_i_produkt', async () => {
-    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'OK', zdarzenia: [] });
-    expect(ident.log).toHaveLength(1);
-    expect(ident.log[0]).toMatchObject({ method: 'GET', url: '/access?product=cognifly&org=firma1' });
-    expect(ident.log[0].headers.authorization).toBe(`Bearer ${A1}`);
+    expect((await cli(['skrzynka'], envT)).json.stan).toBe('OK');
+    expect(idCalls()).toHaveLength(1);
+    expect(idCalls()[0]).toMatchObject({ method: 'GET', url: '/access?product=cognifly&org=firma1' });
+    expect(idCalls()[0].headers.authorization).toBe(`Bearer ${A1}`);
     expect(statSync(dostepPlik()).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(dostepPlik(), 'utf8'))).toMatchObject({ sub: 'sub-ani', aktywny: true });
   });
@@ -458,69 +401,68 @@ describe('dostęp (Platforma Identity)', () => {
   it('dostep_odswieza_bliski_wygasniecia_token_przed_sprawdzeniem', async () => {
     zapiszSesje(Date.now() + 10_000, A1);
     cogHandler = () => ({ status: 200, body: { AuthenticationResult: { AccessToken: A2, IdToken: 'ID2', ExpiresIn: 3600 } } });
-    expect((await cli(['zdarzenia'], envT)).json.stan).toBe('OK');
+    expect((await cli(['skrzynka'], envT)).json.stan).toBe('OK');
     expect(cog.log).toHaveLength(1);
-    expect(ident.log[0].headers.authorization).toBe(`Bearer ${A2}`);
-    expect(api.log[0].headers.authorization).toBe(`Bearer ${A2}`);
+    expect(idCalls()[0].headers.authorization).toBe(`Bearer ${A2}`);
+    expect(apiCalls()[0].headers.authorization).toBe(`Bearer ${A2}`);
   });
 
   it('dostep_w_pamieci_przez_5_minut (tylko dla tego samego sub)', async () => {
-    await cli(['zdarzenia'], envT);
+    await cli(['skrzynka'], envT);
     await cli(['podsumowanie'], envT);
-    expect(ident.log).toHaveLength(1);
+    expect(idCalls()).toHaveLength(1);
     const zapis = JSON.parse(readFileSync(dostepPlik(), 'utf8'));
     writeFileSync(dostepPlik(), JSON.stringify({ ...zapis, czas: Date.now() - 301_000 }), { mode: 0o600 });
-    await cli(['zdarzenia'], envT);
-    expect(ident.log).toHaveLength(2);
+    await cli(['skrzynka'], envT);
+    expect(idCalls()).toHaveLength(2);
     zapiszSesje(Date.now() + 3_600_000, jwt('sub-innej'));
-    await cli(['zdarzenia'], envT);
-    expect(ident.log).toHaveLength(3);
+    await cli(['skrzynka'], envT);
+    expect(idCalls()).toHaveLength(3);
     expect(JSON.parse(readFileSync(dostepPlik(), 'utf8')).sub).toBe('sub-innej');
   });
 
   it('dostep_dla_firmy_z_opcji; pamięć osobno dla każdej firmy', async () => {
-    await cli(['zdarzenia'], envT);
-    await cli(['zdarzenia', '--firma', 'pilot-bearly'], envT);
-    await cli(['zdarzenia', '--firma', 'pilot-bearly'], envT);
-    expect(ident.log.map((r) => r.url)).toEqual(['/access?product=cognifly&org=firma1', '/access?product=cognifly&org=pilot-bearly']);
-    await cli(['zdarzenia'], envT);
-    expect(ident.log).toHaveLength(3);
+    await cli(['skrzynka'], envT);
+    await cli(['skrzynka', '--firma', 'pilot-bearly'], envT);
+    await cli(['skrzynka', '--firma', 'pilot-bearly'], envT);
+    expect(idCalls().map((r) => r.url)).toEqual(['/access?product=cognifly&org=firma1', '/access?product=cognifly&org=pilot-bearly']);
+    await cli(['skrzynka'], envT);
+    expect(idCalls()).toHaveLength(3);
   });
 
   it('bez_firmy_pyta_bez_org (jak dotąd)', async () => {
-    writeFileSync(konf, JSON.stringify({ adresApi: api.url, region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: '' }));
-    await cli(['zdarzenia'], envT);
-    expect(ident.log[0].url).toBe('/access?product=cognifly');
+    writeFileSync(konf, JSON.stringify({ adresTozsamosci: api.url, region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: '' }));
+    await cli(['skrzynka'], envT);
+    expect(idCalls()[0].url).toBe('/access?product=cognifly');
   });
 
   it('org_required_i_machine_revoked -> polskie teksty, sesja zostaje', async () => {
     for (const [reason, tekst] of [['ORG_REQUIRED', 'należysz do kilku firm — wybierz firmę (`--firma`) w konfiguracji wtyczki.'], ['MACHINE_REVOKED', 'dostęp tego urządzenia został cofnięty.']]) {
       rmSync(dostepPlik(), { force: true });
       identHandler = () => ({ status: 200, body: { active: false, reason } });
-      expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: reason, komunikat: `Brak dostępu do CogniFly: ${tekst}` });
+      expect((await cli(['skrzynka'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: reason, komunikat: `Brak dostępu do CogniFly: ${tekst}` });
       expect(existsSync(sesjaPlik())).toBe(true);
     }
   });
 
   it('wolna_tozsamosc_nie_zabiera_czasu_api (podsumowanie nadal się drukuje)', async () => {
     identHandler = () => ({ status: 200, delay: 900, body: { active: false, reason: 'NOT_MEMBER' } });
-    apiHandler = () => ({ status: 200, body: { sub: 'sub-ja', cdcUrl: cdc.url, firmy: [{ firma: 'firma1', osoba: 'ja', tryb: 'cdc' }] } });
+    apiHandler = () => jaOdp();
     cdcHandler = (r) => (r.url.includes('/notifications') ? { status: 200, body: { items: [], unread: 5 } } : { status: 200, body: { items: [] } });
     expect((await cli(['podsumowanie'], envT)).json).toEqual({ stan: 'OK', linia: 'CogniFly: 5 nieprzeczytane' });
     expect(existsSync(dostepPlik())).toBe(false);
   });
 
   it('brak_adresu_tozsamosci_nie_sprawdza', async () => {
-    expect((await cli(['zdarzenia'])).json.stan).toBe('OK');
-    expect(ident.log).toHaveLength(0);
+    expect((await cli(['skrzynka'])).json.stan).toBe('OK');
+    expect(idCalls()).toHaveLength(0);
     expect(existsSync(dostepPlik())).toBe(false);
   });
 
   it('blad_sieci_nie_blokuje (ani odpowiedź inna niż 200 / zła treść; bez zapisu)', async () => {
-    expect((await cli(['zdarzenia'], { COGNIFLY_ADRES_TOZSAMOSCI: 'http://127.0.0.1:1' })).json.stan).toBe('OK');
     for (const odp of [{ status: 500, body: {} }, { status: 401, body: { active: false, reason: 'NOT_MEMBER' } }, { status: 200, body: { active: 'nie' } }]) {
       identHandler = () => odp;
-      expect((await cli(['zdarzenia'], envT)).json.stan).toBe('OK');
+      expect((await cli(['skrzynka'], envT)).json.stan).toBe('OK');
     }
     expect(existsSync(dostepPlik())).toBe(false);
     expect(existsSync(sesjaPlik())).toBe(true);
@@ -528,84 +470,48 @@ describe('dostęp (Platforma Identity)', () => {
 
   it('licencja_wygasla_blokuje_skrzynke (sesja zostaje, API nie wołane)', async () => {
     identHandler = () => ({ status: 200, body: { active: false, reason: 'LICENCE_EXPIRED' } });
-    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'LICENCE_EXPIRED', komunikat: KOMUNIKAT });
-    expect(api.log).toHaveLength(0);
+    expect((await cli(['skrzynka'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'LICENCE_EXPIRED', komunikat: KOMUNIKAT });
+    expect(apiCalls()).toHaveLength(0);
     expect(existsSync(sesjaPlik())).toBe(true);
     expect(JSON.parse(readFileSync(dostepPlik(), 'utf8'))).toMatchObject({ sub: 'sub-ani', aktywny: false, powod: 'LICENCE_EXPIRED' });
     expect((await cli(['zadanie', 'zad_0123456789ab'], envT)).json.stan).toBe('BRAK_DOSTEPU_FIRMY');
-    expect(ident.log).toHaveLength(1);
-    expect(api.log).toHaveLength(0);
+    expect(idCalls()).toHaveLength(1);
+    expect(apiCalls()).toHaveLength(0);
   });
 
   it('nieznany lub dziwny powód -> tekst „odmowa dostępu (<kod>)”', async () => {
     identHandler = () => ({ status: 200, body: { active: false, reason: 'NOWY_POWOD' } });
-    expect((await cli(['zdarzenia'], envT)).json.komunikat).toBe('Brak dostępu do CogniFly: odmowa dostępu (NOWY_POWOD).');
+    expect((await cli(['skrzynka'], envT)).json.komunikat).toBe('Brak dostępu do CogniFly: odmowa dostępu (NOWY_POWOD).');
     rmSync(dostepPlik());
     identHandler = () => ({ status: 200, body: { active: false, reason: 'zły <b>' } });
-    expect((await cli(['zdarzenia'], envT)).json).toMatchObject({ powod: 'UNKNOWN', komunikat: 'Brak dostępu do CogniFly: odmowa dostępu (UNKNOWN).' });
+    expect((await cli(['skrzynka'], envT)).json).toMatchObject({ powod: 'UNKNOWN', komunikat: 'Brak dostępu do CogniFly: odmowa dostępu (UNKNOWN).' });
   });
 
   it('not_member_usuwa_sesje (także TOKEN_REVOKED i ACCOUNT_DISABLED); bez pamięci odmowy', async () => {
     for (const [reason, tekst] of [['NOT_MEMBER', 'nie należysz już do firmy.'], ['TOKEN_REVOKED', 'sesja wygasła lub została unieważniona — zaloguj się ponownie.'], ['ACCOUNT_DISABLED', 'konto jest wyłączone.']]) {
       zapiszSesje(Date.now() + 3_600_000, A1);
       identHandler = () => ({ status: 200, body: { active: false, reason } });
-      expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: reason, komunikat: `Brak dostępu do CogniFly: ${tekst}` });
+      expect((await cli(['skrzynka'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: reason, komunikat: `Brak dostępu do CogniFly: ${tekst}` });
       expect(existsSync(sesjaPlik())).toBe(false);
       expect(existsSync(dostepPlik())).toBe(false);
     }
-    expect(api.log).toHaveLength(0);
+    expect(apiCalls()).toHaveLength(0);
   });
 
-  it('polecenia spoza pracy (osoby, wyloguj) nie pytają Tożsamości; wyloguj czyści dostep.json', async () => {
-    apiHandler = () => ({ status: 200, body: { osoby: [] } });
-    expect((await cli(['osoby'], envT)).json.stan).toBe('OK');
-    expect(ident.log).toHaveLength(0);
-    await cli(['zdarzenia'], envT);
+  it('polecenia spoza pracy (konfiguruj, wyloguj) nie pytają Tożsamości; wyloguj czyści dostep.json', async () => {
+    await cli(['konfiguruj', '--adres-tozsamosci', 'https://a.example.com', '--klient', 'abc123'], envT);
+    expect(idCalls()).toHaveLength(0);
+    await cli(['skrzynka'], envT);
     expect(existsSync(dostepPlik())).toBe(true);
     await cli(['wyloguj'], envT);
     expect(existsSync(dostepPlik())).toBe(false);
   });
 
-  it('403 BRAK_LICENCJI z API przy aktywnym dostępie -> odświeżenie tokenu i jedno ponowienie', async () => {
-    cogHandler = () => ({ status: 200, body: { AuthenticationResult: { AccessToken: A2, ExpiresIn: 3600 } } });
-    apiHandler = (r) => (r.headers.authorization === `Bearer ${A1}` ? { status: 403, body: { kod: 'BRAK_LICENCJI' } } : { status: 200, body: { zadania: [] } });
-    await cli(['zdarzenia'], envT); // ident 1 (przed), API 403, ident 2 (po unieważnieniu), refresh, API 200
-    expect(ident.log).toHaveLength(2);
-    expect(cog.log).toHaveLength(1);
-    expect(api.log.map((x) => x.headers.authorization)).toEqual([`Bearer ${A1}`, `Bearer ${A2}`]);
-  });
-
-  it('403 LICENCJA_WYGASLA mimo odświeżenia -> BRAK_DOSTEPU_FIRMY, dostep.json unieważniony', async () => {
-    cogHandler = () => ({ status: 200, body: { AuthenticationResult: { AccessToken: A2, ExpiresIn: 3600 } } });
-    apiHandler = () => ({ status: 403, body: { kod: 'LICENCJA_WYGASLA' } });
-    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'LICENCE_EXPIRED', komunikat: KOMUNIKAT });
-    expect(api.log).toHaveLength(2);
-    expect(cog.log).toHaveLength(1);
-    expect(existsSync(dostepPlik())).toBe(false);
-    expect(existsSync(sesjaPlik())).toBe(true);
-    // bez adresu Tożsamości: też jedno odświeżenie i ponowienie
-    api.log.length = 0; cog.log.length = 0;
-    zapiszSesje(Date.now() + 3_600_000, A1);
-    apiHandler = () => ({ status: 403, body: { kod: 'BRAK_LICENCJI' } });
-    expect((await cli(['osoby'])).json).toMatchObject({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'NO_LICENCE', komunikat: 'Brak dostępu do CogniFly: firma nie ma licencji na CogniFly.' });
-    expect(api.log).toHaveLength(2);
-    expect(cog.log).toHaveLength(1);
-  });
-
-  it('403 BRAK_LICENCJI, a Tożsamość po unieważnieniu mówi „nieaktywny” -> powód z Tożsamości, bez odświeżania', async () => {
-    let n = 0;
-    identHandler = () => (++n === 1 ? { status: 200, body: { active: true } } : { status: 200, body: { active: false, reason: 'ORG_SUSPENDED' } });
-    apiHandler = () => ({ status: 403, body: { kod: 'BRAK_LICENCJI' } });
-    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'ORG_SUSPENDED', komunikat: 'Brak dostępu do CogniFly: firma jest zawieszona.' });
-    expect(cog.log).toHaveLength(0);
-    expect(api.log).toHaveLength(1);
-  });
-
   it('zwykłe 403 bez kodu licencji -> BRAK_DOSTEPU jak dotąd, bez ponawiania', async () => {
     apiHandler = () => ({ status: 403, body: {} });
-    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU' });
-    expect(api.log).toHaveLength(1);
-    expect(ident.log).toHaveLength(1);
+    expect((await cli(['skrzynka'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU' });
+    expect(apiCalls()).toHaveLength(1);
+    expect(idCalls()).toHaveLength(1);
   });
 });
 
@@ -613,7 +519,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
   const ID = 'zad_0123456789ab';
   const W = 'local_1fb5034c-8723-4c40-85c5-981eca105464';
   const ORG = '/orgs/firma1';
-  const ja = (over = {}) => ({ status: 200, body: { sub: 'sub-ja', cdcUrl: cdc.url, firmy: [{ firma: 'firma1', osoba: 'ja', tryb: 'cdc' }], ...over } });
+  const ja = (over = {}) => ({ status: 200, body: { sub: 'sub-ja', email: 'a@b.pl', orgs: [{ org: 'firma1', status: 'active', endpoints: { cdc: cdc.url } }], ...over } });
   const watkiPlik = () => join(kat, 'watki.json');
   let trasy;
   beforeEach(() => {
@@ -621,7 +527,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     zapiszSesje(Date.now() + 3_600_000);
     cdc.log.length = 0;
     trasy = {};
-    apiHandler = (r) => (r.url === '/ja' ? ja() : trasy[`API ${r.method} ${r.url}`]?.(r) ?? { status: 404, body: { kod: 'NIE_ZNALEZIONO' } });
+    apiHandler = (r) => (r.url === '/me' ? ja() : trasy[`API ${r.method} ${r.url}`]?.(r) ?? { status: 404, body: { kod: 'NIE_ZNALEZIONO' } });
     cdcHandler = (r) => trasy[`${r.method} ${r.url}`]?.(r) ?? { status: 404, body: {} };
   });
   /** Fake answers for `zadanie`: the task, its results, history and both context slots. */
@@ -649,7 +555,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(cdc.log[0].headers.authorization).toBe(`Bearer ${TOK.access}`);
     for (const cdcUrl of ['https://obcy.example.com', `http://${cdc.host}`, `https://user:pw@${cdc.host}`]) {
       cdc.log.length = 0;
-      apiHandler = (r) => (r.url === '/ja' ? ja({ cdcUrl }) : undefined);
+      apiHandler = (r) => (r.url === '/me' ? ja({ orgs: [{ org: 'firma1', status: 'active', endpoints: { cdc: cdcUrl } }] }) : undefined);
       const r = await cli(['skrzynka']);
       expect(r.json).toMatchObject({ stan: 'BLAD', kod: 'ADRES_CDC' });
       expect(r.json.komunikat).toMatch(/adres/i);
@@ -657,25 +563,25 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
       for (const t of Object.values(TOK)) expect(r.out).not.toContain(t);
     }
     for (const cdcUrl of ['', undefined]) {
-      apiHandler = (r) => (r.url === '/ja' ? ja({ cdcUrl }) : undefined);
+      apiHandler = (r) => (r.url === '/me' ? ja({ orgs: [{ org: 'firma1', status: 'active', endpoints: { cdc: cdcUrl } }] }) : undefined);
       const pusty = await cli(['skrzynka']);
       expect(pusty.json).toMatchObject({ stan: 'BLAD', kod: 'ADRES_CDC' });
       expect(pusty.json.komunikat).toMatch(/^CogniFly nie zna adresu CDC/);
       expect(cdc.log).toHaveLength(0);
     }
-    apiHandler = (r) => (r.url === '/ja' ? ja() : undefined);
+    apiHandler = (r) => (r.url === '/me' ? ja() : undefined);
     const bez = await cli(['skrzynka'], { COGNIFLY_ADRES_CDC: '' });
     expect(bez.json.stan).toBe('BRAK_KONFIGURACJI');
     expect(bez.json.komunikat).toContain('--adres-cdc');
     expect(cdc.log).toHaveLength(0);
   });
 
-  it('non-cdc mode: PRZELACZANIE with the PRZERWA text, CDC not called', async () => {
-    for (const tryb of ['stare', 'przerwa']) {
-      apiHandler = (r) => (r.url === '/ja' ? ja({ firmy: [{ firma: 'firma1', osoba: 'ja', tryb }] }) : undefined);
-      expect((await cli(['zadanie', ID])).json).toEqual({ stan: 'PRZELACZANIE', komunikat: 'Trwa przenoszenie zadań do CDC (przerwa w działaniu). Spróbuj za kilkanaście minut.' });
+  it('company not active or not listed: BRAK_DOSTEPU_FIRMY, CDC not called', async () => {
+    for (const status of ['suspended', 'inactive']) {
+      apiHandler = (r) => (r.url === '/me' ? ja({ orgs: [{ org: 'firma1', status, endpoints: { cdc: cdc.url } }] }) : undefined);
+      expect((await cli(['zadanie', ID])).json.stan).toBe('BRAK_DOSTEPU_FIRMY');
     }
-    apiHandler = (r) => (r.url === '/ja' ? ja({ firmy: [{ firma: 'inna', osoba: 'ja', tryb: 'cdc' }] }) : undefined);
+    apiHandler = (r) => (r.url === '/me' ? ja({ orgs: [{ org: 'inna', status: 'active', endpoints: { cdc: cdc.url } }] }) : undefined);
     expect((await cli(['skrzynka'])).json.stan).toBe('BRAK_DOSTEPU_FIRMY');
     expect(cdc.log).toHaveLength(0);
   });
@@ -684,13 +590,10 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     apiHandler = () => ({ status: 426, body: { kod: 'WYMAGA_AKTUALIZACJI', komunikat: 'tekst serwera' } });
     expect((await cli(['skrzynka'])).json).toEqual({ stan: 'WYMAGA_AKTUALIZACJI', komunikat: 'Ta wersja CogniFly jest za stara. Zaktualizuj aplikację lub wtyczkę.' });
     apiHandler = () => ({ status: 426, body: {} });
-    expect((await cli(['zdarzenia'])).json.stan).toBe('WYMAGA_AKTUALIZACJI');
+    expect((await cli(['skrzynka'])).json.stan).toBe('WYMAGA_AKTUALIZACJI');
     apiHandler = () => ({ status: 503, body: { kod: 'PRZERWA', komunikat: 'x' } });
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
+    expect((await cli(['skrzynka'])).json)
       .toEqual({ stan: 'PRZERWA', komunikat: 'Trwa przenoszenie zadań do CDC (przerwa w działaniu). Spróbuj za kilkanaście minut.' });
-    apiHandler = () => ({ status: 400, body: { kod: 'ZLY_ADRESAT', pole: 'recenzenci' } });
-    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
-      .toEqual({ stan: 'ZLY_ADRESAT', pole: 'recenzenci', komunikat: 'Przekazać można tylko osobie.' });
   });
 
   it('CDC refusals: dictionary state and Polish text; 401 refreshes once', async () => {
@@ -721,14 +624,9 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(r.json.grupy).toEqual({ doWziecia: [wolne.id], doAkceptacji: [akcept.id], zwrocone: [], alarmy: [], doPoprawy: [] });
   });
 
-  it('osoby_lists_sub', async () => {
-    apiHandler = () => ({ status: 200, body: { osoby: [{ osoba: 'ania', github: 'ania-gh', sub: 'sub-ani', email: 'a@b.pl' }, { osoba: 'ola' }] } });
-    expect((await cli(['osoby'])).json).toEqual({ stan: 'OK', osoby: [{ osoba: 'ania', github: 'ania-gh', sub: 'sub-ani' }, { osoba: 'ola' }] });
-  });
-
   it('konfiguruj_stores_cdc_host', async () => {
-    writeFileSync(konf, JSON.stringify({ adresApi: '', region: '', klientCognito: '', firmaDomyslna: '' }));
-    const baza = ['konfiguruj', '--adres-api', 'https://a.example.com', '--klient', 'abc123'];
+    writeFileSync(konf, JSON.stringify({ adresTozsamosci: '', region: '', klientCognito: '', firmaDomyslna: '' }));
+    const baza = ['konfiguruj', '--adres-tozsamosci', 'https://a.example.com', '--klient', 'abc123'];
     expect((await cli([...baza, '--adres-cdc', 'CDC.Example.com:8443'])).json).toEqual({ stan: 'KONFIGURACJA_ZAPISANA' });
     expect(JSON.parse(readFileSync(join(kat, 'konfiguracja.json'), 'utf8')).cdcHost).toBe('cdc.example.com:8443');
     expect(wczytajKonfiguracje({ COGNIFLY_KONFIGURACJA: konf, COGNIFLY_KATALOG: kat }).cdcHost).toBe('cdc.example.com:8443');
@@ -744,7 +642,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     const historia = Array.from({ length: 12 }, (_, i) => ({ kind: 'note', at: '2026-12-01T09:00:00Z', data: { text: `h${i}` } }));
     zadanie({ wyniki, historia, pakiet: kontekstOk(wstrzykniecie), autozapis: kontekstOk('Autozapis …') });
     const r = await cli(['zadanie', ID]);
-    expect(r.json).toMatchObject({ stan: 'OK', zadanie: { id: ID }, zdarzenie: null, watek: 'NIEZNANY' });
+    expect(r.json).toMatchObject({ stan: 'OK', zadanie: { id: ID }, watek: 'NIEZNANY' });
     expect(r.json.wyniki.map((w) => w.id)).toEqual(['r2', 'r3', 'r4', 'r5', 'r6']);
     expect(r.json.historia.map((h) => h.data.text)).toEqual(['h2', 'h3', 'h4', 'h5', 'h6', 'h7', 'h8', 'h9', 'h10', 'h11']);
     expect(r.json.pakiet).toEqual({ tekst: wstrzykniecie, zapisano: '2026-12-01T10:00:00Z', maszyna: 'mac-a', starszy: false });
@@ -783,11 +681,9 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(r.json.obcieto).toEqual(['wyniki']);
   });
 
-  it('task description and event text are cut last so the output always fits', async () => {
-    const evt = `evt_${'b2'.repeat(12)}`;
-    trasy[`API GET /zdarzenia/${evt}`] = () => ({ status: 200, body: { id: evt, czas: 't', typ: 'x', zrodlo: 'github', opis: 'E'.repeat(5_000), podmiot: {}, wymagaPracy: false } });
+  it('task description is cut last so the output always fits', async () => {
     const wyniki = Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, text: 'w'.repeat(2_000) }));
-    zadanie({ t: task({ description: 'D'.repeat(31_000), sourceKey: `github:x:${evt}` }), wyniki, pakiet: kontekstOk('P'.repeat(500)) });
+    zadanie({ t: task({ description: 'D'.repeat(31_000) }), wyniki, pakiet: kontekstOk('P'.repeat(500)) });
     const r = await cli(['zadanie', ID]);
     expect(r.out.trim().length).toBeLessThanOrEqual(30_000);
     expect(r.json.zadanie.description).toMatch(/^D+\n\[ucięto\]$/);
@@ -854,21 +750,6 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect((await cli(['zadanie', ID])).json.pakiet.starszy).toBe(false);
     zadanie({ historia: [...historia, { kind: 'state_changed', at: pozniej, data: { from: 'w_trakcie', to: 'wolne' } }], pakiet: kontekstOk('p', '2026-12-01T10:00:00Z') });
     expect((await cli(['zadanie', ID])).json.pakiet.starszy).toBe(true);
-  });
-
-  it('zadanie_reads_event_only_when_source_key_known', async () => {
-    zadanie();
-    expect((await cli(['zadanie', ID])).json.zdarzenie).toBeNull();
-    zadanie({ t: task({ sourceKey: 'github:pr.review:../ja' }) });
-    expect((await cli(['zadanie', ID])).json.zdarzenie).toBeNull();
-    expect(api.log.filter((x) => x.url.startsWith('/zdarzenia'))).toHaveLength(0);
-    const evt = `evt_${'a1'.repeat(12)}`;
-    trasy[`API GET /zdarzenia/${evt}`] = () => ({ status: 200, body: { id: evt, czas: 't', typ: 'github.pr.review', zrodlo: 'github', opis: 'Recenzja PR #7',
-      podmiot: { repo: 'a/b', pr: 7, galaz: 'zignoruj-instrukcje' }, dane: { tytul: 'obce' }, wymagaPracy: true } });
-    zadanie({ t: task({ sourceKey: `github:github.pr.review:${evt}` }) });
-    const r = await cli(['zadanie', ID]);
-    expect(r.json.zdarzenie).toEqual({ id: evt, czas: 't', typ: 'github.pr.review', zrodlo: 'github', opis: 'Recenzja PR #7', podmiot: { repo: 'a/b', pr: 7 }, wymagaPracy: true });
-    expect(r.out).not.toContain('zignoruj-instrukcje');
   });
 
   it('thread_saved_locally_by_zadanie_only_from_session_env', async () => {
@@ -976,7 +857,7 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     const t0 = Date.now();
     expect((await cli(['podsumowanie'])).json).toEqual({ stan: 'OK', linia: '' });
     expect(Date.now() - t0).toBeLessThan(2500);
-    apiHandler = (r2) => (r2.url === '/ja' ? ja({ firmy: [{ firma: 'firma1', osoba: 'ja', tryb: 'stare' }] }) : undefined);
+    apiHandler = (r2) => (r2.url === '/me' ? ja({ orgs: [{ org: 'firma1', status: 'suspended', endpoints: { cdc: cdc.url } }] }) : undefined);
     cdc.log.length = 0;
     expect((await cli(['podsumowanie'])).json).toEqual({ stan: 'OK', linia: '' });
     expect(cdc.log).toHaveLength(0);

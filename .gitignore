@@ -1,7 +1,6 @@
 node_modules/
 .env
 *.log
-cdk.out/
 .DS_Store
 .superpowers/
 aplikacja/dist

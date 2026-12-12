@@ -1,11 +1,11 @@
-// The installed plugin has no node_modules: the MCP server and the CLI
+// The installed plugin has no node_modules: the CLI and the hook
 // run from committed esbuild bundles, which must match the sources.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLI_OUTPUT, HOOK_OUTPUT, PLIK_WYJSCIOWY, buildCli, buildHook, zbuduj } from '../mcp/zbuduj.mjs';
+import { CLI_OUTPUT, HOOK_OUTPUT, buildCli, buildHook } from '../zbuduj.mjs';
 import { moduleSpecifiers } from './helpers/fakes.mjs';
 
 let tmp;
@@ -13,12 +13,10 @@ beforeAll(() => { tmp = mkdtempSync(join(tmpdir(), 'cog-bundle-')); });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('pakiety esbuild', () => {
-  it('bundle_is_up_to_date (MCP, CLI and autosave hook rebuilt to a temp path equal the committed files)', async () => {
-    const mcp = await zbuduj(join(tmp, 'zadania.mjs'));
+  it('bundle_is_up_to_date (CLI and autosave hook rebuilt to a temp path equal the committed files)', async () => {
     const cli = await buildCli(join(tmp, 'cognifly.mjs'));
     const hook = await buildHook(join(tmp, 'autozapis.mjs'));
     const hint = 'Pakiet nieaktualny: npm run build -w wtyczka';
-    expect(readFileSync(mcp, 'utf8') === readFileSync(PLIK_WYJSCIOWY, 'utf8'), hint).toBe(true);
     expect(readFileSync(cli, 'utf8') === readFileSync(CLI_OUTPUT, 'utf8'), hint).toBe(true);
     expect(readFileSync(hook, 'utf8') === readFileSync(HOOK_OUTPUT, 'utf8'), hint).toBe(true);
   }, 30_000);

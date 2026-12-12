@@ -1,1 +1,1 @@
-export default ['wspolne', 'serwer', 'infra', 'wtyczka', 'aplikacja'];
+export default ['wspolne', 'wtyczka', 'aplikacja'];

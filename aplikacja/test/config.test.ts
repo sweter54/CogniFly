@@ -5,7 +5,6 @@ import { memoryStore } from '../src/logic/storage.js';
 describe('config', () => {
   it('defaults to the entry points of the build and knows no company or file server', () => {
     expect(loadConfig(memoryStore())).toEqual({
-      apiUrl: 'https://td5k44easl.execute-api.eu-central-1.amazonaws.com',
       clientId: '130crcifqe1l4uggfap3p7kiml',
       region: 'eu-central-1',
       company: '',
@@ -46,15 +45,14 @@ describe('config', () => {
   });
 
   it('trims values and strips trailing slashes', () => {
-    const r = validateConfig({ ...DEFAULT_CONFIG, apiUrl: ' https://a.example.com/// ', company: ' pilot ' });
-    expect(r).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, apiUrl: 'https://a.example.com', company: 'pilot' } });
+    const r = validateConfig({ ...DEFAULT_CONFIG, identityUrl: ' https://a.example.com/// ', company: ' pilot ' });
+    expect(r).toEqual({ ok: true, config: { ...DEFAULT_CONFIG, identityUrl: 'https://a.example.com', company: 'pilot' } });
   });
 
   it.each([
-    ['apiUrl', 'http://insecure.example.com'],
-    ['apiUrl', 'https://user:pw@a.example.com'],
-    ['apiUrl', 'https://a.example.com/?q=1'],
-    ['identityUrl', 'http://id.example.com'],
+    ['identityUrl', 'http://insecure.example.com'],
+    ['identityUrl', 'https://user:pw@a.example.com'],
+    ['identityUrl', 'https://a.example.com/?q=1'],
     ['clientId', 'abc-def'],
     ['region', 'Frankfurt'],
     ['company', 'Pilot!'],

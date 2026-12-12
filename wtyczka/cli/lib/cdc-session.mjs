@@ -1,5 +1,5 @@
-// CDC client for one company: `GET /ja` of the CogniFly API gives the
-// person's `sub`, the CDC address and the company's mode; the person's
+// CDC client for one company: `GET /me` of Platforma Identity gives the
+// person's `sub`, their companies and the CDC address of each; the person's
 // token goes only to `https` on the configured `cdcHost` (wspolne/cdc).
 // Errors leave as `Stan` with the shared Polish texts (`komunikat`).
 import { cdcClient, CdcError, refusalOf } from '@cognifly/wspolne/cdc';
@@ -7,13 +7,13 @@ import { ERROR_CODES, komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { Stan } from './sesja.mjs';
 
 /** Text when `cdcHost` is not configured. */
-const NO_CDC_HOST = 'Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-api … --klient … --adres-cdc <host>.';
+const NO_CDC_HOST = 'Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-tozsamosci … --klient … --adres-cdc <host>.';
 
-/** Text when `/ja` gives no CDC address at all (server not configured). */
-const NO_CDC_URL = 'CogniFly nie zna adresu CDC (serwer go nie podał); nic nie wysłano. Spróbuj później albo daj znać prowadzącemu.';
+/** Text when `/me` gives no CDC address for the company. */
+const NO_CDC_URL = 'CogniFly nie zna adresu CDC (Platforma go nie podała); nic nie wysłano. Spróbuj później albo daj znać prowadzącemu.';
 
-/** Text when `/ja` points to a host other than the configured one. */
-const FOREIGN_HOST = 'Adres CDC podany przez serwer nie zgadza się z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wysłano.';
+/** Text when `/me` points to a host other than the configured one. */
+const FOREIGN_HOST = 'Adres CDC podany przez Platformę nie zgadza się z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wysłano.';
 
 /**
  * Builds the CLI state of a dictionary refusal.
@@ -31,7 +31,7 @@ export function refusalState(refusal) {
 }
 
 /**
- * Maps a failed CogniFly API answer to a CLI state.
+ * Maps a failed Identity answer to a CLI state.
  *
  * Call: `apiFailure(r)` after the status-specific checks.
  * Expects: `{status, json}` of `zSesja`.
@@ -69,17 +69,17 @@ export function asStan(e) {
 }
 
 /**
- * Picks the company of the command from the `/ja` list.
+ * Picks the company of the command from the `/me` list.
  *
- * Call: `pickCompany(me.firmy, 'pilot')`.
- * Expects: the `firmy` array (any value) and the chosen company
+ * Call: `pickCompany(me.orgs, 'pilot')`.
+ * Expects: the `orgs` array (any value) and the chosen company
  * ('' = none chosen).
  * Output: the matching entry; without a choice the only entry;
  * otherwise undefined.
  */
-function pickCompany(firmy, chosen) {
-  const list = Array.isArray(firmy) ? firmy.filter((f) => f && typeof f.firma === 'string') : [];
-  if (chosen) return list.find((f) => f.firma === chosen);
+function pickCompany(orgs, chosen) {
+  const list = Array.isArray(orgs) ? orgs.filter((f) => f && typeof f.org === 'string') : [];
+  if (chosen) return list.find((f) => f.org === chosen);
   return list.length === 1 ? list[0] : undefined;
 }
 
@@ -116,33 +116,31 @@ function tokenSource(deps) {
  * Opens the CDC client of the command's company.
  *
  * Call: `const { client, sub, firma } = await openCdc(deps, { timeoutMs })`.
- * Expects: `deps` from `sessionDeps(ctx)` (`api`, `session`,
+ * Expects: `deps` from `sessionDeps(ctx)` (`api` = Identity, `session`,
  * `refresh`, `company`, `cdcHost`, optional `fetchFn`).
  * Output: the client (each call throws `CdcError`; wrap with
  * `asStan`), the person's `sub` and the company.
  * Throws: `Stan` — `WYMAGA_AKTUALIZACJI`/`PRZERWA` (with `komunikat`)
  * from the API, `BRAK_DOSTEPU` (403), `BRAK_DOSTEPU_FIRMY` (company
- * not in `/ja`), `PRZELACZANIE` (mode other than `cdc`, CDC not
- * called), `BRAK_KONFIGURACJI` (no `cdcHost`), `BLAD`/`ADRES_CDC`
- * with its own text when `/ja` gives no CDC address, session errors.
+ * not in `/me` or not `active`), `BRAK_KONFIGURACJI` (no `cdcHost`), `BLAD`/`ADRES_CDC`
+ * with its own text when `/me` gives no CDC address, session errors.
  */
 export async function openCdc(deps, { timeoutMs } = {}) {
-  const r = await deps.api('GET', '/ja');
+  const r = await deps.api('GET', '/me');
   if (r.status === 403) throw new Stan('BRAK_DOSTEPU');
   if (r.status !== 200) {
     const { stan, ...dane } = apiFailure(r);
     throw new Stan(stan, dane);
   }
-  const entry = pickCompany(r.json?.firmy, deps.company);
-  if (!entry) throw new Stan('BRAK_DOSTEPU_FIRMY', { komunikat: komunikat({ kod: 'BRAK_DOSTEPU_FIRMY' }) });
-  if (entry.tryb !== 'cdc') throw new Stan('PRZELACZANIE', { komunikat: komunikat({ kod: 'PRZERWA' }) });
+  const entry = pickCompany(r.json?.orgs, deps.company);
+  if (!entry || entry.status !== 'active') throw new Stan('BRAK_DOSTEPU_FIRMY', { komunikat: komunikat({ kod: 'BRAK_DOSTEPU_FIRMY' }) });
   if (!deps.cdcHost) throw new Stan('BRAK_KONFIGURACJI', { komunikat: NO_CDC_HOST });
-  const cdcUrl = typeof r.json.cdcUrl === 'string' ? r.json.cdcUrl.trim() : '';
+  const cdcUrl = typeof entry.endpoints?.cdc === 'string' ? entry.endpoints.cdc.trim() : '';
   if (!cdcUrl) throw new Stan('BLAD', { kod: 'ADRES_CDC', komunikat: NO_CDC_URL });
   const { token, fetchFn } = tokenSource(deps);
   const client = cdcClient({
-    cdcUrl, allowedHost: deps.cdcHost, token, org: entry.firma, fetchFn,
+    cdcUrl, allowedHost: deps.cdcHost, token, org: entry.org, fetchFn,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
-  return { client, sub: typeof r.json.sub === 'string' ? r.json.sub : '', firma: entry.firma };
+  return { client, sub: typeof r.json.sub === 'string' ? r.json.sub : '', firma: entry.org };
 }
