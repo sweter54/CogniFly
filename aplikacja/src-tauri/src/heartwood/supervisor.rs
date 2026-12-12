@@ -225,14 +225,17 @@ impl Supervisor {
     /// Call: `sup.stop(Phase::Disabled).await` on logout or when a
     /// start finds the integration disabled or not installed.
     /// Expects: the phase to report afterwards.
-    /// Output: none; the child is killed and the task has ended
-    /// (or `STOP_WAIT` passed). The root stays known.
+    /// Output: none; the child is stopped and the task has ended
+    /// (or `STOP_WAIT` passed). The root is forgotten, so
+    /// `socket()` is `None` and no call reaches a daemon of the
+    /// folder left behind.
     pub async fn stop(&self, phase: Phase) {
         if let Some(old) = self.current.lock().await.take() {
             halt(old).await;
         }
         update(&self.status, |s| {
             s.state = phase;
+            s.root.clear();
             s.restarts = 0;
             s.last_error = None;
         });
@@ -262,12 +265,29 @@ impl Supervisor {
 /// Call: `halt(running).await`.
 /// Expects: a running supervisor.
 /// Output: none; waits at most `STOP_WAIT`, then aborts the task
-/// (its child, if any, is killed on drop).
+/// (its child, if any, is killed on drop) and settles the record
+/// the task could not clear (see `halt_within`).
 async fn halt(running: Running) {
+    halt_within(running, STOP_WAIT).await;
+}
+
+/// `halt` with a chosen wait.
+///
+/// Call: `halt_within(running, wait).await`.
+/// Expects: a running supervisor and the longest wait for its task.
+/// Output: none; when the task does not end in time it is aborted
+/// and the PID record of its launch is settled: a daemon of ours
+/// still named there is terminated, then the record is removed
+/// (otherwise a stale `heartwood.pid` would stay).
+async fn halt_within(running: Running, wait: Duration) {
+    let config = running.launch.config.clone();
     let _ = running.stop.send(());
     let mut task = running.task;
-    if tokio::time::timeout(STOP_WAIT, &mut task).await.is_err() {
+    if tokio::time::timeout(wait, &mut task).await.is_err() {
         task.abort();
+        if config.text.is_some() {
+            orphan::reap(&config.path, ORPHAN_WAIT).await;
+        }
     }
 }
 
@@ -1178,6 +1198,42 @@ mod process_tests {
         assert_eq!(sup.info().state, Phase::Starting);
         assert!(wait_until(Duration::from_secs(3), || runs() > before).await);
         sup.stop(Phase::Disabled).await;
+    }
+
+    #[tokio::test]
+    async fn stop_forgets_the_root_so_no_call_reaches_the_old_socket() {
+        let dir = temp_dir();
+        let sup = Supervisor::default();
+        sup.start(launch(&dir, script(&dir, "exec sleep 30"))).await.unwrap();
+        assert_eq!(sup.socket(), Some(socket_path(&dir)));
+        sup.stop(Phase::Disabled).await;
+        assert_eq!(sup.socket(), None);
+        assert_eq!(sup.info().root, "");
+    }
+
+    #[tokio::test]
+    async fn aborted_stop_does_not_leave_a_stale_record() {
+        let dir = temp_dir();
+        let cfg = dir.join("hw.toml");
+        let pid_file = dir.join("pid");
+        let body = format!("echo $$ > '{}'\nexec sleep 30", pid_file.display());
+        let l = own_launch(&dir, script(&dir, &body), "t");
+        let sup = Supervisor::default();
+        sup.start(l).await.unwrap();
+        assert!(wait_until(Duration::from_secs(5), || {
+            pid_file.exists() && orphan::load(&cfg).is_some()
+        })
+        .await);
+        let running = sup.current.lock().await.take().unwrap();
+        // No time to finish: the task is aborted mid-stop.
+        halt_within(running, Duration::ZERO).await;
+        assert!(orphan::load(&cfg).is_none(), "stale record after abort");
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)).await);
     }
 
     #[tokio::test]
