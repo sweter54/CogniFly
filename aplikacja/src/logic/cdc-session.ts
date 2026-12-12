@@ -53,17 +53,19 @@ export interface AccessOptions {
  * with the person's `sub`.
  */
 export function taskAccess(me: Me, org: string, opts: AccessOptions): TaskAccess {
-  const mode = me.companies.find((m) => m.firma === org)?.tryb ?? 'stare';
+  const member = me.companies.find((m) => m.firma === org);
+  const mode = member?.tryb ?? 'stare';
+  const cdcUrl = member?.cdcUrl ?? '';
   if (mode !== 'cdc') return { kind: 'switching', mode, note: switchingNote(mode) };
   if (!opts.cdcHost) return { kind: 'refused', note: 'Ta wersja aplikacji nie zna adresu CDC. Zaktualizuj aplikację.' };
-  if (!me.cdcUrl.trim()) {
+  if (!cdcUrl.trim()) {
     return { kind: 'refused', note: 'CogniFly nie zna adresu CDC (serwer go nie podał). Spróbuj później albo daj znać prowadzącemu.' };
   }
-  if (!isAllowed(me.cdcUrl, opts.cdcHost)) {
+  if (!isAllowed(cdcUrl, opts.cdcHost)) {
     return { kind: 'refused', note: 'Adres CDC z serwera nie zgadza się z adresem w aplikacji. Zaktualizuj aplikację.' };
   }
   const { token, fetchFn } = cdcTransport(opts.session, opts.fetchFn);
-  const client = cdcClient({ cdcUrl: me.cdcUrl, allowedHost: opts.cdcHost, token, org, fetchFn, timeoutMs: opts.timeoutMs });
+  const client = cdcClient({ cdcUrl, allowedHost: opts.cdcHost, token, org, fetchFn, timeoutMs: opts.timeoutMs });
   return { kind: 'cdc', client, sub: me.sub, org };
 }
 
