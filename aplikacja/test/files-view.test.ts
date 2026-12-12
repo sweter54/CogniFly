@@ -1,7 +1,7 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
-  adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
+  adoptErrorText, attachCommand, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
   splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
@@ -24,10 +24,15 @@ describe('filesViewModel', () => {
 
   it.each([
     ['not_installed', hwMessage('NOT_INSTALLED')],
-    ['no_service', hwMessage('NO_SERVICE')],
+    ['no_service', `${hwMessage('NO_SERVICE')} Jeśli folder już istnieje, przyłącz go: heartwood attach "/Users/a/Heartwood/pilot" --org pilot`],
     ['no_folder', `${hwMessage('NO_FOLDER')} Utwórz go poleceniem: heartwood init --org pilot`],
   ] as const)('tells what to install or run for %s', (state, text) => {
     expect(filesViewModel(filesView(info(state), null)).banner).toBe(text);
+  });
+
+  it('attachCommand quotes the folder for a shell', () => {
+    expect(attachCommand('/Users/a/Heartwood/pilot', 'pilot')).toBe('heartwood attach "/Users/a/Heartwood/pilot" --org pilot');
+    expect(attachCommand('/a/"b"/$c', 'x')).toBe('heartwood attach "/a/\\"b\\"/\\$c" --org x');
   });
 
   it('the service hints name the commands', () => {

@@ -182,7 +182,7 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 const MESSAGES: Readonly<Record<string, string>> = {
   NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install',
-  NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install (po zmianie folderów: heartwood service restart)',
+  NO_SERVICE: 'Usługa Heartwood nie działa albo nie obsługuje folderu tej firmy. Zainstaluj ją poleceniem: heartwood service install.',
   NO_FOLDER: 'Ta firma nie ma jeszcze folderu plików.',
   TIMEOUT: 'Heartwood nie odpowiada.',
   BAD_STATUS: 'Nieczytelna odpowiedź Heartwood.',

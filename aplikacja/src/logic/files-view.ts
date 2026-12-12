@@ -214,6 +214,18 @@ export function syncSummary(m: FilesModel): SyncSummary {
 }
 
 /**
+ * Command that attaches an existing folder to the Heartwood service.
+ *
+ * Call: `attachCommand('/Users/m/Heartwood/pilot', 'pilot')`.
+ * Expects: the company folder and the company id.
+ * Output: `heartwood attach "<folder>" --org <company>`; `"` and `\` in
+ * the folder are escaped so the line pastes safely into a shell.
+ */
+export function attachCommand(folder: string, company: string): string {
+  return `heartwood attach "${folder.replace(/[\\"$`]/g, '\\$&')}" --org ${company}`;
+}
+
+/**
  * Banner text for the service state and connection.
  *
  * Call: `bannerText(info, hasStatus, connected, paused, statusError?)`.
@@ -228,7 +240,9 @@ export function syncSummary(m: FilesModel): SyncSummary {
 function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null, statusError?: string): string | null {
   if (info.root === '') return null;
   const code = STATE_CODES[info.state];
-  if (code) return info.state === 'no_folder' ? `${hwMessage(code)} Utwórz go poleceniem: heartwood init --org ${info.company}` : hwMessage(code);
+  if (code === 'NO_FOLDER') return `${hwMessage(code)} Utwórz go poleceniem: heartwood init --org ${info.company}`;
+  if (code === 'NO_SERVICE') return `${hwMessage(code)} Jeśli folder już istnieje, przyłącz go: ${attachCommand(info.root, info.company)}`;
+  if (code) return hwMessage(code);
   if (!hasStatus) return hwMessage(statusError ?? 'TIMEOUT');
   if (paused !== null) return `Synchronizacja wstrzymana: ${reasonText(paused)}`;
   return connected ? null : OFFLINE;
