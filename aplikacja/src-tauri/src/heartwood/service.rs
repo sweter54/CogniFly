@@ -77,15 +77,20 @@ pub fn socket_path(folder: &Path) -> PathBuf {
 ///
 /// Call: `binary_candidates(Some(&home))`.
 /// Expects: the home directory when known.
-/// Output: `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin` and
-/// `<home>/.local/bin`, each with the binary name, in this order.
+/// Output: `/usr/local/bin` (where the official macOS package puts it),
+/// `/opt/homebrew/bin`, `/usr/bin`, then `<home>/.local/bin` and
+/// `<home>/.cargo/bin` (a `cargo install`), each with the binary name,
+/// in this order.
 pub fn binary_candidates(home: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> =
         ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
             .iter()
             .map(PathBuf::from)
             .collect();
-    dirs.extend(home.map(|h| h.join(".local").join("bin")));
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".cargo").join("bin"));
+    }
     dirs.into_iter().map(|d| d.join(BIN_NAME)).collect()
 }
 
@@ -196,6 +201,7 @@ mod tests {
         let c = binary_candidates(Some(Path::new("/Users/m")));
         assert_eq!(c[0], PathBuf::from("/usr/local/bin/heartwood"));
         assert!(c.contains(&PathBuf::from("/Users/m/.local/bin/heartwood")));
+        assert!(c.contains(&PathBuf::from("/Users/m/.cargo/bin/heartwood")));
         assert_eq!(binary_candidates(None).len(), 3);
     }
 
