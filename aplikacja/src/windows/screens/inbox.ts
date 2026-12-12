@@ -4,8 +4,8 @@
 import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
-import { isFinished, STATE_BADGES, taskMeta } from '../../logic/inbox-view.js';
-import { peopleCache } from '../../logic/people-cache.js';
+import { isFinished, STATE_BADGES, taskMark, taskMeta } from '../../logic/inbox-view.js';
+import { peopleCache, personLabel } from '../../logic/people-cache.js';
 import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
@@ -54,6 +54,8 @@ export function mountInbox(call: Call): InboxScreen {
   let section: SectionId = 'moje';
   let selectedId: string | null = null;
   let lostId: string | null = null;
+  /** `updatedAt` of the view whose status line was shown last. */
+  let shownUpdate: string | null = null;
   let focus: { id: string; until: number } | null = null;
   /** Tasks whose long description the person opened (kept across redraws). */
   const openDescriptions = new Set<string>();
@@ -75,7 +77,7 @@ export function mountInbox(call: Call): InboxScreen {
    * Name of a person known by `sub` (the `sub` until names load).
    * Call: `nameOf(sub)`. Output: the name.
    */
-  const nameOf = peopleOf.nameOf;
+  const nameOf = (sub: string): string => personLabel(sub, { sub: view?.sub ?? null, name: view?.osoba ?? null }, peopleOf.nameOf);
 
   /**
    * Runs an action and shows its outcome.
@@ -230,7 +232,7 @@ export function mountInbox(call: Call): InboxScreen {
     const session = el('span', hasThread ? '● Claude' : '○ brak sesji', 'session');
     session.dataset.has = String(hasThread);
     const line = el('span', '', 'line');
-    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session);
+    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task), 'mark'));
     main.append(el('span', task.title, 'title'), line);
     main.addEventListener('click', () => {
       selectedId = task.id;
@@ -342,7 +344,10 @@ export function mountInbox(call: Call): InboxScreen {
       ? 'Brak alarmów w zadaniach, w których bierzesz udział. Alarmy wolnych zadań widać na ich liście w „Nowe”.'
       : 'Brak zadań w tej sekcji.';
     renderDetail(next, visible);
-    setStatus(statusText(next), next.offline ? 'error' : 'info');
+    const text = statusText(next);
+    // The routine "Zaktualizowano …" is shown once per fetch (not on every redraw by a click) and fades by itself.
+    if (next.offline || text === '' || next.updatedAt !== shownUpdate || !text.startsWith('Zaktualizowano')) setStatus(text, next.offline ? 'error' : 'info');
+    shownUpdate = next.updatedAt;
     flash.apply();
   }
 

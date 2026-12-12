@@ -1,6 +1,6 @@
 import type { Person } from '@cognifly/wspolne/api';
 import { describe, expect, it, vi } from 'vitest';
-import { peopleCache } from '../src/logic/people-cache.js';
+import { peopleCache, personLabel } from '../src/logic/people-cache.js';
 
 const ania: Person = { osoba: 'ania', sub: 'sub-ania' };
 const bolek: Person = { osoba: 'bolek', sub: 'sub-bolek' };
@@ -53,5 +53,16 @@ describe('peopleCache', () => {
     c.use('k');
     await expect(c.people()).rejects.toThrow('x');
     expect(await c.people()).toEqual([ania]);
+  });
+});
+
+describe('personLabel', () => {
+  const known = (sub: string): string => (sub === 'sub-ania' ? 'ania' : sub);
+  it('prefers_the_listed_name_then_own_name_and_never_shows_a_raw_id', () => {
+    const me = { sub: 'sub-me', name: 'Michał' };
+    expect(personLabel('sub-ania', me, known)).toBe('ania');
+    expect(personLabel('sub-me', me, known)).toBe('Michał');
+    expect(personLabel('333418b2-e0d1', me, known)).toBe('nieznana osoba');
+    expect(personLabel('sub-me', { sub: 'sub-me', name: null }, known)).toBe('nieznana osoba');
   });
 });

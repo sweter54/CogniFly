@@ -126,17 +126,27 @@ export function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+/** How long a routine message (info, ok) stays; an error stays until replaced. */
+const STATUS_MS = 5000;
+/** Timer that clears the current routine message. */
+let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * Shows a status line.
  *
  * Call: `setStatus(text, 'error')`; empty text clears it.
  * Expects: a `#status` element in the page.
- * Output: none; text set via `textContent`, kind via `data-kind`.
+ * Output: none; text set via `textContent`, kind via `data-kind`. Outside
+ * the login screen an info or ok message disappears after a few seconds
+ * (it is a toast, not a permanent line over the card); an error stays.
  */
 export function setStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): void {
   const el = byId('status');
   el.textContent = text;
   el.dataset.kind = kind;
+  clearTimeout(statusTimer);
+  if (text === '' || kind === 'error' || document.body.dataset.screen === 'login') return;
+  statusTimer = setTimeout(() => { if (el.textContent === text) el.textContent = ''; }, STATUS_MS);
 }
 
 /**

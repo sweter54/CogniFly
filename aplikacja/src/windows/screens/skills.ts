@@ -155,6 +155,7 @@ export function mountSkills(call: Call): SkillsScreen {
     const note = byId('skills-note');
     note.textContent = v.note ?? '';
     note.hidden = v.note === null;
+    byId('skills-go-files').hidden = v.ready;
     for (const id of ['skills-local', 'skills-agents', 'skills-sources']) byId(id).hidden = !v.ready;
     if (!v.ready) return;
     drawLocal(v);

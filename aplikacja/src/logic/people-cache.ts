@@ -52,3 +52,18 @@ export function peopleCache(load: () => Promise<Person[]>): PeopleCache {
     size: () => names.size,
   };
 }
+
+/**
+ * Name to show for a person known only by `sub`.
+ *
+ * Call: `personLabel(sub, { sub: view.sub, name: view.osoba }, cache.nameOf)`.
+ * Expects: a `sub`; the logged-in person (either part may be null).
+ * Output: the listed name; else the logged-in person's own name; else
+ * "nieznana osoba" (never the raw identifier, which means nothing to a person).
+ */
+export function personLabel(sub: string, me: { sub: string | null; name: string | null }, nameOf: (sub: string) => string): string {
+  const listed = nameOf(sub);
+  if (listed !== sub) return listed;
+  if (me.sub === sub && me.name) return me.name;
+  return 'nieznana osoba';
+}

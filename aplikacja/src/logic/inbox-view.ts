@@ -49,3 +49,19 @@ export function taskMeta(task: Task, nameOf: (sub: string) => string = (s) => s)
   if (task.progress) parts.push(`postęp: ${oneLine(task.progress)}`);
   return parts.join(' · ');
 }
+
+/**
+ * Short marker that tells apart tasks with the same title.
+ *
+ * Call: `taskMark(task)`.
+ * Expects: a task (`id` like `zad_0123456789ab`, `createdAt` an ISO time).
+ * Output: `#<last 4 characters of the id> · <dd.mm>` of the creation day;
+ * only the id part when the date cannot be read.
+ */
+export function taskMark(task: Task): string {
+  const tag = `#${task.id.slice(-4)}`;
+  const created = new Date(task.createdAt);
+  if (Number.isNaN(created.getTime())) return tag;
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${tag} · ${two(created.getDate())}.${two(created.getMonth() + 1)}`;
+}
