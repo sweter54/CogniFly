@@ -28,6 +28,9 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["net", "io-util", "time", "process", "sync", "macros", "rt"] }
 dirs = "7"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [profile.release]
 codegen-units = 1
 lto = true

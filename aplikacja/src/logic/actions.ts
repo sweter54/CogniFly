@@ -26,7 +26,7 @@ export interface LocalContext {
 const LABELS: Record<Action, string> = {
   biore: 'Biorę', przekaz: 'Przekaż…', zmien_kandydatow: 'Zmień kandydatów…', oddaj_do_akceptacji: 'Oddaj do akceptacji…',
   zakoncz: 'Zakończ sam', nie_moge: 'Zwróć…', zaakceptuj: 'Zaakceptuj', do_poprawy: 'Do poprawy…', anuluj: 'Anuluj zadanie',
-  pracuj_w_claude: 'Pracuj w Claude', kontynuuj_tutaj: 'Kontynuuj w Edytorze',
+  pracuj_w_claude: 'Pracuj w Claude', kontynuuj_tutaj: 'Kontynuuj w Claude',
 };
 
 /** Alarm kinds with their Polish names. */

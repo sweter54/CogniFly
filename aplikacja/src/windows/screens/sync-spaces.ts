@@ -22,7 +22,7 @@ const NO_COMPANY_TEXT = 'Wybierz firmę.';
 const NOT_READY_TEXT = 'Lista będzie dostępna, gdy pliki ruszą.';
 
 /** Shown when no space is copied. */
-const NONE_TEXT = 'Żaden dział nie jest kopiowany na ten komputer.';
+const NONE_TEXT = 'Żadna przestrzeń nie jest kopiowany na ten komputer.';
 
 /**
  * Unselects a space; asks before the daemon deletes the folder.

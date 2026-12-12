@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { NARZEDZIA, OPISY_ARGUMENTOW, wywolaj } from './narzedzia.mjs';
+import { ARGUMENT_FIRMY, NARZEDZIA, OPISY_ARGUMENTOW, wywolaj } from './narzedzia.mjs';
 
 /**
  * Reads the plugin version for the MCP handshake.
@@ -37,7 +37,10 @@ function wersja() {
 export function utworzSerwer(env = process.env) {
   const serwer = new McpServer({ name: 'cognifly-zadania', version: wersja() });
   for (const n of NARZEDZIA) {
-    const schemat = Object.fromEntries(n.argumenty.map((a) => [a, z.string().describe(OPISY_ARGUMENTOW[a])]));
+    const schemat = {
+      ...Object.fromEntries(n.argumenty.map((a) => [a, z.string().describe(OPISY_ARGUMENTOW[a])])),
+      [ARGUMENT_FIRMY]: z.string().optional().describe(OPISY_ARGUMENTOW[ARGUMENT_FIRMY]),
+    };
     serwer.registerTool(n.nazwa, {
       description: n.opis,
       inputSchema: schemat,

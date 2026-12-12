@@ -26,5 +26,6 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/github/skrypty/cr.mjs" wyslij --repo <właśc
      do osoby w firmie: zapytaj człowieka, komu zwolnić. `zadanieOtwarte` — nasłuch się nie uruchomił, zadanie zostaje
      otwarte; `BEZ_ZADANIA` — CR bez zadania, nic do zwolnienia.
    - `NIEOMOWIONE` — wymień numery komentarzy, które trzeba jeszcze omówić; nic nie zostało wysłane.
+   - `BRAK_ZGODY` — brak zgody człowieka (hook komendy nie zadziałał albo zgoda wygasła, ważna 5 minut): nic nie wysłano; poproś o ponowne wpisanie komendy, sam nie obchodź.
    - `BRAK_WERDYKTU`, `NOWY_COMMIT` (po przygotowaniu CR pojawił się nowy commit — trzeba odświeżyć kontekst),
      `JUZ_WYSLANO`, `BRAK_KONTEKSTU`, `BLAD_GH` — wyjaśnij krótko, nic nie ponawiaj.

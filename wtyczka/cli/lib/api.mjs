@@ -151,6 +151,19 @@ export async function sesjaAktualna(ctx) {
 /** Arguments of `odswiez` taken from a call context. */
 const daneOdswiezenia = (ctx) => ({ kat: ctx.kat, konf: ctx.konf, endpoint: ctx.endpoint, signal: ctx.signal });
 
+/**
+ * Refreshes the token after a 401, once per context: parallel calls
+ * (MCP tools reading many tasks) share one refresh instead of
+ * starting several (the refresh token may rotate).
+ *
+ * Call: `await odswiezWspolnie(ctx, sesja)`.
+ * Output: the refreshed session; a failure is shared too.
+ */
+function odswiezWspolnie(ctx, sesja) {
+  ctx.odswiezanie ??= odswiez({ ...daneOdswiezenia(ctx), sesja });
+  return ctx.odswiezanie;
+}
+
 /** Tells whether an API answer is a 403 licence refusal. */
 const odmowaLicencji = (r) => r.status === 403 && Object.hasOwn(KODY_LICENCJI, r.json?.kod ?? '');
 
@@ -198,7 +211,7 @@ export async function zSesja(ctx, metoda, sciezka, body) {
   let r = await wyslij(sesja);
   if (r.status === 401) {
     if (odswiezono) throw new Stan('WYMAGA_LOGOWANIA');
-    sesja = await odswiez({ ...daneOdswiezenia(ctx), sesja });
+    sesja = await odswiezWspolnie(ctx, sesja);
     odswiezono = true;
     r = await wyslij(sesja);
     if (r.status === 401) throw new Stan('WYMAGA_LOGOWANIA');
@@ -229,7 +242,8 @@ export function kontekst(env, opcje, signal) {
  * Expects: a context from `kontekst()`; `ctx.fetchFn` (tests) is
  * passed to the CDC client.
  * Output: `{kat, company, cdcHost, api(metoda, sciezka, body),
- * session(), refresh(sesja), fetchFn?}`.
+ * session(), refresh(sesja), access(sesja), fetchFn?}`; `access`
+ * is the Identity check of the work commands (`wymagajDostepu`).
  */
 export function sessionDeps(ctx) {
   return {
@@ -238,7 +252,8 @@ export function sessionDeps(ctx) {
     cdcHost: ctx.konf.cdcHost,
     api: (metoda, sciezka, body) => zSesja(ctx, metoda, sciezka, body),
     session: () => sesjaAktualna(ctx),
-    refresh: (sesja) => odswiez({ ...daneOdswiezenia(ctx), sesja }),
+    refresh: (sesja) => odswiezWspolnie(ctx, sesja),
+    access: (sesja) => wymagajDostepu(ctx, sesja),
     ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}),
   };
 }
@@ -353,6 +368,7 @@ async function polecenieApi(ctx, polecenie, a, opcje) {
     case 'dostarczenie': {
       const r = await zSesja(ctx, 'POST', '/dostarczenia', { ...a.dostawa, zadanieId: opcje.zadanie, sha: opcje.sha });
       if (r.status === 200) return { stan: 'NASLUCH', ocena: r.json.ocena };
+      if (r.status === 403 && r.json?.kod === 'INNY_PR') return apiFailure(r); // the task belongs to another PR: say so
       if (r.status === 403) return { stan: 'BRAK_DOSTEPU' };
       if (r.status === 404) return { stan: 'NIE_ZNALEZIONO' };
       return apiFailure(r);

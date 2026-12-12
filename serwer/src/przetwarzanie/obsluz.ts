@@ -2,7 +2,7 @@ import { ConflictException, CreateScheduleCommand, SchedulerClient } from '@aws-
 import { zwalidujZdarzenie, type Kanal, type Zdarzenie } from '@cognifly/wspolne';
 import { taskMode } from '../cdc/mode.js';
 import { zapiszZdarzenie } from '../dane/historia.js';
-import { regulyFirmy, roleFirmy } from '../dane/konfiguracja.js';
+import { regulyFirmy, removedPeople, roleFirmy } from '../dane/konfiguracja.js';
 import { pobierzZadanie, utworzZadanie } from '../dane/kolejka.js';
 import { rozstrzygnij } from '../reguly/silnik.js';
 
@@ -44,7 +44,10 @@ export async function obsluzZdarzenie(z: Zdarzenie, zal: Zaleznosci): Promise<Wy
   const nowe = zapis === 'NOWE';
 
   const [reguly, role] = await Promise.all([regulyFirmy(z.firma), roleFirmy(z.firma)]);
-  const decyzja = rozstrzygnij(z, reguly, role);
+  const surowa = rozstrzygnij(z, reguly, role);
+  // Role są już oczyszczone; usunięta osoba wpisana wprost w regule też nie dostaje zadania.
+  const usuniete = await removedPeople(z.firma);
+  const decyzja = { ...surowa, kandydaci: surowa.kandydaci.filter((o) => !usuniete.has(o)) };
 
   let zadanieId: string | undefined;
   if (decyzja.kandydaci.length > 0) {

@@ -67,6 +67,8 @@ export interface TrayState {
   summary?: string;
   /** Why work is stopped (`InboxView.blocked`). */
   blocked?: string | null;
+  /** The app does not know which company to work in (`InboxView.chooseCompany`). */
+  chooseCompany?: boolean;
 }
 
 /**
@@ -102,6 +104,7 @@ export function trayTooltip(state: TrayState): string {
   if (!state.loggedIn) return 'CogniFly: niezalogowano';
   const parts = [
     state.blocked ?? '',
+    state.chooseCompany ? 'wybierz firmę' : '',
     state.offline ? 'brak połączenia z serwerem' : '',
     state.summary ?? '',
     state.conflicts > 0 ? `${state.conflicts} ${plural(state.conflicts, 'konflikt pliku', 'konflikty plików', 'konfliktów plików')}` : '',

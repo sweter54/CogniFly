@@ -62,7 +62,7 @@ export interface ConflictRow {
   when: string;
   /** Number of conflicts of the file. */
   count: number;
-  /** E.g. "2 kopie". */
+  /** E.g. "2 konflikty". */
   countText: string;
   /** Copies on disk, newest first. */
   copies: CopyRow[];
@@ -264,7 +264,7 @@ export function untrackedRows(s: HwStatus | null): UntrackedRow[] {
 export function conflictRows(s: HwStatus | null): ConflictRow[] {
   return (s?.conflicts ?? []).map((c: HwConflict) => ({
     label: spacePath(c.space, c.path), space: c.space, path: c.path, copyPath: c.copyPath, message: c.message,
-    when: whenText(c.at), count: c.count, countText: copiesLabel(c.count),
+    when: whenText(c.at), count: c.count, countText: conflictsLabel(c.count),
     copies: c.copies.map((k) => ({ copyPath: k.copyPath, when: whenText(k.at) })),
   }));
 }
@@ -281,14 +281,14 @@ export function conflictKey(space: string, path: string): string {
 }
 
 /**
- * Label of a file's number of conflict copies.
+ * Label of a file's number of conflicts (not of copies on disk: they may be gone).
  *
- * Call: `copiesLabel(row.count)`.
+ * Call: `conflictsLabel(row.count)`.
  * Expects: a count ≥ 1.
- * Output: e.g. "1 kopia", "2 kopie", "5 kopii".
+ * Output: e.g. "1 konflikt", "2 konflikty", "5 konfliktów".
  */
-export function copiesLabel(count: number): string {
-  return `${count} ${plural(count, 'kopia', 'kopie', 'kopii')}`;
+export function conflictsLabel(count: number): string {
+  return `${count} ${plural(count, 'konflikt', 'konflikty', 'konfliktów')}`;
 }
 
 /**
@@ -351,7 +351,7 @@ export function fileErrorText(e: unknown): string {
 }
 
 /** Shown when `adopt` fails because `Zadania` is not selected. */
-const NOT_SELECTED_TASKS = 'Temat Zadania nie jest wybrany na tym komputerze — wybierz go w Przestrzeniach.';
+const NOT_SELECTED_TASKS = 'Temat Zadania nie jest wybrany na tym komputerze — wybierz go w Ustawienia → Wybrane przestrzenie.';
 
 /**
  * Polish text for a failed "Przenieś do zadania…".
@@ -674,4 +674,24 @@ export function versionsLabel(count: number): string {
  */
 export function spaceChoices(files: FilesView): string[] {
   return (files.status?.spaces ?? []).map((s) => s.space);
+}
+
+/** Why a task's files are not shown, per state of the file service (`''` while it runs). */
+const FILES_OFF_TEXT: Record<HwState, string> = {
+  running: '',
+  no_service: 'Usługa plików (Heartwood) nie działa, więc plików zadania nie widać.',
+  not_served: 'Heartwood nie obsługuje folderu tej firmy, więc plików zadania nie widać.',
+  not_installed: 'Heartwood nie jest zainstalowany na tym komputerze, więc plików zadania nie widać.',
+  no_folder: 'Ta firma nie ma jeszcze folderu plików, więc plików zadania nie widać.',
+};
+
+/**
+ * Text of the "files are off" note of a task card.
+ *
+ * Call: `filesOffText(state)`.
+ * Expects: the Heartwood state of the company.
+ * Output: Polish text saying why the files are not shown; `''` when running.
+ */
+export function filesOffText(state: HwState): string {
+  return FILES_OFF_TEXT[state];
 }

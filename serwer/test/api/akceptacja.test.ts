@@ -68,7 +68,7 @@ describe('do akceptacji przez wskazaną osobę', () => {
     expect(await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'ania' })).toMatchObject({ status: 403 });
     const r = await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' });
     expect(r.body.zadanie).toMatchObject({ stan: 'zrobione', postep: 'Zaakceptowane przez bartek' });
-    expect(await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' })).toMatchObject({ status: 409 });
+    expect(await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' })).toMatchObject({ status: 403 }); // dropped from the candidates
   });
 
   test('the acceptor sends it back with a reason: owner works on it again', async () => {
@@ -89,7 +89,31 @@ describe('do akceptacji przez wskazaną osobę', () => {
     await doAkceptacji(id, 'bartek');
     const r = await wywolaj('POST /zadania/{id}/stan', { id, sub: 'ania', body: { stan: 'w_trakcie' } });
     expect(r.body.zadanie.akceptujacy).toBeUndefined();
-    expect(await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' })).toMatchObject({ status: 409 });
+    expect(await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' })).toMatchObject({ status: 403 });
+  });
+
+  test('leaving do_akceptacji removes an acceptor who was not a candidate before, with their inbox entry', async () => {
+    for (const finish of ['akceptuj', 'do-poprawy', 'stan'] as const) {
+      const id = await wziete();
+      await doAkceptacji(id, 'bartek');
+      expect(await ids('bartek')).toContain(id);
+      const r = finish === 'akceptuj' ? await wywolaj('POST /zadania/{id}/akceptuj', { id, sub: 'bartek' })
+        : finish === 'do-poprawy' ? await wywolaj('POST /zadania/{id}/do-poprawy', { id, sub: 'bartek', body: { powod: 'Brak testów' } })
+          : await wywolaj('POST /zadania/{id}/stan', { id, sub: 'ania', body: { stan: 'w_trakcie' } });
+      expect(r.status).toBe(200);
+      expect(r.body.zadanie.kandydaci).toEqual(['ania']);
+      expect(await ids('bartek')).not.toContain(id);
+      expect((await wywolaj('GET /zadania/{id}', { id, sub: 'bartek' })).status).toBe(403);
+    }
+  });
+
+  test('an acceptor who was a candidate before keeps the task', async () => {
+    const z = await utworzZadanie('f1', 'evt_000000000000000000000008', ['ania', 'bartek'], { opis: 'Zrób Y' });
+    await wywolaj('POST /zadania/{id}/biore', { id: z.id, sub: 'ania' });
+    await doAkceptacji(z.id, 'bartek');
+    const r = await wywolaj('POST /zadania/{id}/akceptuj', { id: z.id, sub: 'bartek' });
+    expect(r.body.zadanie.kandydaci).toEqual(['ania', 'bartek']);
+    expect(await ids('bartek')).toContain(z.id);
   });
 
   test('review fixes: hand-over drops old feedback; each round is stamped; progress text kept', async () => {

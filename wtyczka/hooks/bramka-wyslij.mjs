@@ -4,6 +4,8 @@
 // `disable-model-invocation`). The gate reads the session transcript,
 // so it also blocks the model from writing to transcripts (Bash or file
 // tools) — otherwise it could append a fake human message.
+// This is the second layer: `cr.mjs wyslij` itself needs a one-time
+// consent made by the UserPromptSubmit hook (hooks/zgoda-wyslij.mjs).
 // Exit 2 = block (stderr is shown to the model); exit 0 = allow.
 import { readFileSync } from 'node:fs';
 
@@ -75,7 +77,7 @@ function onlyMemory(command) {
  * Call: `publishesReview(command)`.
  * Expects: the Bash command string.
  * Output: true for `cr.mjs wyslij` (anywhere, also via a path in a
- * variable), and — at a command position — `gh pr review`, a GraphQL
+ * variable), any command naming `gh auth token` or `…/pulls/…/reviews`, and — at a command position — `gh pr review`, a GraphQL
  * review mutation or a `gh api` write to `…/reviews`. Text written to
  * files via `cat <<EOF`, values of `--tresc`/`--podsumowanie` and words
  * inside messages (e.g. commit messages) do not count.
@@ -83,6 +85,8 @@ function onlyMemory(command) {
 export function publishesReview(command) {
   const c = withoutTextFlags(withoutWrittenText(String(command ?? '')));
   if (SEND_SCRIPT.test(c) || PR_REVIEW.test(c)) return true;
+  // Fail closed: shell tricks cannot be parsed, so these never pass by themselves.
+  if (/\bgh\s+auth\s+token\b/.test(c) || /\/pulls\/[^\s'"]*\/reviews\b/.test(c)) return true;
   if (/cr\.mjs/.test(c) && SEND_VIA_VAR.test(c)) return true;
   if (!GH_API.test(c)) return false;
   if (/\bgraphql\b/.test(c) && /(add|submit)PullRequestReview/i.test(c)) return true;
@@ -111,6 +115,16 @@ export function touchesTranscript(toolName, toolInput, transcriptPath) {
   }
   const file = String(toolInput?.file_path ?? toolInput?.notebook_path ?? '');
   return !!file && (transcripts.test(file) || file === transcriptPath);
+}
+
+/**
+ * Tells whether a tool call names the consent file of `cr.mjs wyslij`.
+ *
+ * Call: `touchesConsent(toolInput)`.
+ * Output: true when any argument mentions `wyslij-zgoda`.
+ */
+function touchesConsent(toolInput) {
+  return JSON.stringify(toolInput ?? {}).includes('wyslij-zgoda');
 }
 
 /**
@@ -163,6 +177,10 @@ function main() {
   try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* treated as no command */ }
   if (touchesTranscript(input?.tool_name, input?.tool_input, input?.transcript_path)) {
     process.stderr.write('CogniFly: zapis i odczyt transkrypcji sesji są zablokowane (chroni bramkę wysyłania recenzji).');
+    process.exit(2);
+  }
+  if (touchesConsent(input?.tool_input)) {
+    process.stderr.write('CogniFly: plik zgody na wysłanie recenzji tworzy wyłącznie komenda /cognifly:wyslij-komentarz wpisana przez człowieka.');
     process.exit(2);
   }
   if ((input?.tool_name ?? 'Bash') !== 'Bash' || !publishesReview(input?.tool_input?.command)) process.exit(0);

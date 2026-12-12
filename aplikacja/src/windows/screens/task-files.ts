@@ -1,7 +1,7 @@
 // "Pliki" of a task card: locks and changed files of the task's Heartwood
 // work as one tree (space → folders → files). Paths and names come from the
 // daemon: they are data and go into the page via textContent only.
-import { fileErrorText, taskFilesModel, versionLine, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
+import { fileErrorText, filesOffText, taskFilesModel, versionLine, type LockRow, type TaskFilesModel } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import { displayTree, nodeTitle, startCollapsed, treeSummary, treeWriter, type FileNode } from '../../logic/task-files-tree.js';
@@ -22,6 +22,10 @@ const closed = new Map<string, Set<string>>();
 const requests = new Map<string, number>();
 /** Tasks whose newest `task.files` request has not answered yet. */
 const pending = new Set<string>();
+/** Tasks with a lock or release running: a redrawn card keeps its buttons locked and a second click is ignored. */
+const busy = new Set<string>();
+/** The task whose card was drawn last (a card shown anew reads the files again). */
+let lastShown: string | null = null;
 /** Timer of the periodic refresh (started with the first section). */
 let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -105,13 +109,29 @@ function refreshOpen(call: Call): void {
  * (a release may be partial).
  */
 function act(b: HTMLButtonElement, call: Call, taskId: string, action: () => Promise<Said>): Promise<void> {
+  if (busy.has(taskId)) return Promise.resolve(); // a card redrawn meanwhile has fresh buttons: one action at a time
+  busy.add(taskId);
+  setBusyButtons(taskId, true);
   return runFileAction(b, async () => {
     try {
       return await action();
     } finally {
+      busy.delete(taskId);
+      setBusyButtons(taskId, false);
       reload(call, taskId);
     }
   });
+}
+
+/**
+ * Locks or unlocks the section buttons of a task's card.
+ * Call: `setBusyButtons(id, true)`. Output: none.
+ */
+function setBusyButtons(taskId: string, on: boolean): void {
+  const li = taskItem(taskId);
+  if (!li) return;
+  part<HTMLButtonElement>(li, '.files-lock').disabled = on;
+  part<HTMLButtonElement>(li, '.release-all').disabled = on;
 }
 
 /**
@@ -241,6 +261,8 @@ function draw(li: HTMLElement, call: Call, taskId: string, m: TaskFilesModel): v
   part(li, '.files-error').hidden = true;
   part(li, '.files-lock').hidden = !m.canEdit;
   part(li, '.release-all').hidden = !m.canEdit || m.locks.length === 0;
+  part<HTMLButtonElement>(li, '.files-lock').disabled = busy.has(taskId);
+  part<HTMLButtonElement>(li, '.release-all').disabled = busy.has(taskId);
   part(li, '.files-summary').textContent = treeSummary(m);
   part(li, '.files-writer').textContent = treeWriter(m);
   const tree = displayTree(m);
@@ -283,14 +305,18 @@ function wireButtons(li: HTMLElement, call: Call, taskId: string): void {
  */
 export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call: Call): void {
   const running = state === 'running';
-  part(li, '.files-off').hidden = running;
+  const off = part(li, '.files-off');
+  off.hidden = running;
+  off.textContent = filesOffText(state);
   part(li, '.files-body').hidden = !running;
   if (!running) return void openTasks.delete(taskId);
+  const fresh = lastShown !== taskId; // selected anew: what was drawn last time may be old
+  lastShown = taskId;
   timer ??= setInterval(() => refreshOpen(call), REFRESH_MS);
   wireButtons(li, call, taskId);
   const last = shown.get(taskId);
   if (last) draw(li, call, taskId, last);
-  setFilesActive(call, taskId, true);
+  setFilesActive(call, taskId, true, fresh);
 }
 
 /**
@@ -298,11 +324,11 @@ export function wireFiles(li: HTMLElement, taskId: string, state: HwState, call:
  *
  * Call: `setFilesActive(call, id, true)` from `wireFiles`.
  * Expects: Heartwood running (the caller checks).
- * Output: none; showing the card for the first time reads the files.
+ * Output: none; showing the card for the first time (or anew, `fresh`) reads the files.
  */
-function setFilesActive(call: Call, taskId: string, active: boolean): void {
+function setFilesActive(call: Call, taskId: string, active: boolean, fresh = false): void {
   if (!active) return void openTasks.delete(taskId);
   const was = openTasks.has(taskId);
   openTasks.add(taskId);
-  if (!was) reload(call, taskId);
+  if (!was || fresh) reload(call, taskId);
 }

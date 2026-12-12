@@ -1,4 +1,4 @@
-import { QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { Zdarzenie, Zrodlo } from '@cognifly/wspolne';
 import { klient, nazwaTabeli, transakcja } from './tabela.js';
 
@@ -18,7 +18,7 @@ export async function zapiszZdarzenie(z: Zdarzenie, dniRetencji = 90, opublikowa
     {
       Put: {
         TableName: T,
-        Item: { pk: pkEvt(z.firma), sk: z.id, wygasa },
+        Item: { pk: pkEvt(z.firma), sk: z.id, wygasa, czas: new Date(z.czas).toISOString() },
         ConditionExpression: 'attribute_not_exists(sk)',
       },
     },
@@ -52,6 +52,26 @@ export async function oznaczOpublikowane(z: Zdarzenie): Promise<void> {
     ConditionExpression: 'attribute_exists(sk)',
     ExpressionAttributeValues: { ':t': true },
   }));
+}
+
+/**
+ * The stored copy of an event whose history entry still waits for publishing.
+ *
+ * Call: `await czekajacaPublikacja(zdarzenie)` for a duplicate delivery.
+ * Expects: an event id already written by `zapiszZdarzenie` (a redelivery
+ * has a new `czas`, so the entry is found through the `EVT` marker).
+ * Output: the stored event (with its original `czas`) when the entry has
+ * an explicit `opublikowano: false`; null when it is published, has no
+ * such field, or the marker (older ones lack `czas`) or entry is missing.
+ */
+export async function czekajacaPublikacja(z: Zdarzenie): Promise<Zdarzenie | null> {
+  const T = nazwaTabeli();
+  const marker = await klient().send(new GetCommand({ TableName: T, Key: { pk: pkEvt(z.firma), sk: z.id }, ConsistentRead: true }));
+  if (typeof marker.Item?.czas !== 'string') return null;
+  const wpis = await klient().send(new GetCommand({
+    TableName: T, Key: { pk: pkHist(z.firma), sk: `${marker.Item.czas}#${z.id}` }, ConsistentRead: true,
+  }));
+  return wpis.Item?.opublikowano === false ? (wpis.Item.zdarzenie as Zdarzenie) : null;
 }
 
 /**

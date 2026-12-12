@@ -15,19 +15,31 @@ const NO_CDC_URL = 'CogniFly nie zna adresu CDC (serwer go nie podał); nic nie 
 /** Text when `/ja` points to a host other than the configured one. */
 const FOREIGN_HOST = 'Adres CDC podany przez serwer nie zgadza się z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wysłano.';
 
+/** Text when the person is in several companies and chose none. */
+const CHOOSE_COMPANY = 'Należysz do kilku firm w CogniFly: wskaż firmę (`--firma <id>`, w narzędziach MCP argument `firma`) '
+  + 'albo ustaw domyślną poleceniem `cognifly konfiguruj --firma <id>` (z pozostałymi parametrami konfiguracji).';
+
+/** Text when the company is not yet on CDC (mode `stare`): the plugin works only with CDC. */
+const NOT_ON_CDC = 'Ta firma nie jest jeszcze w CDC, a wtyczka obsługuje tylko firmy w CDC. Zadania są na razie dostępne tylko w aplikacji CogniFly.';
+
+/** Longest server text passed on as `komunikat`. */
+const MAX_SERVER_TEXT = 500;
+
 /**
  * Builds the CLI state of a dictionary refusal.
  *
  * Call: `refusalState(refusalOf(error))`.
  * Expects: a refusal `{kod, ...fields}` of the shared dictionary.
- * Output: `{stan: kod, ...fields, komunikat}`; `BLAD` keeps the
- * HTTP status as `kod: 'HTTP_<status>'` like the other CLI errors.
+ * Output: `{...fields, stan: kod, komunikat}`; the task state that
+ * `ZLY_STAN` carries is `stanZadania` (it must not replace the code).
+ * `BLAD` keeps the HTTP status as `kod: 'HTTP_<status>'` like the
+ * other CLI errors.
  */
 export function refusalState(refusal) {
-  const { kod, status, ...fields } = refusal;
+  const { kod, status, stan: stanZadania, ...fields } = refusal;
   const text = komunikat(refusal);
   if (kod === 'BLAD') return { stan: 'BLAD', kod: status ? `HTTP_${status}` : 'CDC', komunikat: text };
-  return { stan: kod, ...fields, komunikat: text };
+  return { ...fields, ...(stanZadania !== undefined ? { stanZadania } : {}), stan: kod, komunikat: text };
 }
 
 /**
@@ -37,17 +49,21 @@ export function refusalState(refusal) {
  * Expects: `{status, json}` of `zSesja`.
  * Output: a dictionary code in `kod` (e.g. 503 `PRZERWA`, 426
  * `WYMAGA_AKTUALIZACJI`, 400 `ZLY_ADRESAT`) gives that state with its
- * fields and Polish text; a bare 426 gives `WYMAGA_AKTUALIZACJI`;
- * anything else `{stan: 'BLAD', kod}`.
+ * fields and the server's own `komunikat` (a string, cut to 500
+ * characters) or else the dictionary's Polish text; a bare 426 gives
+ * `WYMAGA_AKTUALIZACJI`; anything else `{stan: 'BLAD', kod}` (with the
+ * server's `komunikat` when it sent one).
  */
 export function apiFailure(r) {
   const kod = typeof r.json?.kod === 'string' ? r.json.kod : '';
+  const own = typeof r.json?.komunikat === 'string' && r.json.komunikat.trim() ? r.json.komunikat.trim().slice(0, MAX_SERVER_TEXT) : '';
   if (ERROR_CODES.includes(kod)) {
     const { kod: _k, komunikat: _t, ...dane } = r.json; // eslint-disable-line no-unused-vars
-    return refusalState(refusalOf(new CdcError(r.status, { powod: kod, dane })));
+    const state = refusalState(refusalOf(new CdcError(r.status, { powod: kod, dane })));
+    return own ? { ...state, komunikat: own } : state;
   }
   if (r.status === 426) return refusalState({ kod: 'WYMAGA_AKTUALIZACJI' });
-  return { stan: 'BLAD', kod: kod || `HTTP_${r.status}` };
+  return { stan: 'BLAD', kod: kod || `HTTP_${r.status}`, ...(own ? { komunikat: own } : {}) };
 }
 
 /**
@@ -75,12 +91,15 @@ export function asStan(e) {
  * Expects: the `firmy` array (any value) and the chosen company
  * ('' = none chosen).
  * Output: the matching entry; without a choice the only entry;
- * otherwise undefined.
+ * undefined when the person has no (such) company.
+ * Throws: `Stan('WYBIERZ_FIRME', {komunikat, firmy})` when there are
+ * several companies and none was chosen (not "no access").
  */
 function pickCompany(firmy, chosen) {
   const list = Array.isArray(firmy) ? firmy.filter((f) => f && typeof f.firma === 'string') : [];
   if (chosen) return list.find((f) => f.firma === chosen);
-  return list.length === 1 ? list[0] : undefined;
+  if (list.length > 1) throw new Stan('WYBIERZ_FIRME', { komunikat: CHOOSE_COMPANY, firmy: list.map((f) => f.firma) });
+  return list[0];
 }
 
 /**
@@ -122,8 +141,9 @@ function tokenSource(deps) {
  * `asStan`), the person's `sub` and the company.
  * Throws: `Stan` — `WYMAGA_AKTUALIZACJI`/`PRZERWA` (with `komunikat`)
  * from the API, `BRAK_DOSTEPU` (403), `BRAK_DOSTEPU_FIRMY` (company
- * not in `/ja`), `PRZELACZANIE` (mode other than `cdc`, CDC not
- * called), `BRAK_KONFIGURACJI` (no `cdcHost`), `BLAD`/`ADRES_CDC`
+ * not in `/ja`), `WYBIERZ_FIRME` (several companies, none chosen),
+ * `PRZELACZANIE` (mode other than `cdc`, CDC not called; own text for
+ * `stare` = company not on CDC yet, the migration text for `przerwa`), `BRAK_KONFIGURACJI` (no `cdcHost`), `BLAD`/`ADRES_CDC`
  * with its own text when `/ja` gives no CDC address, session errors.
  */
 export async function openCdc(deps, { timeoutMs } = {}) {
@@ -135,7 +155,9 @@ export async function openCdc(deps, { timeoutMs } = {}) {
   }
   const entry = pickCompany(r.json?.firmy, deps.company);
   if (!entry) throw new Stan('BRAK_DOSTEPU_FIRMY', { komunikat: komunikat({ kod: 'BRAK_DOSTEPU_FIRMY' }) });
-  if (entry.tryb !== 'cdc') throw new Stan('PRZELACZANIE', { komunikat: komunikat({ kod: 'PRZERWA' }) });
+  if (entry.tryb !== 'cdc') {
+    throw new Stan('PRZELACZANIE', { komunikat: entry.tryb === 'stare' ? NOT_ON_CDC : komunikat({ kod: 'PRZERWA' }) });
+  }
   if (!deps.cdcHost) throw new Stan('BRAK_KONFIGURACJI', { komunikat: NO_CDC_HOST });
   const cdcUrl = typeof r.json.cdcUrl === 'string' ? r.json.cdcUrl.trim() : '';
   if (!cdcUrl) throw new Stan('BLAD', { kod: 'ADRES_CDC', komunikat: NO_CDC_URL });

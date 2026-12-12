@@ -1,7 +1,7 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
 import {
-  adoptErrorText, canLockFiles, conflictRows, copiesLabel, fileErrorText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
+  adoptErrorText, canLockFiles, conflictRows, conflictsLabel, fileErrorText, filesOffText, filesViewModel, folderCrumbs, lockableTasks, parseTopics, spaceChoices, spaceStatusText,
   splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
@@ -70,7 +70,7 @@ describe('filesViewModel', () => {
   it('passes conflicts, skipped files and issues with their fields', () => {
     const m = filesViewModel(running());
     expect(m.conflicts[0]).toMatchObject({
-      space: 'ws:w1', path: 'b.docx', copyPath: 'b (konflikt).docx', message: 'Ktoś zmienił plik.', count: 2, countText: '2 kopie',
+      space: 'ws:w1', path: 'b.docx', copyPath: 'b (konflikt).docx', message: 'Ktoś zmienił plik.', count: 2, countText: '2 konflikty',
     });
     expect(m.untracked).toHaveLength(2);
     expect(m.skipped[0]).toEqual({
@@ -114,7 +114,7 @@ describe('fileErrorText', () => {
 describe('adoptErrorText', () => {
   it('explains the unselected Zadania topic', () => {
     expect(adoptErrorText(new RpcError('NOT_SELECTED', 'Temat nie jest wybrany.')))
-      .toBe('Temat Zadania nie jest wybrany na tym komputerze — wybierz go w Przestrzeniach.');
+      .toBe('Temat Zadania nie jest wybrany na tym komputerze — wybierz go w Ustawienia → Wybrane przestrzenie.');
   });
   it('uses the file texts otherwise', () => {
     expect(adoptErrorText(new RpcError('TASK_NOT_LOCKABLE'))).toBe('Do tego zadania nie można teraz dołączyć plików.');
@@ -391,19 +391,28 @@ describe('conflictRows', () => {
     const rows = conflictRows(parseStatus(STATUS_REPLY));
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
-      label: 'w1/b.docx', space: 'ws:w1', path: 'b.docx', count: 2, countText: '2 kopie', copyPath: 'b (konflikt).docx', message: 'Ktoś zmienił plik.',
+      label: 'w1/b.docx', space: 'ws:w1', path: 'b.docx', count: 2, countText: '2 konflikty', copyPath: 'b (konflikt).docx', message: 'Ktoś zmienił plik.',
     });
     expect(rows[0]!.copies.map((c) => c.copyPath)).toEqual(['b (konflikt).docx', 'b (konflikt 2).docx']);
-    expect(rows[1]).toMatchObject({ count: 1, countText: '1 kopia' });
+    expect(rows[1]).toMatchObject({ count: 1, countText: '1 konflikt' });
   });
 
   it('no status, no rows', () => expect(conflictRows(null)).toEqual([]));
 });
 
-describe('copiesLabel', () => {
-  it.each([[1, '1 kopia'], [2, '2 kopie'], [4, '4 kopie'], [5, '5 kopii'], [12, '12 kopii'], [22, '22 kopie']])(
-    '%i → %s', (n, text) => expect(copiesLabel(n)).toBe(text),
+describe('conflictsLabel', () => {
+  it.each([[1, '1 konflikt'], [2, '2 konflikty'], [4, '4 konflikty'], [5, '5 konfliktów'], [12, '12 konfliktów'], [22, '22 konflikty']])(
+    '%i → %s', (n, text) => expect(conflictsLabel(n)).toBe(text),
   );
+});
+
+describe('filesOffText', () => {
+  it('says_something_different_for_each_state', () => {
+    expect(filesOffText('running')).toBe('');
+    const texts = (['no_service', 'not_served', 'not_installed', 'no_folder'] as const).map(filesOffText);
+    expect(new Set(texts).size).toBe(4);
+    expect(texts.every((t) => t.endsWith('plików zadania nie widać.'))).toBe(true);
+  });
 });
 
 describe('splitLabel', () => {

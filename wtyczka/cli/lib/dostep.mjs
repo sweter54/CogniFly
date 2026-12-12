@@ -10,8 +10,11 @@ const PLIK = 'dostep.json';
 /** How long a stored answer is trusted, in ms. */
 const WAZNOSC_MS = 300_000;
 
-/** Reasons that end the session (sesja.json is deleted). */
-const POWODY_WYLOGOWANIA = ['TOKEN_REVOKED', 'ACCOUNT_DISABLED', 'NOT_MEMBER'];
+/**
+ * Reasons that end the session (sesja.json is deleted). `NOT_MEMBER`
+ * is not one: the session is global, membership is per company.
+ */
+const POWODY_WYLOGOWANIA = ['TOKEN_REVOKED', 'ACCOUNT_DISABLED'];
 
 /** API codes of a missing or expired licence (403) → their reason. */
 export const KODY_LICENCJI = { BRAK_LICENCJI: 'NO_LICENCE', LICENCJA_WYGASLA: 'LICENCE_EXPIRED' };
@@ -157,9 +160,9 @@ export async function sprawdzDostep({ kat, konf, sesja, firma = '', signal }) {
 
 /**
  * Error for an inactive access; ends the session when the reason
- * says so (revoked token, disabled account, not a member).
+ * says so (revoked token, disabled account).
  *
- * Call: `throw odmowaDostepu(kat, 'NOT_MEMBER')`.
+ * Call: `throw odmowaDostepu(kat, 'TOKEN_REVOKED')`.
  * Expects: the session directory and a reason code.
  * Output: `Stan('BRAK_DOSTEPU_FIRMY', {powod, komunikat})`.
  */

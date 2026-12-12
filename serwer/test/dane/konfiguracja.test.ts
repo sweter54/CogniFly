@@ -3,7 +3,7 @@ import type { Regula } from '@cognifly/wspolne';
 import { ustawTabeleTestowa } from './pomocnik.js';
 import {
   regulyFirmy, roleFirmy, kontaktOsoby, zapiszRegule, zapiszRole, zapiszKontakt, zapiszOsobe, zapiszTozsamosc, subOsoby, adminiFirmy, rejestrOsob,
-  applyMember, removeMember, activeSubs, personIdFor, osobyFirmy, tozsamosc,
+  applyMember, removeMember, activeSubs, personIdFor, osobyFirmy, tozsamosc, zapiszLoginGithub, osobaPoLoginie,
 } from '../../src/dane/konfiguracja.js';
 
 const tabela = ustawTabeleTestowa('cognifly-test-konfiguracja');
@@ -139,6 +139,28 @@ describe('person registry as copy of Identity', () => {
     expect(await applyMember(f, { sub: 's-nr', role: 'admin' }, T3)).toBe('skipped');
     expect(await rejestrOsob(f)).toEqual([]);
     expect(await activeSubs(f)).toEqual([]);
+  });
+  test('applyMember_parallel_same_local_part_gives_two_people', async () => {
+    const f = 'am-race';
+    const r = await Promise.all([
+      applyMember(f, { sub: 's-r1', email: 'jan@a.pl', role: 'member' }, T1),
+      applyMember(f, { sub: 's-r2', email: 'jan@b.pl', role: 'member' }, T1),
+    ]);
+    expect(r).toEqual(['added', 'added']);
+    expect((await rejestrOsob(f)).map((o) => [o.osoba, o.sub])).toEqual([['jan', expect.any(String)], ['jan-2', expect.any(String)]]);
+    expect((await activeSubs(f))).toEqual(['s-r1', 's-r2']);
+  });
+  test('removed_person_does_not_resolve_and_is_not_in_roles', async () => {
+    const f = 'am-removed-lookup';
+    await applyMember(f, { sub: 's-rl', email: 'ola@x.pl', role: 'member' }, T1);
+    await zapiszLoginGithub(f, 'Ola-GH', 'ola');
+    await zapiszRole(f, 'dev', ['ola', 'ewa']);
+    expect(await osobaPoLoginie(f, 'ola-gh')).toBe('ola');
+    expect(await subOsoby(f, 'ola')).toBe('s-rl');
+    await removeMember(f, 's-rl', T2);
+    expect(await osobaPoLoginie(f, 'ola-gh')).toBeNull();
+    expect(await subOsoby(f, 'ola')).toBeNull();
+    expect(await roleFirmy(f)).toEqual({ dev: ['ewa'] });
   });
   test('personIdFor_rules', () => {
     expect(personIdFor('a.b+c@x', new Set())).toBe('a-b-c');

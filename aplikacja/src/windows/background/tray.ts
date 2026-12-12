@@ -173,7 +173,7 @@ function runAction(actions: TrayActions, action: AttentionAction): void {
 function trayState(view: InboxView): TrayState {
   return {
     loggedIn: view.loggedIn, offline: view.offline, unread: view.unread, summary: taskSummary(view.tasks, view.sub, view.unread),
-    ...view.files.counts, blocked: view.blocked,
+    ...view.files.counts, blocked: view.blocked, chooseCompany: view.chooseCompany,
   };
 }
 

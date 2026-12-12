@@ -7,6 +7,8 @@ export const ERROR_CODES = [
   'ZLY_AKCEPTUJACY', 'ZLY_ADRESAT', 'NIEAKTUALNE', 'WYMAGA_ZGODY', 'BRAK_DOSTEPU_FIRMY',
   'NIE_ZNALEZIONO', 'PRZERWA', 'WYMAGA_AKTUALIZACJI', 'CDC_NIEDOSTEPNE', 'CDC_NIEZGODNE',
   'ZA_DUZO', 'ZA_DLUGI', 'BRAK_MAGAZYNU',
+  'BRAK_NADAWCY', 'ZLY_POWOD', 'BRAK_OSOBY', 'INNY_PR', 'ZLE_ZADANIE', 'ZLI_RECENZENCI',
+  'ZLY_PR', 'ZLE_REPO', 'ZLY_SHA', 'BRAK_PR', 'PR_ZAMKNIETY', 'ZLY_WATEK',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -36,7 +38,7 @@ const TEXTS: Record<ErrorCode | 'BLAD', Text> = {
   BRAK_UPRAWNIEN: (r) => (r.wymagana_rola ? `Tego może dokonać: ${r.wymagana_rola}.` : 'Nie masz uprawnień do tej zmiany.'),
   WYMAGA_POWODU: () => 'Podaj powód.',
   ZLY_AKCEPTUJACY: () =>
-    'Akceptować może admin, prowadzący przestrzeni albo zlecający (nie właściciel). Wskaż, kto ma zaakceptować.',
+    'Akceptować może dowolny członek firmy poza właścicielem zadania. Wskaż, kto ma zaakceptować.',
   ZLY_ADRESAT: () => 'Przekazać można tylko osobie.',
   NIEAKTUALNE: () => 'Ktoś to zmienił; odśwież.',
   WYMAGA_ZGODY: () => 'Najpierw pokaż, co ma się stać; po zgodzie osoby powtórz polecenie ze zgodą.',
@@ -49,6 +51,18 @@ const TEXTS: Record<ErrorCode | 'BLAD', Text> = {
   ZA_DUZO: () => 'Masz zapisanych za dużo kontekstów. Usuń któryś i spróbuj ponownie.',
   ZA_DLUGI: () => 'Tekst jest za długi.',
   BRAK_MAGAZYNU: () => 'Serwer CDC nie ma jeszcze magazynu kontekstu pracy.',
+  BRAK_NADAWCY: () => 'Tego zadania nie da się odrzucić, bo nie ma nadawcy.',
+  ZLY_POWOD: () => 'Podaj krótki powód (do 200 znaków, bez znaków sterujących).',
+  BRAK_OSOBY: () => 'Tej osoby nie ma w firmie.',
+  INNY_PR: () => 'To zadanie dotyczy innego PR.',
+  ZLE_ZADANIE: () => 'To zadanie nie wskazuje repozytorium i numeru PR.',
+  ZLI_RECENZENCI: () => 'Wskaż co najmniej jedną osobę z firmy jako recenzenta.',
+  ZLY_PR: () => 'Podaj numer PR (liczbę).',
+  ZLE_REPO: () => 'Podaj repozytorium w postaci właściciel/nazwa.',
+  ZLY_SHA: () => 'Podaj pełny identyfikator commita (40 znaków szesnastkowych).',
+  BRAK_PR: () => 'Nie ma takiego PR (albo CogniFly go nie widzi).',
+  PR_ZAMKNIETY: () => 'Ten PR jest już zamknięty.',
+  ZLY_WATEK: () => 'Nieprawidłowy wątek Claude.',
   BLAD: (r) => (r.status ? `Coś poszło nie tak (błąd serwera ${r.status}).` : 'Coś poszło nie tak. Spróbuj ponownie.'),
 };
 

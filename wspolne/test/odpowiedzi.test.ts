@@ -41,13 +41,20 @@ describe('komunikat', () => {
     expect(komunikat({ kod: 'BRAK_UPRAWNIEN', wymagana_rola: 'admin' })).toBe('Tego może dokonać: admin.');
   });
 
-  test('zly_akceptujacy_tells_who_may_accept', () => {
+  test('zly_akceptujacy_matches_the_enforced_rule_any_member_but_the_owner', () => {
     const text = komunikat({ kod: 'ZLY_AKCEPTUJACY' });
-    expect(text).toContain('admin');
-    expect(text).toContain('prowadzący przestrzeni');
-    expect(text).toContain('zlecający');
-    expect(text).toContain('nie właściciel');
+    expect(text).toContain('dowolny członek firmy');
+    expect(text).toContain('poza właścicielem');
     expect(text).toContain('Wskaż, kto ma zaakceptować.');
+    expect(text).not.toMatch(/admin|prowadzący|zlecający/);
+  });
+
+  test('server_error_codes_have_their_own_text_not_the_generic_one', () => {
+    const kody = ['BRAK_NADAWCY', 'ZLY_POWOD', 'BRAK_OSOBY', 'INNY_PR', 'ZLE_ZADANIE', 'ZLI_RECENZENCI', 'ZLY_PR', 'ZLE_REPO', 'ZLY_SHA', 'BRAK_PR', 'PR_ZAMKNIETY', 'ZLY_WATEK'] as const;
+    for (const kod of kody) {
+      expect(ERROR_CODES).toContain(kod);
+      expect(komunikat({ kod })).not.toBe(komunikat({ kod: 'BLAD' }));
+    }
   });
 
   test('zly_adresat_and_nieaktualne_have_fixed_texts', () => {

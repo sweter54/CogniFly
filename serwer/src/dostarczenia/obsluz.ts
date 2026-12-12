@@ -92,17 +92,17 @@ async function evaluateWatch(w: Watch): Promise<Assessment> {
   const checkedAt = new Date().toISOString();
   const repos = result.repos;
   if (result.reasons.includes('SCALONY')) {
-    await updateWatch(w.firma, w.repo, w.pr, { status: 'delivered', reasons: [], checkedAt });
+    await updateWatch(w.firma, w.repo, w.pr, { status: 'delivered', reasons: [], checkedAt }, w.acceptedSha);
   } else if (result.reasons.includes('ZAMKNIETY')) {
-    await updateWatch(w.firma, w.repo, w.pr, { status: 'closed', reasons: result.reasons, checkedAt });
+    await updateWatch(w.firma, w.repo, w.pr, { status: 'closed', reasons: result.reasons, checkedAt }, w.acceptedSha);
   } else if (result.ready) {
     const mode = await taskMode(w.firma);
     if (mode === 'przerwa') return { ready: result.ready, reasons: result.reasons, order: result.order };
     const made = mode === 'cdc' ? await deliverInCdc(w, result.author ?? null) : { id: await ensureDeliveryTask(w, result.author ?? null) };
-    if ('id' in made) await updateWatch(w.firma, w.repo, w.pr, { status: 'ready', reasons: [], checkedAt, deliveryTaskId: made.id, repos });
-    else await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: [made.reason], checkedAt, repos });
+    if ('id' in made) await updateWatch(w.firma, w.repo, w.pr, { status: 'ready', reasons: [], checkedAt, deliveryTaskId: made.id, repos }, w.acceptedSha);
+    else await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: [made.reason], checkedAt, repos }, w.acceptedSha);
   } else {
-    await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: result.reasons, checkedAt, repos });
+    await updateWatch(w.firma, w.repo, w.pr, { status: 'waiting', reasons: result.reasons, checkedAt, repos }, w.acceptedSha);
   }
   return { ready: result.ready, reasons: result.reasons, order: result.order };
 }
