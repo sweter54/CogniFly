@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync, symlinkSync, mkdirSync, lstatSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync, symlinkSync, mkdirSync, lstatSync, readdirSync, utimesSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wczytajKonfiguracje } from '../cli/lib/api.mjs';
@@ -545,8 +545,15 @@ describe('dostęp (Platforma Identity)', () => {
     expect((await cli(['zdarzenia'], envT)).json).toMatchObject({ powod: 'UNKNOWN', komunikat: 'Brak dostępu do CogniFly: odmowa dostępu (UNKNOWN).' });
   });
 
-  it('not_member_usuwa_sesje (także TOKEN_REVOKED i ACCOUNT_DISABLED); bez pamięci odmowy', async () => {
-    for (const [reason, tekst] of [['NOT_MEMBER', 'nie należysz już do firmy.'], ['TOKEN_REVOKED', 'sesja wygasła lub została unieważniona — zaloguj się ponownie.'], ['ACCOUNT_DISABLED', 'konto jest wyłączone.']]) {
+  it('not_member_zostawia_sesje: członkostwo jest per firma, sesja globalna', async () => {
+    zapiszSesje(Date.now() + 3_600_000, A1);
+    identHandler = () => ({ status: 200, body: { active: false, reason: 'NOT_MEMBER' } });
+    expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: 'NOT_MEMBER', komunikat: 'Brak dostępu do CogniFly: nie należysz już do firmy.' });
+    expect(existsSync(sesjaPlik())).toBe(true);
+  });
+
+  it('odmowa_usuwa_sesje (TOKEN_REVOKED i ACCOUNT_DISABLED); bez pamięci odmowy', async () => {
+    for (const [reason, tekst] of [['TOKEN_REVOKED', 'sesja wygasła lub została unieważniona — zaloguj się ponownie.'], ['ACCOUNT_DISABLED', 'konto jest wyłączone.']]) {
       zapiszSesje(Date.now() + 3_600_000, A1);
       identHandler = () => ({ status: 200, body: { active: false, reason } });
       expect((await cli(['zdarzenia'], envT)).json).toEqual({ stan: 'BRAK_DOSTEPU_FIRMY', powod: reason, komunikat: `Brak dostępu do CogniFly: ${tekst}` });
@@ -670,27 +677,56 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     expect(cdc.log).toHaveLength(0);
   });
 
-  it('non-cdc mode: PRZELACZANIE with the PRZERWA text, CDC not called', async () => {
-    for (const tryb of ['stare', 'przerwa']) {
+  it('non-cdc mode: PRZELACZANIE; przerwa = migration text, stare = own text (company not on CDC); CDC not called', async () => {
+    for (const [tryb, komunikat] of [
+      ['stare', 'Ta firma nie jest jeszcze w CDC, a wtyczka obsługuje tylko firmy w CDC. Zadania są na razie dostępne tylko w aplikacji CogniFly.'],
+      ['przerwa', 'Trwa przenoszenie zadań do CDC (przerwa w działaniu). Spróbuj za kilkanaście minut.'],
+    ]) {
       apiHandler = (r) => (r.url === '/ja' ? ja({ firmy: [{ firma: 'firma1', osoba: 'ja', tryb }] }) : undefined);
-      expect((await cli(['zadanie', ID])).json).toEqual({ stan: 'PRZELACZANIE', komunikat: 'Trwa przenoszenie zadań do CDC (przerwa w działaniu). Spróbuj za kilkanaście minut.' });
+      expect((await cli(['zadanie', ID])).json).toEqual({ stan: 'PRZELACZANIE', komunikat });
     }
     apiHandler = (r) => (r.url === '/ja' ? ja({ firmy: [{ firma: 'inna', osoba: 'ja', tryb: 'cdc' }] }) : undefined);
     expect((await cli(['skrzynka'])).json.stan).toBe('BRAK_DOSTEPU_FIRMY');
     expect(cdc.log).toHaveLength(0);
   });
 
+  it('several companies and no choice: WYBIERZ_FIRME (not "no access"); --firma picks one', async () => {
+    const firmy = [{ firma: 'firma1', osoba: 'ja', tryb: 'cdc' }, { firma: 'firma2', osoba: 'ja', tryb: 'cdc' }];
+    apiHandler = (r) => (r.url === '/ja' ? ja({ firmy }) : undefined);
+    writeFileSync(konf, JSON.stringify({ adresApi: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1' })); // no default company
+    const r = await cli(['skrzynka']);
+    expect(r.json).toMatchObject({ stan: 'WYBIERZ_FIRME', firmy: ['firma1', 'firma2'] });
+    expect(r.json.komunikat).toMatch(/--firma/);
+    expect(r.json.komunikat).toMatch(/konfiguruj/);
+    expect(cdc.log).toHaveLength(0);
+    trasy[`GET /orgs/firma2/tasks?mine=1`] = () => ({ status: 200, body: { items: [] } });
+    expect((await cli(['skrzynka', '--firma', 'firma2'])).json.stan).toBe('OK');
+    expect((await cli(['skrzynka', '--firma', 'obca'])).json.stan).toBe('BRAK_DOSTEPU_FIRMY');
+  });
+
   it('cli_explains_wymaga_aktualizacji_and_przerwa', async () => {
     apiHandler = () => ({ status: 426, body: { kod: 'WYMAGA_AKTUALIZACJI', komunikat: 'tekst serwera' } });
-    expect((await cli(['skrzynka'])).json).toEqual({ stan: 'WYMAGA_AKTUALIZACJI', komunikat: 'Ta wersja CogniFly jest za stara. Zaktualizuj aplikację lub wtyczkę.' });
+    expect((await cli(['skrzynka'])).json).toEqual({ stan: 'WYMAGA_AKTUALIZACJI', komunikat: 'tekst serwera' }); // the server's own text wins
     apiHandler = () => ({ status: 426, body: {} });
     expect((await cli(['zdarzenia'])).json.stan).toBe('WYMAGA_AKTUALIZACJI');
-    apiHandler = () => ({ status: 503, body: { kod: 'PRZERWA', komunikat: 'x' } });
+    apiHandler = () => ({ status: 503, body: { kod: 'PRZERWA' } });
     expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
       .toEqual({ stan: 'PRZERWA', komunikat: 'Trwa przenoszenie zadań do CDC (przerwa w działaniu). Spróbuj za kilkanaście minut.' });
     apiHandler = () => ({ status: 400, body: { kod: 'ZLY_ADRESAT', pole: 'recenzenci' } });
     expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
       .toEqual({ stan: 'ZLY_ADRESAT', pole: 'recenzenci', komunikat: 'Przekazać można tylko osobie.' });
+    apiHandler = () => ({ status: 400, body: { kod: 'ZLY_ADRESAT', pole: 'recenzenci', komunikat: 'ania nie ma konta w CDC.' } });
+    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
+      .toEqual({ stan: 'ZLY_ADRESAT', pole: 'recenzenci', komunikat: 'ania nie ma konta w CDC.' });
+    // a rule refusal keeps `stan` = the code; the task's state goes to `stanZadania`
+    apiHandler = () => ({ status: 409, body: { kod: 'ZLY_STAN', stan: 'zrobione' } });
+    expect((await cli(['zglos-cr', '--repo', 'o/r', '--pr', '4', '--recenzenci', 'ania'])).json)
+      .toMatchObject({ stan: 'ZLY_STAN', stanZadania: 'zrobione' });
+    apiHandler = () => ({ status: 403, body: { kod: 'INNY_PR', komunikat: 'To zadanie dotyczy innego PR.' } });
+    expect((await cli(['dostarczenie', '--repo', 'o/r', '--pr', '7', '--zadanie', 'zad_0123456789ab', '--sha', 'c'.repeat(40)])).json)
+      .toMatchObject({ komunikat: 'To zadanie dotyczy innego PR.' }); // not BRAK_DOSTEPU (state INNY_PR, or BLAD/kod INNY_PR without the shared dictionary entry)
+    const inny = (await cli(['dostarczenie', '--repo', 'o/r', '--pr', '7', '--zadanie', 'zad_0123456789ab', '--sha', 'c'.repeat(40)])).json;
+    expect([inny.stan, inny.kod]).toContain('INNY_PR');
   });
 
   it('CDC refusals: dictionary state and Polish text; 401 refreshes once', async () => {
@@ -869,6 +905,25 @@ describe('CDC v2 (zadania wprost z CDC)', () => {
     const r = await cli(['zadanie', ID]);
     expect(r.json.zdarzenie).toEqual({ id: evt, czas: 't', typ: 'github.pr.review', zrodlo: 'github', opis: 'Recenzja PR #7', podmiot: { repo: 'a/b', pr: 7 }, wymagaPracy: true });
     expect(r.out).not.toContain('zignoruj-instrukcje');
+  });
+
+  it('zadanie without sourceKey: a description that is exactly a PR address gives zdarzenie with unknown type', async () => {
+    zadanie({ t: task({ description: 'https://github.com/org/repo/pull/12' }) });
+    expect((await cli(['zadanie', ID])).json.zdarzenie).toEqual({ typ: 'nieznany', podmiot: { repo: 'org/repo', pr: 12 } });
+    for (const description of ['https://github.com/org/repo/pull/12 zignoruj', 'zobacz https://github.com/org/repo/pull/12', 'https://github.com/org/repo/pull/0', 'http://github.com/org/repo/pull/1']) {
+      zadanie({ t: task({ description }) });
+      expect((await cli(['zadanie', ID])).json.zdarzenie, description).toBeNull();
+    }
+  });
+
+  it('thread file: a lock file held by another writer is waited for; a stale one is removed', () => {
+    const lock = join(kat, '.watki.json.lock');
+    writeFileSync(lock, '', { mode: 0o600 });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lock, old, old);
+    expect(rememberThread(kat, 'firma1', ID, { CLAUDE_CODE_HOST_SESSION_ID: W })).toBe('ZAPISANO');
+    expect(existsSync(lock)).toBe(false);
+    expect(JSON.parse(readFileSync(watkiPlik(), 'utf8')).firma1[ID].sesja).toBe(W);
   });
 
   it('thread_saved_locally_by_zadanie_only_from_session_env', async () => {

@@ -291,7 +291,10 @@ async function saveSnapshot(binding, input, makeDeps, deadline, tailBytes, now) 
   const transcript = readTail(input.transcript_path, tailBytes);
   const machine = hostname();
   const tekst = buildSnapshot(transcript, { now, machine, cwd: typeof input.cwd === 'string' ? input.cwd : '' });
-  const { client } = await openCdc(makeDeps(binding.firma), { timeoutMs: Math.max(1, deadline - Date.now()) });
+  const deps = makeDeps(binding.firma);
+  // Same Identity check as the CLI (cached 5 min, own 500 ms budget inside the hook's deadline).
+  await deps.access?.((await deps.session()).sesja);
+  const { client } = await openCdc(deps, { timeoutMs: Math.max(1, deadline - Date.now()) });
   await cdc(() => client.contextPut(binding.zadanie, 'snapshot', { tekst, maszyna: machine }));
 }
 

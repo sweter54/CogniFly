@@ -2,13 +2,15 @@
 // Guided code review: context (PR, CI, target branch, delivery chain,
 // numbered diff), a draft of line comments that must each be discussed
 // with the human, a verdict, and sending ONE review. Sending is only
-// allowed from the human's /cognifly:wyslij-komentarz command (a plugin
-// hook blocks the model from running `wyslij` itself).
+// allowed from the human's /cognifly:wyslij-komentarz command: its
+// UserPromptSubmit hook leaves a one-time consent that `wyslij` consumes
+// (cli/lib/zgoda.mjs); the PreToolUse gate is a second layer.
 // Output: one JSON object with `stan`. `gh` runs without a shell.
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Stan, czytaj, katalog, zapisz } from '../../../cli/lib/sesja.mjs';
+import { zuzyjZgode } from '../../../cli/lib/zgoda.mjs';
 
 const GH = process.env.COGNIFLY_GH || 'gh';
 /** The bundled CogniFly CLI (the installed plugin has no node_modules). */
@@ -246,12 +248,16 @@ function verdict(repo, pr, accept, summary) {
  * `wyslij`: sends ONE review and updates CogniFly.
  *
  * Call: only via the /cognifly:wyslij-komentarz command.
- * Expects: verdict set, every comment discussed, head unchanged.
+ * Expects: the human's one-time consent (consumed here, also when a
+ * later check fails: the human types the command again); verdict set,
+ * every comment discussed, head unchanged.
  * Output: `WYSLANO` with the review event and CogniFly results;
- * `NIEOMOWIONE`, `BRAK_WERDYKTU`, `NOWY_COMMIT`, `JUZ_WYSLANO`.
+ * `BRAK_ZGODY` (no fresh consent, nothing done), `NIEOMOWIONE`,
+ * `BRAK_WERDYKTU`, `NOWY_COMMIT`, `JUZ_WYSLANO`.
  * Own PR → GitHub allows only COMMENT (reported as `wlasnyPr`).
  */
 async function send(repo, pr) {
+  if (!zuzyjZgode(katalog())) return { stan: 'BRAK_ZGODY' };
   const d = loadDraft(repo, pr);
   if (d.sent) return { stan: 'JUZ_WYSLANO' };
   const open = undiscussed(d);
@@ -303,13 +309,17 @@ async function handBack(d) {
  * the hand-back step (`handBack`). Accepted → the delivery watch is
  * started first; only when it started, the hand-back step follows
  * (`{dostarczenie, ...step}`); a failed watch gives `{dostarczenie,
- * zadanieOtwarte: true}`. The task itself is never changed here.
+ * zadanieOtwarte: true}` (plus the hand-back step when the server
+ * answered `ZLE_ZADANIE`). The task itself is never changed here.
  */
 async function updateCogniFly(d) {
   if (!d.task) return { stan: 'BEZ_ZADANIA' };
   if (!d.verdict.accept) return handBack(d);
   const watch = await cognifly(['dostarczenie', '--repo', d.repo, '--pr', String(d.pr), '--zadanie', d.task, '--sha', d.headSha]);
-  if (watch.stan !== 'NASLUCH') return { dostarczenie: watch, zadanieOtwarte: true };
+  if (watch.stan !== 'NASLUCH') {
+    // The server cannot tie the task to the PR (`ZLE_ZADANIE`): the task stays open, the hand-back is still offered.
+    return { dostarczenie: watch, zadanieOtwarte: true, ...([watch.stan, watch.kod].includes('ZLE_ZADANIE') ? await handBack(d) : {}) };
+  }
   return { dostarczenie: watch, ...(await handBack(d)) };
 }
 

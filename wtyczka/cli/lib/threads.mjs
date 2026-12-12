@@ -2,7 +2,7 @@
 // `{firma: {zadanie: {sesja, czas}}}`. Written by `zadanie`, read by the
 // app and the autosave hook. Same rules as the other ~/.cognifly files:
 // symlinks and non-regular files are refused, writes are atomic (600).
-import { closeSync, constants, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { THREAD_PATTERN } from '@cognifly/wspolne/api';
@@ -46,21 +46,56 @@ function withEntry(all, firma, taskId, entry) {
   return { ...all, [firma]: { ...company, [taskId]: entry } };
 }
 
+/** Lock file next to the thread file (cooperating writers only). */
+const LOCK_FILE = `.${THREADS_FILE}.lock`;
+
+/** Waiting for the lock: tries × pause (ms); a lock older than this is stale. */
+const LOCK_TRIES = 40, LOCK_PAUSE_MS = 25, LOCK_STALE_MS = 5_000;
+
+/**
+ * Runs `work` holding the lock file of the thread file.
+ *
+ * Call: `withLock(kat, () => …)`.
+ * Output: the result of `work`. The lock is created with `O_EXCL`
+ * (retried ~1 s; a stale one is removed). When it cannot be taken the
+ * work runs anyway: the double read of `writeMerged` still narrows
+ * the window, and a thread entry is never worth failing the command.
+ */
+function withLock(kat, work) {
+  const lock = join(kat, LOCK_FILE);
+  let held = false;
+  for (let i = 0; i < LOCK_TRIES && !held; i++) {
+    try { closeSync(openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600)); held = true; } catch (e) {
+      if (e.code !== 'EEXIST') break;
+      try { if (Date.now() - lstatSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock); else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_PAUSE_MS); } catch { /* gone: retry */ }
+    }
+  }
+  try { return work(); } finally {
+    if (held) { try { unlinkSync(lock); } catch { /* already gone */ } }
+  }
+}
+
 /**
  * Writes the thread map atomically, merged into the freshest file.
  *
  * Call: `writeMerged(kat, (all) => withEntry(all, …), hooks)`.
  * Expects: the session directory and a pure merge function.
- * Output: none. The merged map is written to a new temp file (600);
- * right before the rename the file is read again and, when another
- * writer changed it meanwhile, the temp file is rewritten from that
- * fresher content, so its entries survive. `hooks.afterFirstRead`
- * lets tests write in between.
+ * Output: none. Writers take a lock file (`withLock`), so read, merge
+ * and rename of two CLI processes do not interleave. The merged map is
+ * written to a new temp file (600); right before the rename the file
+ * is read again and, when a writer without the lock changed it
+ * meanwhile, the temp file is rewritten from that fresher content.
+ * `hooks.afterFirstRead` lets tests write in between.
  * Throws: `Stan('ODMOWA')` for a symlink or non-regular file (also
  * one swapped in during the write); the temp file is removed.
  */
 function writeMerged(kat, merge, hooks = {}) {
   przygotujKatalog(kat);
+  withLock(kat, () => writeMergedLocked(kat, merge, hooks));
+}
+
+/** The read-merge-rename of `writeMerged`, run under the lock. */
+function writeMergedLocked(kat, merge, hooks) {
   const first = readThreads(kat);
   hooks.afterFirstRead?.();
   const tmp = join(kat, `.${THREADS_FILE}.${randomBytes(6).toString('hex')}.tmp`);
@@ -87,7 +122,8 @@ function writeMerged(kat, merge, hooks = {}) {
  * Output: `ZAPISANO`; `NIEZNANY` without a valid session id (nothing
  * written: autosave will not cover this session); `ODMOWA` when the
  * file is a symlink or not a regular file (nothing written). Other
- * entries are kept, also those written concurrently (`writeMerged`).
+ * entries are kept, also those written concurrently by other CLI
+ * processes (`writeMerged`: lock file plus a second read).
  */
 export function rememberThread(kat, firma, taskId, env, now = new Date(), hooks = {}) {
   const sesja = env.CLAUDE_CODE_HOST_SESSION_ID;

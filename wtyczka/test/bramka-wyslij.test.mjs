@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,16 @@ describe('bramka wyślij', () => {
   it('also gates direct review publishing through gh', async () => {
     expect((await run('gh pr review 7 --approve', [user('x')])).code).toBe(2);
     expect((await run('gh api --method POST repos/o/r/pulls/7/reviews --input -', [user('x')])).code).toBe(2);
-    expect((await run('gh api repos/o/r/pulls/7/reviews', [user('x')])).code).toBe(0);
+    expect((await run('gh api repos/o/r/pulls/7/reviews', [user('x')])).code).toBe(2); // fail closed, also reads
+  });
+  it('fails closed on gh auth token, curl to /pulls/…/reviews and on the consent file', async () => {
+    for (const c of ['TOKEN=$(gh auth token); echo $TOKEN', 'curl -X POST https://api.github.com/repos/o/r/pulls/1/reviews',
+      'G=gh; $G api repos/o/r/pulls/1/reviews -f event=APPROVE']) {
+      expect((await run(c, [user('x')])).code, c).toBe(2);
+      expect((await run(c, [COMMAND])).code, c).toBe(0); // right after the human's command it passes
+    }
+    expect((await run('echo {} > ~/.cognifly/wyslij-zgoda.json', [COMMAND])).code).toBe(2);
+    expect((await run('', [COMMAND], { tool_name: 'Write', tool_input: { file_path: '/h/.cognifly/wyslij-zgoda.json', content: '{}' } })).code).toBe(2);
   });
   it('ignores other commands, including other cr.mjs steps', async () => {
     expect((await run('node cr.mjs werdykt --repo o/r --pr 7 --zmiany', [user('x')])).code).toBe(0);
@@ -131,5 +140,21 @@ describe('bramka wyślij', () => {
       'cd w; node wtyczka/skills/github/skrypty/cr.mjs wyslij --repo o/r --pr 7', "bash <<'EOF'\ngh pr review 7 --approve\nEOF"]) {
       expect((await run(c, [user('x')])).code, c).toBe(2);
     }
+  });
+});
+
+describe('hook zgody (UserPromptSubmit)', () => {
+  const ZGODA = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'zgoda-wyslij.mjs');
+  const prompt = (text) => new Promise((ok) => {
+    const p = spawn(process.execPath, [ZGODA], { env: { PATH: process.env.PATH, COGNIFLY_KATALOG: tmp } });
+    let out = '';
+    p.stdout.on('data', (c) => (out += c));
+    p.on('close', (code) => ok({ code, out, plik: existsSync(join(tmp, 'wyslij-zgoda.json')) }));
+    p.stdin.end(JSON.stringify({ prompt: text }));
+  });
+  it('leaves a consent only for the send command typed at the start of the prompt', async () => {
+    expect(await prompt('zrób CR')).toEqual({ code: 0, out: '', plik: false });
+    expect(await prompt('napisz: /cognifly:wyslij-komentarz')).toMatchObject({ plik: false });
+    expect(await prompt('/cognifly:wyslij-komentarz o/r 7')).toEqual({ code: 0, out: '', plik: true });
   });
 });

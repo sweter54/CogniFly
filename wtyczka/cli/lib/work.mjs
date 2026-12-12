@@ -18,6 +18,9 @@ const LAST_EVENTS = 10;
 /** Event id inside a task's `sourceKey` (`<source>:<type>:<evt_…>`). */
 const EVENT_ID = /^evt_[0-9a-f]{24}$/;
 
+/** Description of a review task: exactly the PR address (as the server parses it). */
+const PR_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/([1-9][0-9]*)$/;
+
 /** Longest stdin text read by `pakiet-zapisz`, in UTF-16 units. */
 const MAX_STDIN = 200_000;
 
@@ -143,13 +146,19 @@ export async function summary(deps, deadline) {
  *
  * Call: `eventIdOf(task)`.
  * Expects: a task from CDC.
- * Output: the last `:` segment of `sourceKey` when it is an `evt_…`
- * id, else null (no `sourceKey`: the event is not known).
+ * Output: `{id}` with the last `:` segment of `sourceKey` when it is an
+ * `evt_…` id. Without `sourceKey` (CDC does not return it yet) a task
+ * whose `description` is exactly `https://github.com/<repo>/pull/<n>`
+ * (the strict shape of the server) gives `{pr: {repo, pr}}`: a review
+ * task, the event itself unknown. Else null.
  */
 function eventIdOf(task) {
-  if (typeof task?.sourceKey !== 'string') return null;
-  const id = task.sourceKey.split(':').pop();
-  return EVENT_ID.test(id) ? id : null;
+  if (typeof task?.sourceKey === 'string') {
+    const id = task.sourceKey.split(':').pop();
+    return EVENT_ID.test(id) ? { id } : null;
+  }
+  const m = PR_URL.exec(typeof task?.description === 'string' ? task.description : '');
+  return m ? { pr: { repo: m[1], pr: Number(m[2]) } } : null;
 }
 
 /**
@@ -270,7 +279,8 @@ export function capOutput(out, max = MAX_OUTPUT_CHARS) {
  * pakiet, autozapis, kontekst?, zdarzenie, watek, niepobrane?,
  * obcieto?}` within 30 000 characters. `kontekst: 'BRAK_PAKIETU'` when
  * there is no package; `zdarzenie` is read only for a known
- * `sourceKey`; `watek` tells whether the thread was saved locally
+ * `sourceKey`, else — for a description that is exactly a PR address —
+ * `{typ: 'nieznany', podmiot: {repo, pr}}`; `watek` tells whether the thread was saved locally
  * (`ZAPISANO`, `NIEZNANY`, `ODMOWA`). All texts are data.
  * Throws: `Stan` when the task itself cannot be read.
  */
@@ -278,12 +288,15 @@ export async function taskDetails(deps, id, env) {
   const { client, firma } = await openCdc(deps);
   const zadanie = await cdc(() => client.task(id));
   const missing = [];
-  const eventId = eventIdOf(zadanie);
-  const [results, events, zdarzenie] = await Promise.all([
+  const source = eventIdOf(zadanie);
+  const eventId = source?.id;
+  const [results, events, fetched] = await Promise.all([
     optional(() => client.results(id), [], missing, 'wyniki'),
     optional(() => client.events(id), [], missing, 'historia'),
     eventId ? optional(() => eventSummary(deps, eventId), null, missing, 'zdarzenie') : null,
   ]);
+  // No `sourceKey`: a PR address in the description names the PR, but the event type is unknown.
+  const zdarzenie = fetched ?? (source?.pr ? { typ: 'nieznany', podmiot: source.pr } : null);
   const [pakiet, autozapis] = await Promise.all([
     contextOf(client, id, 'package', events, missing, 'pakiet'),
     contextOf(client, id, 'snapshot', events, missing, 'autozapis'),

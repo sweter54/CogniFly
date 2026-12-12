@@ -225,6 +225,8 @@ describe('pliki_zadania', () => {
     [403, { kod: 'BRAK_DOSTEPU' }, /Brak dostępu/],
     [404, { kod: 'NIE_ZNALEZIONO' }, /Nie ma takiego zadania/],
     [503, { kod: 'PLIKI_WYLACZONE' }, /Heartwood/],
+    [503, { kod: 'PLIKI_NIEDOSTEPNE' }, /chwilowo niedostępne/],
+    [503, { kod: 'PLIKI_NIEDOSTEPNE', komunikat: 'Tekst serwera o plikach.' }, /^Tekst serwera o plikach\.$/],
     [500, { kod: 'X' }, /kod: X/],
   ])('HTTP %i: isError z czytelnym tekstem', async (status, body, wzor) => {
     zalogowany();
@@ -232,6 +234,78 @@ describe('pliki_zadania', () => {
     const w = await wyw('pliki_zadania', { zadanie: Z1 }, env);
     expect(w.isError).toBe(true);
     expect(tekst(w)).toMatch(wzor);
+  });
+});
+
+describe('zadanie bez pracy na plikach, firma, dostęp, odświeżanie', () => {
+  it('404 BRAK_PRACY to pusty wynik, nie „Nie ma takiego zadania”; zadania_dla_pliku je pomija', async () => {
+    zalogowany();
+    skrzynka();
+    trasy[`/zadania/${Z1}/pliki`] = () => ({ status: 404, body: { kod: 'BRAK_PRACY', komunikat: 'To zadanie nie ma jeszcze pracy na plikach.' } });
+    const w = await wyw('pliki_zadania', { zadanie: Z1 }, env);
+    expect(w.isError).toBeUndefined();
+    expect(dane(w)).toMatchObject({ blokady: [], zmiany: [], odwolania: [], brakPracy: true });
+    trasy[`/zadania/${Z2}/pliki`] = () => ({ status: 404, body: { kod: 'BRAK_PRACY' } });
+    pliki(Z3);
+    const d = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    expect(d.isError).toBeUndefined();
+    expect(dane(d).blokujace).toEqual([]);
+  });
+
+  it('kilka firm bez wyboru: komunikat o --firma, nie „brak dostępu”; argument firma wybiera firmę', async () => {
+    zalogowany();
+    writeFileSync(konf, JSON.stringify({ adresApi: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1' }));
+    skrzynka();
+    const bez = await wyw('moje_zadania', {}, env);
+    expect(bez.isError).toBe(true);
+    expect(tekst(bez)).toMatch(/argument `firma`/);
+    expect(tekst(bez)).not.toMatch(/Nie masz dostępu/);
+    const z = await wyw('moje_zadania', { firma: 'firma1' }, env);
+    expect(z.isError).toBeUndefined();
+    expect(api.log.at(-1).headers['x-cognifly-firma']).toBe('firma1');
+    const zla = await wyw('moje_zadania', { firma: '../x' }, env);
+    expect(zla.isError).toBe(true);
+    expect(tekst(zla)).toMatch(/identyfikator firmy/);
+  });
+
+  it('serwer MCP: każde narzędzie przyjmuje opcjonalny argument firma', async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const serwerMcp = utworzSerwer(env);
+    await serwerMcp.connect(a);
+    const klient = new Client({ name: 't', version: '1' });
+    await klient.connect(b);
+    const { tools } = await klient.listTools();
+    for (const t of tools) {
+      expect(Object.keys(t.inputSchema.properties)).toContain('firma');
+      expect(t.inputSchema.required ?? []).not.toContain('firma');
+    }
+    await klient.close();
+  });
+
+  it('sprawdza dostęp w Tożsamości jak CLI: nieaktywny dostęp blokuje, bez wołania /ja', async () => {
+    zalogowany();
+    skrzynka();
+    trasy['/access?product=cognifly&org=firma1'] = () => ({ status: 200, body: { active: false, reason: 'ORG_SUSPENDED' } });
+    const w = await wyw('moje_zadania', {}, { ...env, COGNIFLY_ADRES_TOZSAMOSCI: api.url });
+    expect(w.isError).toBe(true);
+    expect(tekst(w)).toBe('Brak dostępu do CogniFly: firma jest zawieszona.');
+    expect(api.log.map((r) => r.url)).not.toContain('/ja');
+  });
+
+  it('równoległe 401: jedno odświeżenie tokenu wspólne dla wszystkich wywołań', async () => {
+    zalogowany();
+    skrzynka();
+    let odswiezen = 0;
+    cog.s.close();
+    cog = await serwer(() => { odswiezen++; return { status: 200, body: { AuthenticationResult: { AccessToken: 'A2', ExpiresIn: 3600 } } }; });
+    env.COGNIFLY_COGNITO_ENDPOINT = cog.url;
+    for (const id of [Z1, Z2, Z3]) {
+      trasy[`/zadania/${id}/pliki`] = (r) => (r.headers.authorization === 'Bearer A2'
+        ? { status: 200, body: { zadanie: id, pisze: null, zamkniete: false, blokady: [], zmiany: [] } } : { status: 401, body: {} });
+    }
+    const w = await wyw('zadania_dla_pliku', { przestrzen: 'team:a', sciezka: 'x.txt' }, env);
+    expect(w.isError).toBeUndefined();
+    expect(odswiezen).toBe(1);
   });
 });
 
