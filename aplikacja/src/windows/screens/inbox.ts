@@ -49,7 +49,7 @@ function statusText(view: InboxView): string {
  */
 export function mountInbox(call: Call): InboxScreen {
   let view: InboxView | null = null;
-  let filesState: HwState = 'disabled';
+  let filesState: HwState = 'no_folder';
   const peopleOf = peopleCache(() => call('people.list', {}).then((r) => r.people));
   let section: SectionId = 'moje';
   let selectedId: string | null = null;

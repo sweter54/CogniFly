@@ -2,8 +2,14 @@
 
 CogniFly łączy zadania z plikami Heartwood (wersje, blokady, konflikty). Serwer
 mówi Heartwoodowi, kto pisze w danej pracy, a Heartwood odsyła zdarzenia, które
-stają się zadaniami i powiadomieniami. Aplikacja uruchamia klienta (demona)
-Heartwood i pokazuje zakładkę „Pliki”.
+stają się zadaniami i powiadomieniami. Aplikacja pokazuje zakładkę „Pliki”.
+
+> **Od 2026-12-12 aplikacja nie uruchamia demona.** Demonem jest usługa Heartwood
+> (`heartwood service install`, folder firmy z `heartwood init --org <firma>`, domyślnie
+> `~/Heartwood/<firma>`); CogniFly tylko wykrywa usługę i woła jej gniazdo. Opis w
+> `docs/superpowers/specs/2026-12-12-cognifly-na-usludze-heartwood-design.md`. Fragmenty niżej
+> o nadzorcy, `token_command` (D8), pliku `heartwood.toml`, PID i skrypcie `heartwood-smoke.sh`
+> opisują poprzednią wersję i są nieaktualne.
 
 ## Jak to działa
 

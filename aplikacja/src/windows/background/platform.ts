@@ -144,14 +144,13 @@ async function pickFiles(root: string): Promise<string[]> {
 }
 
 /**
- * Heartwood daemon backed by the Rust `heartwood_*` commands.
- * Rejections carry code strings (`DISABLED`, `NOT_RUNNING`, …).
+ * Heartwood service backed by the Rust `heartwood_*` commands (the app
+ * detects the service and calls its socket; it never starts it).
+ * Rejections carry code strings (`NOT_RUNNING`, `TIMEOUT`, …).
  */
 export const heartwoodPort: HeartwoodPort = {
-  start: (serverUrl, wsUrl, identityUrl, org, root) => invoke<HwInfo>('heartwood_start', { serverUrl, wsUrl, identityUrl, org, root }),
-  stop: () => invoke<void>('heartwood_stop'),
-  info: () => invoke<HwInfo>('heartwood_info'),
-  call: (request) => invoke<HwReply>('heartwood_call', { request }),
+  info: (company, folder) => invoke<HwInfo>('heartwood_info', { company, folder }),
+  call: (folder, request) => invoke<HwReply>('heartwood_call', { folder, request }),
   pickFiles,
 };
 

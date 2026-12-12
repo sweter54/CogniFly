@@ -81,12 +81,12 @@ export interface Methods {
     result: {
       email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
       /** Per company: its file server (host) and its own local folder. */
-      files: { firma: string; server: string | null; folder: string | null; custom: boolean }[];
+      files: { firma: string; server: string | null; folder: string; custom: boolean }[];
     };
   };
-  'config.setCompany': { params: { company: string }; result: { ok: true } };
-  /** Chooses the folder of a company's files (`path` null = back to the default under the work folder). */
-  'config.setFilesFolder': { params: { company: string; path: string | null }; result: { ok: true } };
+  'config.setCompany': { params: { company: string; yes?: boolean }; result: { ok: true } };
+  /** Chooses the folder of a company's files (`path` null = back to `~/Heartwood/<company>`). */
+  'config.setFilesFolder': { params: { company: string; path: string | null; yes?: boolean }; result: { ok: true } };
   /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
   'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };
@@ -107,7 +107,7 @@ export interface Methods {
   /** "Do poprawy" (`reason` required). */
   'task.sendBack': { params: { id: string; reason: string }; result: { ok: true } };
   'task.cancel': { params: { id: string; note?: string }; result: { ok: true } };
-  'session.logout': { params: Record<string, never>; result: { ok: true } };
+  'session.logout': { params: { yes?: boolean }; result: { ok: true } };
   /** `title` names a new session (Claude is asked to do it in the prompt). */
   'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */

@@ -29,7 +29,7 @@ fn home() -> Option<PathBuf> {
 /// Expects: a company id and the folder the person chose (`''` =
 /// the default `~/Heartwood/<company>`); both come from the app's
 /// config, not from page content.
-/// Output: `{ state, root, custom }`: `running`, `no_service`,
+/// Output: `{ state, root, company, custom }`: `running`, `no_service`,
 /// `not_installed` or `no_folder`. Nothing is started or created.
 /// `BAD_REQUEST` for an empty company or a relative folder.
 #[tauri::command]
@@ -48,6 +48,7 @@ pub async fn heartwood_info(
     Ok(service::Info {
         state,
         root: root.to_string_lossy().into_owned(),
+        company,
         custom: !folder.is_empty(),
     })
 }

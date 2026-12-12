@@ -6,14 +6,14 @@ import {
   adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, type ConflictRow, type FilesModel, type TaskRef,
   type UntrackedRow,
 } from '../../logic/files-view.js';
-import { isCustomRoot, type FilesView, type HwIssue } from '../../logic/heartwood.js';
+import type { FilesView, HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
 import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
 import { workRows } from '../../logic/work-context.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
+  armed, button, byId, confirmUnsent, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
   type Call, type Said,
 } from '../ui.js';
 
@@ -341,7 +341,7 @@ export function mountFiles(call: Call): FilesScreen {
       workDrawn = workKey;
       drawWork(call, next);
     }
-    byId('files-reset-root').hidden = !isCustomRoot(next.workFolder, next.company, next.files.info.root);
+    byId('files-reset-root').hidden = !next.files.info.custom;
     byId('files-change-root').hidden = next.company === '';
     byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
     renderFiles(next.files);
@@ -377,7 +377,7 @@ export function mountFiles(call: Call): FilesScreen {
     const firma = view?.company ?? '';
     if (firma === '') return;
     try {
-      await call('config.setFilesFolder', { company: firma, path });
+      await confirmUnsent(`folder:${firma}`, (yes) => call('config.setFilesFolder', { company: firma, path, yes }));
       setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${firma}.` : `Zapisano folder plików firmy ${firma}.`, 'ok');
       refresh(false);
     } catch (e) {

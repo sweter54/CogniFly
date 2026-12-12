@@ -41,6 +41,8 @@ pub struct Info {
     pub state: State,
     /// Company folder in use (the socket lives below it).
     pub root: String,
+    /// Company the folder belongs to (for the `heartwood init --org` hint).
+    pub company: String,
     /// The person chose the folder (it is not `~/Heartwood/<company>`).
     pub custom: bool,
 }
