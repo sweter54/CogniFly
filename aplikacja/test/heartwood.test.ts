@@ -53,7 +53,7 @@ describe('paths and ids', () => {
 describe('hwMessage', () => {
   it.each([
     ['NOT_RUNNING', undefined, 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install'],
-    ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install'],
+    ['NOT_INSTALLED', undefined, 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go z paczki (.pkg) od administratora firmy: dwuklik, a gdy macOS odmówi — prawy przycisk, „Otwórz”. Potem uruchom usługę poleceniem: heartwood service install'],
     ['NO_FOLDER', undefined, 'Ta firma nie ma jeszcze folderu plików.'],
     ['TIMEOUT', undefined, 'Heartwood nie odpowiada.'],
     ['NO_ROOT', undefined, 'Folder plików tej firmy jest jeszcze niedostępny — utwórz go poleceniem: heartwood init --org <firma>.'],

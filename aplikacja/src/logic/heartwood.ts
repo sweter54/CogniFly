@@ -188,7 +188,7 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 /** Polish texts of app-side codes; daemon refusals bring their own. */
 const MESSAGES: Readonly<Record<string, string>> = {
   NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
-  NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go, a potem uruchom: heartwood service install',
+  NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go z paczki (.pkg) od administratora firmy: dwuklik, a gdy macOS odmówi — prawy przycisk, „Otwórz”. Potem uruchom usługę poleceniem: heartwood service install',
   NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install',
   NOT_SERVED: 'Heartwood działa, ale nie obsługuje folderu tej firmy. Przyłącz go poleceniem: heartwood attach <folder> --org <firma>',
   NO_FOLDER: 'Ta firma nie ma jeszcze folderu plików.',
