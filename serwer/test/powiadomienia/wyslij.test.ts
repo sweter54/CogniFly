@@ -4,7 +4,7 @@ import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import type { Zdarzenie } from '@cognifly/wspolne';
 import { ustawTabeleTestowa } from '../dane/pomocnik.js';
-import { zapiszKontakt } from '../../src/dane/konfiguracja.js';
+import { applyMember, removeMember, zapiszKontakt } from '../../src/dane/konfiguracja.js';
 import { wyslijPowiadomienia } from '../../src/powiadomienia/wyslij.js';
 
 const tabela = ustawTabeleTestowa('cognifly-test-wyslij');
@@ -35,6 +35,15 @@ describe('wyslijPowiadomienia', () => {
     expect(w).toEqual({ wyslane: 2, bledy: [] });
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('usunięta osoba nie dostaje powiadomień', async () => {
+    await applyMember('fw-usun', { sub: 's-usun', email: 'ola@example.com', role: 'member' }, '2026-01-01T00:00:00Z');
+    await zapiszKontakt('fw-usun', 'ola', { email: 'ola@example.com' });
+    await removeMember('fw-usun', 's-usun', '2026-01-02T00:00:00Z');
+    const w = await wyslijPowiadomienia('fw-usun', z, [{ osoba: 'ola', kanaly: ['email'] }], 'nowe');
+    expect(w).toEqual({ wyslane: 0, bledy: [] });
+    expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
   });
 
   test('błąd Discorda nie blokuje e-maila', async () => {

@@ -47,11 +47,11 @@ describe('plan', () => {
     ['lock.broken', lock({ reason: 'x' }), 'pliki.blokada.zdjeta', false, ['michal'],
       'Admin zdjął blokadę pliku Wspólne/Oferty/a.docx'],
     ['quota.near', quota({ sub: 'sub-s' }), 'pliki.limit.blisko', false, ['szymon'],
-      'Miejsce na pliki: 4,2 GB z 5,0 GB (80%)'],
+      'Miejsce na pliki: 4,2 GB z 5,0 GB (85%)'],
     ['quota.exceeded', quota({ sub: 'sub-s' }), 'pliki.limit.przekroczony', true, ['szymon'],
       'Miejsce na pliki: 4,2 GB z 5,0 GB — limit przekroczony'],
     ['quota.near', quota(), 'pliki.limit.blisko', false, ['admin1', 'admin2'],
-      'Miejsce na pliki: 4,2 GB z 5,0 GB (80%)'],
+      'Miejsce na pliki: 4,2 GB z 5,0 GB (85%)'],
     ['quota.exceeded', quota({ sub: 'sub-x' }), 'pliki.limit.przekroczony', true, ['admin1', 'admin2'],
       'Miejsce na pliki: 4,2 GB z 5,0 GB — limit przekroczony'],
   ] as const)('%s %j', async (type, detail, typ, task, recipients, opis) => {
@@ -88,6 +88,13 @@ describe('plan', () => {
   it('broken lock of work without writer has no recipients', async () => {
     const r = await plan(ev('lock.broken', lock({ workId: 'other:1' })), lookup());
     expect(r!.recipients).toEqual([]);
+  });
+
+  it('quota.near shows the real percentage and survives a zero limit', async () => {
+    const r = await plan(ev('quota.near', quota({ usedBytes: 4.5 * GB, sub: 'sub-s' })), lookup());
+    expect(r!.zdarzenie.opis).toBe('Miejsce na pliki: 4,5 GB z 5,0 GB (90%)');
+    const z = await plan(ev('quota.near', quota({ limitBytes: 0, sub: 'sub-s' })), lookup());
+    expect(z!.zdarzenie.opis).toBe('Miejsce na pliki: 4,2 GB z 0,0 GB');
   });
 
   it('deduplicates admins', async () => {

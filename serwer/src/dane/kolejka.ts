@@ -84,6 +84,7 @@ async function zmien(
   wartosci: Record<string, unknown>,
   ustaw: string,
   ustawWartosci: Record<string, unknown>,
+  wyrzuc?: string,
 ): Promise<boolean> {
   const T = nazwaTabeli();
   const w = await transakcja([
@@ -97,7 +98,7 @@ async function zmien(
         ExpressionAttributeValues: { ...wartosci, ...ustawWartosci },
       },
     },
-    ...z.kandydaci.map((o) => ({
+    ...z.kandydaci.filter((o) => o !== wyrzuc).map((o) => ({
       Update: {
         TableName: T,
         Key: { pk: pkSkr(z.firma, o), sk: z.id },
@@ -105,6 +106,8 @@ async function zmien(
         ExpressionAttributeValues: { ':gsk': `${nowyStan}#${z.utworzono}` },
       },
     })),
+    // `wyrzuc` (akceptujący dodany tylko na czas akceptacji) traci wpis skrzynki w tej samej transakcji
+    ...(wyrzuc ? [{ Delete: { TableName: T, Key: { pk: pkSkr(z.firma, wyrzuc), sk: z.id } } }] : []),
   ]);
   return w === 'OK';
 }
@@ -130,6 +133,19 @@ export async function wez(firma: string, idZadania: string, osoba: string): Prom
   throw new Error(`wez: nie udało się rozstrzygnąć zadania ${idZadania}`);
 }
 
+/**
+ * Acceptor to drop from `kandydaci` when a task leaves `do_akceptacji`.
+ *
+ * Call: `akceptujacyDoUsuniecia(z)`.
+ * Output: the acceptor when the task is awaiting acceptance and the
+ * acceptor was added to the candidates only for it (`akceptujacyDodany`),
+ * else undefined (a former candidate keeps the task).
+ */
+function akceptujacyDoUsuniecia(z: Zadanie): string | undefined {
+  const dodany = (z as Zadanie & { akceptujacyDodany?: boolean }).akceptujacyDodany === true;
+  return z.stan === 'do_akceptacji' && dodany && z.akceptujacy ? z.akceptujacy : undefined;
+}
+
 /** Stany, z których zwykła zmiana stanu jest niedozwolona (tylko usuń/przekaż albo koniec). */
 const ZAMKNIETE_DLA_STANU: readonly string[] = ['odrzucone', 'usuniete'];
 
@@ -139,13 +155,18 @@ export async function ustawStan(
   const z = await pobierzZadanie(firma, idZadania);
   if (!z || z.wlasciciel !== osoba || ZAMKNIETE_DLA_STANU.includes(z.stan)) return false;
   // Inny stan niż do_akceptacji kończy oczekiwanie na akceptującego.
+  const wyrzuc = akceptujacyDoUsuniecia(z);
   return zmien(
     z, stan,
-    '#wl = :osoba AND #stan <> :odrz AND #stan <> :usun',
-    { '#wl': 'wlasciciel', '#stan': 'stan', '#ak': 'akceptujacy', ...(postep !== undefined ? { '#po': 'postep' } : {}) },
-    { ':osoba': osoba, ':odrz': 'odrzucone', ':usun': 'usuniete' },
-    `${postep !== undefined ? '#stan = :stan, #po = :po' : '#stan = :stan'} REMOVE #ak`,
-    { ':stan': stan, ...(postep !== undefined ? { ':po': postep } : {}) },
+    `#wl = :osoba AND #stan <> :odrz AND #stan <> :usun${wyrzuc ? ' AND #stan = :byl' : ''}`,
+    {
+      '#wl': 'wlasciciel', '#stan': 'stan', '#ak': 'akceptujacy', ...(postep !== undefined ? { '#po': 'postep' } : {}),
+      ...(wyrzuc ? { '#kan': 'kandydaci', '#adz': 'akceptujacyDodany' } : {}),
+    },
+    { ':osoba': osoba, ':odrz': 'odrzucone', ':usun': 'usuniete', ...(wyrzuc ? { ':byl': 'do_akceptacji' } : {}) },
+    `${postep !== undefined ? '#stan = :stan, #po = :po' : '#stan = :stan'}${wyrzuc ? ', #kan = :kan' : ''} REMOVE #ak${wyrzuc ? ', #adz' : ''}`,
+    { ':stan': stan, ...(postep !== undefined ? { ':po': postep } : {}), ...(wyrzuc ? { ':kan': z.kandydaci.filter((o) => o !== wyrzuc) } : {}) },
+    wyrzuc,
   );
 }
 
@@ -321,7 +342,8 @@ export async function doAkceptacji(firma: string, idZadania: string, osoba: stri
   if (!z) return { ok: false, kod: 'NIE_ZNALEZIONO' };
   if (z.wlasciciel !== osoba) return { ok: false, kod: 'BRAK_DOSTEPU' };
   if (!W_PRACY.includes(z.stan)) return { ok: false, kod: 'KONFLIKT' };
-  const kandydaci = z.kandydaci.includes(akceptujacy) ? z.kandydaci : [...z.kandydaci, akceptujacy];
+  const dodany = !z.kandydaci.includes(akceptujacy);
+  const kandydaci = dodany ? [...z.kandydaci, akceptujacy] : z.kandydaci;
   if (kandydaci.length > 99) return { ok: false, kod: 'KONFLIKT' }; // limit transakcji: 100 elementów
   const oddano = new Date().toISOString();
   const T = nazwaTabeli();
@@ -331,13 +353,15 @@ export async function doAkceptacji(firma: string, idZadania: string, osoba: stri
         TableName: T, Key: { pk: pkZad(firma), sk: z.id },
         // size(#kan): równoległe wskazanie innej osoby nie zostawi osieroconego wpisu skrzynki
         ConditionExpression: '#wl = :os AND #st = :byl AND size(#kan) = :n',
-        UpdateExpression: `SET #st = :dak, #ak = :ak, #kan = :kan, #od = :od${postep !== undefined ? ', #po = :po' : ''} REMOVE #uw`,
+        // `akceptujacyDodany`: akceptujący nie był kandydatem, więc po akceptacji traci zadanie
+        UpdateExpression: `SET #st = :dak, #ak = :ak, #kan = :kan, #od = :od${postep !== undefined ? ', #po = :po' : ''}${dodany ? ', #adz = :t' : ''} REMOVE #uw${dodany ? '' : ', #adz'}`,
         ExpressionAttributeNames: {
-          '#wl': 'wlasciciel', '#st': 'stan', '#ak': 'akceptujacy', '#kan': 'kandydaci', '#uw': 'uwagi', '#od': 'oddano',
+          '#wl': 'wlasciciel', '#st': 'stan', '#ak': 'akceptujacy', '#kan': 'kandydaci', '#uw': 'uwagi', '#od': 'oddano', '#adz': 'akceptujacyDodany',
           ...(postep !== undefined ? { '#po': 'postep' } : {}),
         },
         ExpressionAttributeValues: {
           ':os': osoba, ':byl': z.stan, ':n': z.kandydaci.length, ':dak': 'do_akceptacji', ':ak': akceptujacy, ':kan': kandydaci, ':od': oddano,
+          ...(dodany ? { ':t': true } : {}),
           ...(postep !== undefined ? { ':po': postep } : {}),
         },
       },
@@ -370,16 +394,22 @@ export async function rozstrzygnij(firma: string, idZadania: string, osoba: stri
   const stan: StanZadania = powod === undefined ? 'zrobione' : 'w_trakcie';
   const postep = powod === undefined ? `Zaakceptowane przez ${osoba}` : `Do poprawy (${osoba})`;
   const uwagi = powod === undefined ? undefined : { osoba, powod, czas: new Date().toISOString() };
+  const wyrzuc = akceptujacyDoUsuniecia(z);
+  const kandydaci = z.kandydaci.filter((o) => o !== wyrzuc);
   const ok = await zmien(
     z, stan, '#st = :dak AND #ak = :os',
-    { '#st': 'stan', '#ak': 'akceptujacy', '#po': 'postep', ...(powod !== undefined ? { '#uw': 'uwagi' } : {}) },
+    {
+      '#st': 'stan', '#ak': 'akceptujacy', '#po': 'postep', ...(powod !== undefined ? { '#uw': 'uwagi' } : {}),
+      ...(wyrzuc ? { '#kan': 'kandydaci', '#adz': 'akceptujacyDodany' } : {}),
+    },
     { ':dak': 'do_akceptacji', ':os': osoba },
-    `#st = :nowy, #po = :po${powod !== undefined ? ', #uw = :uw' : ''} REMOVE #ak`,
-    { ':nowy': stan, ':po': postep, ...(uwagi ? { ':uw': uwagi } : {}) },
+    `#st = :nowy, #po = :po${powod !== undefined ? ', #uw = :uw' : ''}${wyrzuc ? ', #kan = :kan' : ''} REMOVE #ak${wyrzuc ? ', #adz' : ''}`,
+    { ':nowy': stan, ':po': postep, ...(uwagi ? { ':uw': uwagi } : {}), ...(wyrzuc ? { ':kan': kandydaci } : {}) },
+    wyrzuc,
   );
   if (!ok) return { ok: false, kod: 'KONFLIKT' };
-  const { akceptujacy: _ak, ...reszta } = z;
-  return { ok: true, zadanie: { ...reszta, stan, postep, ...(uwagi ? { uwagi } : {}) } };
+  const { akceptujacy: _ak, akceptujacyDodany: _adz, ...reszta } = z as Zadanie & { akceptujacyDodany?: boolean };
+  return { ok: true, zadanie: { ...reszta, kandydaci, stan, postep, ...(uwagi ? { uwagi } : {}) } };
 }
 
 /** Tylko z stanu `nowe`. false (bez wyjątku), gdy ktoś już wziął lub zadanie nie istnieje. */

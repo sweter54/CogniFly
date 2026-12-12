@@ -243,9 +243,10 @@ async function changeRejected(d: RejectedDetail, l: Lookup): Promise<Draft> {
 async function quotaEvent(d: QuotaDetail, exceeded: boolean, l: Lookup): Promise<Draft> {
   const person = d.sub ? await l.personOf(d.org, d.sub) : null;
   const usage = `Miejsce na pliki: ${gb(d.usedBytes)} z ${gb(d.limitBytes)}`;
+  const percent = d.limitBytes > 0 ? ` (${Math.round((d.usedBytes / d.limitBytes) * 100)}%)` : '';
   return {
     typ: exceeded ? 'pliki.limit.przekroczony' : 'pliki.limit.blisko',
-    opis: exceeded ? `${usage} — limit przekroczony` : `${usage} (80%)`,
+    opis: exceeded ? `${usage} — limit przekroczony` : `${usage}${percent}`,
     podmiot: { org: d.org },
     task: exceeded,
     recipients: person ? [person] : unique(await l.admins(d.org)),

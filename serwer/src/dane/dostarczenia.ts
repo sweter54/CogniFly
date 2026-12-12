@@ -93,13 +93,15 @@ export async function watchOf(firma: string, repo: string, pr: number): Promise<
 /**
  * Records the latest assessment of a watch.
  *
- * Call: `await updateWatch(firma, repo, pr, { status, reasons, ... })`.
- * Expects: an existing watch.
- * Output: none.
+ * Call: `await updateWatch(firma, repo, pr, { status, reasons, ... }, acceptedSha)`.
+ * Expects: an existing watch and the `acceptedSha` the assessment was made for.
+ * Output: none; when the watch has a different `acceptedSha` (restarted by
+ * a new acceptance) or is gone, nothing is written.
  */
 export async function updateWatch(
   firma: string, repo: string, pr: number,
   patch: Pick<Watch, 'status' | 'reasons' | 'checkedAt'> & { deliveryTaskId?: string; repos?: string[] },
+  acceptedSha: string,
 ): Promise<void> {
   const names: Record<string, string> = { '#s': 'status', '#r': 'reasons', '#c': 'checkedAt' };
   const values: Record<string, unknown> = { ':s': patch.status, ':r': patch.reasons, ':c': patch.checkedAt };
@@ -114,10 +116,18 @@ export async function updateWatch(
     values[':p'] = patch.repos;
     set += ', #p = :p';
   }
-  await klient().send(new UpdateCommand({
-    TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: watchKey(repo, pr) },
-    UpdateExpression: `SET ${set}`, ExpressionAttributeNames: names, ExpressionAttributeValues: values,
-  }));
+  names['#sha'] = 'acceptedSha';
+  values[':sha'] = acceptedSha;
+  try {
+    await klient().send(new UpdateCommand({
+      TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: watchKey(repo, pr) },
+      UpdateExpression: `SET ${set}`, ConditionExpression: '#sha = :sha',
+      ExpressionAttributeNames: names, ExpressionAttributeValues: values,
+    }));
+  } catch (e) {
+    // Obserwację zrestartowała nowa akceptacja (inny sha): spóźniona ocena jest nieaktualna.
+    if ((e as { name?: string }).name !== 'ConditionalCheckFailedException') throw e;
+  }
 }
 
 /**
@@ -128,8 +138,15 @@ export async function updateWatch(
  * Output: company ids.
  */
 export async function companiesWithWatches(): Promise<string[]> {
-  const r = await klient().send(new QueryCommand({
-    TableName: nazwaTabeli(), KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': REGISTRY },
-  }));
-  return (r.Items ?? []).map((it) => it.sk as string);
+  const out: string[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await klient().send(new QueryCommand({
+      TableName: nazwaTabeli(), KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': REGISTRY },
+      ExclusiveStartKey: start,
+    }));
+    out.push(...(r.Items ?? []).map((it) => it.sk as string));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return out;
 }

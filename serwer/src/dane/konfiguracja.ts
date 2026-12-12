@@ -46,10 +46,24 @@ export async function regulyFirmy(firma: string): Promise<Regula[]> {
   return (await wszystkie(firma, 'REGULA#')).map((it) => it.regula as Regula);
 }
 
-/** Zwykły obiekt (nazwa roli -> osoby). Silnik sprawdza klucze przez Object.hasOwn. */
+/**
+ * Ids of the people marked as removed (`usunieta`) in a company.
+ *
+ * Call: `await removedPeople(firma)`.
+ * Output: a set of person ids; empty when none.
+ */
+export async function removedPeople(firma: string): Promise<Set<string>> {
+  return new Set((await wszystkie(firma, 'OSOBA#')).filter((it) => it.usunieta !== undefined).map((it) => (it.sk as string).slice('OSOBA#'.length)));
+}
+
+/**
+ * Zwykły obiekt (nazwa roli -> osoby). Silnik sprawdza klucze przez Object.hasOwn.
+ * Usunięte osoby (`usunieta`) nie występują w rolach.
+ */
 export async function roleFirmy(firma: string): Promise<Record<string, string[]>> {
+  const [role, usuniete] = await Promise.all([wszystkie(firma, 'ROLA#'), removedPeople(firma)]);
   return Object.fromEntries(
-    (await wszystkie(firma, 'ROLA#')).map((it) => [(it.sk as string).slice('ROLA#'.length), it.osoby as string[]]),
+    role.map((it) => [(it.sk as string).slice('ROLA#'.length), (it.osoby as string[]).filter((o) => !usuniete.has(o))]),
   );
 }
 
@@ -86,6 +100,7 @@ export async function subOsoby(firma: string, osoba: string): Promise<string | n
   const r = await klient().send(
     new GetCommand({ TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: `OSOBA#${osoba}` }, ConsistentRead: true }),
   );
+  if (r.Item?.usunieta !== undefined) return null;
   return typeof r.Item?.sub === 'string' ? r.Item.sub : null;
 }
 
@@ -152,7 +167,11 @@ export async function osobaPoLoginie(firma: string, login: string): Promise<stri
   const r = await klient().send(
     new GetCommand({ TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: `GITHUB#${login.toLowerCase()}` }, ConsistentRead: true }),
   );
-  return typeof r.Item?.osoba === 'string' ? r.Item.osoba : null;
+  if (typeof r.Item?.osoba !== 'string') return null;
+  const o = await klient().send(
+    new GetCommand({ TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: `OSOBA#${r.Item.osoba}` }, ConsistentRead: true }),
+  );
+  return o.Item?.usunieta !== undefined ? null : r.Item.osoba;
 }
 
 /*
@@ -229,15 +248,17 @@ async function dropProfileEntry(sub: string, firma: string): Promise<void> {
  * Updates an `OSOBA#` record keeping unrelated attributes.
  *
  * Call: `patchPerson(firma, osoba, {rola: 'admin'}, ['usunieta'])`.
- * Input: attributes to set and attribute names to remove.
+ * Input: attributes to set and attribute names to remove; `onlyNew`
+ * makes it fail with ConditionalCheckFailed when the record exists.
  * Output: nothing. Names go through placeholders (reserved words).
  */
-const patchPerson = (firma: string, osoba: string, set: Record<string, unknown>, remove: string[] = []) => {
+const patchPerson = (firma: string, osoba: string, set: Record<string, unknown>, remove: string[] = [], onlyNew = false) => {
   const keys = [...Object.keys(set), ...remove];
   const sets = Object.keys(set).map((k) => `#${k} = :${k}`).join(', ');
   const expr = `SET ${sets}${remove.length ? ` REMOVE ${remove.map((k) => `#${k}`).join(', ')}` : ''}`;
   return klient().send(new UpdateCommand({
     TableName: nazwaTabeli(), Key: { pk: pk(firma), sk: `OSOBA#${osoba}` }, UpdateExpression: expr,
+    ...(onlyNew ? { ConditionExpression: 'attribute_not_exists(sk)' } : {}),
     ExpressionAttributeNames: Object.fromEntries(keys.map((k) => [`#${k}`, k])),
     ExpressionAttributeValues: Object.fromEntries(Object.entries(set).map(([k, v]) => [`:${k}`, v])),
   })).then(() => {});
@@ -279,10 +300,27 @@ export async function applyMember(firma: string, m: Member, at: string): Promise
   const found = findPerson(records, m);
   if (!found && m.email === undefined) return 'skipped';
   if (found && (isStale(at, found.tozsamoscAt) || (m.email === undefined && found.usunieta !== undefined))) return 'skipped';
-  const osoba = found ? personOf(found) : personIdFor(m.email!, new Set(records.map(personOf)));
   const email = m.email ?? (found!.email as string);
   if (typeof found?.sub === 'string' && found.sub !== m.sub) await dropProfileEntry(found.sub, firma);
-  await patchPerson(firma, osoba, { email, rola: roleOf(m.role), sub: m.sub, tozsamoscAt: at }, ['usunieta']);
+  const attrs = { email, rola: roleOf(m.role), sub: m.sub, tozsamoscAt: at };
+  let osoba: string;
+  if (found) {
+    osoba = personOf(found);
+    await patchPerson(firma, osoba, attrs, ['usunieta']);
+  } else {
+    // Nowe id tylko warunkowym zapisem; przy konflikcie (równoległy zapis) następne wolne id.
+    const taken = new Set(records.map(personOf));
+    for (;;) {
+      osoba = personIdFor(m.email!, taken);
+      try {
+        await patchPerson(firma, osoba, attrs, ['usunieta'], true);
+        break;
+      } catch (e) {
+        if ((e as { name?: string }).name !== 'ConditionalCheckFailedException') throw e;
+        taken.add(osoba);
+      }
+    }
+  }
   await zapiszTozsamosc(m.sub, firma, osoba);
   await ensureContact(firma, osoba, email);
   return found ? 'updated' : 'added';

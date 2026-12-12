@@ -3,7 +3,7 @@ import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import type { Zdarzenie } from '@cognifly/wspolne';
 import { taskMode, type TaskMode } from '../cdc/mode.js';
-import { oznaczOpublikowane, zapiszZdarzenie } from '../dane/historia.js';
+import { czekajacaPublikacja, oznaczOpublikowane, zapiszZdarzenie } from '../dane/historia.js';
 import { CI_ONLY_EVENTS, deliverySignal } from '../dostarczenia/sygnal.js';
 import { mapujGithub } from './mapuj-github.js';
 import { platformEntry } from './koperta.js';
@@ -23,8 +23,8 @@ export function zweryfikujPodpis(cialo: string, naglowek: string | undefined, se
   return podany.length === oczekiwany.length && timingSafeEqual(podany, oczekiwany);
 }
 
-async function pobierzSekret(firma: string): Promise<string | undefined> {
-  const w = sekrety.get(firma);
+async function pobierzSekret(firma: string, odswiez = false): Promise<string | undefined> {
+  const w = odswiez ? undefined : sekrety.get(firma);
   if (w !== undefined) return w;
   try {
     const r = await sm.send(new GetSecretValueCommand({ SecretId: `cognifly-test/github/${firma}` }));
@@ -54,14 +54,22 @@ interface Zadanie {
  *
  * Call: `await recordAndPublish(zdarzenie, 'cdc')`.
  * Expects: a mapped event and a mode other than `stare`.
- * Output: true when the event is safe (a duplicate delivery counts: the
- * `EVT` marker means it was handled once; mode `przerwa` only records).
+ * Output: true when the event is safe (mode `przerwa` only records; a
+ * duplicate delivery counts, unless the first one failed to publish:
+ * then `opublikowano` is still `false` and the duplicate publishes it).
  * False when the publish to the Platforma bus failed; the history entry
- * then stays `opublikowano: false` for replay. In `cdc` the entry turns
- * `true` after a successful publish.
+ * then stays `opublikowano: false` for replay and for a redelivery. In
+ * `cdc` the entry turns `true` after a successful publish.
  */
-async function recordAndPublish(z: Zdarzenie, mode: Exclude<TaskMode, 'stare'>): Promise<boolean> {
-  if ((await zapiszZdarzenie(z, 90, false)) === 'DUPLIKAT' || mode === 'przerwa') return true;
+async function recordAndPublish(wejsciowe: Zdarzenie, mode: Exclude<TaskMode, 'stare'>): Promise<boolean> {
+  let z = wejsciowe;
+  const zapis = await zapiszZdarzenie(z, 90, false);
+  if (mode === 'przerwa') return true;
+  if (zapis === 'DUPLIKAT') {
+    const czeka = await czekajacaPublikacja(z); // kopia z oryginalnym `czas` (klucz wpisu historii)
+    if (!czeka) return true;
+    z = czeka;
+  }
   try {
     const szyna = process.env.PLATFORMA_SZYNA;
     if (!szyna) throw new Error('brak PLATFORMA_SZYNA');
@@ -92,7 +100,20 @@ export async function handler(z: Zadanie): Promise<{ statusCode: number; body: s
     if (e instanceof BladSekretu) return odp(500); // GitHub ponowi dostawę; przyczyna jest w logach
     throw e;
   }
-  if (!sekret || !zweryfikujPodpis(cialo, naglowki['x-hub-signature-256'], sekret)) return odp(401);
+  const podpis = naglowki['x-hub-signature-256'];
+  if (!sekret) return odp(401);
+  if (!zweryfikujPodpis(cialo, podpis, sekret)) {
+    // Sekret mógł zostać zmieniony po zapisaniu w pamięci podręcznej: odrzuć wpis i sprawdź raz jeszcze.
+    sekrety.delete(firma);
+    let swiezy: string | undefined;
+    try {
+      swiezy = await pobierzSekret(firma, true);
+    } catch (e) {
+      if (e instanceof BladSekretu) return odp(500);
+      throw e;
+    }
+    if (!swiezy || swiezy === sekret || !zweryfikujPodpis(cialo, podpis, swiezy)) return odp(401);
+  }
 
   const idDostawy = naglowki['x-github-delivery'];
   const nazwa = naglowki['x-github-event'];

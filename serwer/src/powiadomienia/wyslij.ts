@@ -1,6 +1,6 @@
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import type { Kanal } from '@cognifly/wspolne';
-import { kontaktOsoby } from '../dane/konfiguracja.js';
+import { kontaktOsoby, removedPeople } from '../dane/konfiguracja.js';
 import { wyslijDiscord } from './discord.js';
 import { wyslijEmail } from './email.js';
 import { formatuj, type DoFormatu } from './format.js';
@@ -30,7 +30,9 @@ export async function wyslijPowiadomienia(
   let wyslane = 0;
   const bledy: string[] = [];
 
+  const usuniete = await removedPeople(firma); // usunięta osoba nie dostaje powiadomień
   for (const { osoba, kanaly } of odbiorcy) {
+    if (usuniete.has(osoba)) continue;
     // `claude` pomijany: skrzynka = kolejka zadań
     const potrzebne = [...new Set(kanaly)].filter((k) => k === 'email' || k === 'discord');
     if (potrzebne.length === 0) continue;
