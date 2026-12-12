@@ -1,16 +1,15 @@
-// Non-secret settings. Entry points (API, Cognito client, region, Identity,
+// Non-secret settings. Entry points (Cognito client, region, Identity,
 // CDC host) are built into the app and cannot be changed by users. Nothing
 // about a company is built in: its id, person and file server come from the
-// service (`GET /ja`). Only the user's choices — company and work folder —
+// service (`GET /me`). Only the user's choices — company and work folder —
 // are stored.
 import { readJson, writeJson, type KeyValueStore } from './storage.js';
 
 /** Connection settings of the app. */
 export interface AppConfig {
-  apiUrl: string;
   clientId: string;
   region: string;
-  /** The company the person chose (`''` = none yet: the app waits for `GET /ja`). */
+  /** The company the person chose (`''` = none yet: the app waits for `GET /me`). */
   company: string;
   /** Optional absolute folder for Claude Code sessions (`''` = none). */
   workFolder: string;
@@ -23,7 +22,7 @@ export interface AppConfig {
   identityUrl: string;
   /**
    * The one host the person's token may be sent to as CDC (`cdcUrl`
-   * from `GET /ja` must be `https` on exactly this host). Built in
+   * from `GET /me` must be `https` on exactly this host). Built in
    * like the other connection values and listed in the Tauri HTTP
    * scope; a new CDC address needs a new app release (spec §3.2).
    * `''` = not known yet: the app makes no CDC call and says so.
@@ -33,7 +32,6 @@ export interface AppConfig {
 
 /** Built-in entry points (test account, eu-central-1); no company, no file server. */
 export const DEFAULT_CONFIG: Readonly<AppConfig> = Object.freeze({
-  apiUrl: 'https://td5k44easl.execute-api.eu-central-1.amazonaws.com',
   clientId: '130crcifqe1l4uggfap3p7kiml',
   region: 'eu-central-1',
   company: '',
@@ -76,8 +74,7 @@ export type ConfigCheck =
  * Expects: anything; strings are trimmed.
  * Output: `{ ok: true, config }` with URLs stripped of trailing
  * slashes, or `{ ok: false, field }` naming the first invalid field.
- * Rules: API URL must be https without credentials/query/fragment;
- * Identity URL empty or likewise (https);
+ * Rules: Identity URL empty or https without credentials/query/fragment;
  * CDC host empty or a plain host name (lowercased, optional port);
  * client id alphanumeric; region like `eu-central-1`; company
  * lowercase letters, digits and dashes (may be empty); work folder
@@ -85,7 +82,6 @@ export type ConfigCheck =
  */
 export function validateConfig(input: unknown): ConfigCheck {
   const config: AppConfig = {
-    apiUrl: trimmedField(input, 'apiUrl').replace(/\/+$/, ''),
     clientId: trimmedField(input, 'clientId'),
     region: trimmedField(input, 'region'),
     company: trimmedField(input, 'company'),
@@ -100,7 +96,6 @@ export function validateConfig(input: unknown): ConfigCheck {
     if (clean === null) return { ok: false, field: 'filesFolders' };
     config.filesFolders = clean;
   }
-  if (!isSafeHttpsUrl(config.apiUrl)) return { ok: false, field: 'apiUrl' };
   if (!CLIENT_ID.test(config.clientId)) return { ok: false, field: 'clientId' };
   if (!REGION.test(config.region)) return { ok: false, field: 'region' };
   if (!COMPANY.test(config.company)) return { ok: false, field: 'company' };

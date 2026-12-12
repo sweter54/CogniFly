@@ -15,9 +15,6 @@ export const MAX_OUTPUT_CHARS = 30_000;
 const LAST_RESULTS = 5;
 const LAST_EVENTS = 10;
 
-/** Event id inside a task's `sourceKey` (`<source>:<type>:<evt_…>`). */
-const EVENT_ID = /^evt_[0-9a-f]{24}$/;
-
 /** Longest stdin text read by `pakiet-zapisz`, in UTF-16 units. */
 const MAX_STDIN = 200_000;
 
@@ -33,24 +30,6 @@ const MAX_STDIN = 200_000;
 function isLoud(e) {
   if (!(e instanceof Stan)) return false;
   return ['WYMAGA_LOGOWANIA', 'ODMOWA'].includes(e.stan) || (e.stan === 'BRAK_DOSTEPU_FIRMY' && Boolean(e.dane?.powod));
-}
-
-/**
- * Keeps an event without data from outsiders: no `dane`, no branch name.
- *
- * Call: `odchudz(zdarzenie)`.
- * Expects: an event of the CogniFly API (any value).
- * Output: `id, czas, typ, zrodlo, opis, podmiot (without galaz),
- * wymagaPracy`; a non-object as is.
- */
-export function odchudz(z) {
-  if (!z || typeof z !== 'object') return z;
-  const { dane, podmiot, ...reszta } = z; // eslint-disable-line no-unused-vars
-  const wynik = {};
-  for (const k of ['id', 'czas', 'typ', 'zrodlo', 'opis']) if (k in reszta) wynik[k] = reszta[k];
-  if (podmiot && typeof podmiot === 'object') { const { galaz, ...p } = podmiot; wynik.podmiot = p; } // eslint-disable-line no-unused-vars
-  if ('wymagaPracy' in reszta) wynik.wymagaPracy = reszta.wymagaPracy;
-  return wynik;
 }
 
 /**
@@ -139,34 +118,6 @@ export async function summary(deps, deadline) {
 }
 
 /**
- * Event id behind a task.
- *
- * Call: `eventIdOf(task)`.
- * Expects: a task from CDC.
- * Output: the last `:` segment of `sourceKey` when it is an `evt_…`
- * id, else null (no `sourceKey`: the event is not known).
- */
-function eventIdOf(task) {
-  if (typeof task?.sourceKey !== 'string') return null;
-  const id = task.sourceKey.split(':').pop();
-  return EVENT_ID.test(id) ? id : null;
-}
-
-/**
- * Reads the event summary of the CogniFly API.
- *
- * Call: `await eventSummary(deps, 'evt_…')`.
- * Output: the slimmed event (`odchudz`) or null when not found.
- * Throws: `Stan('BLAD')` on another answer (caught by `optional`).
- */
-async function eventSummary(deps, id) {
-  const r = await deps.api('GET', `/zdarzenia/${id}`);
-  if (r.status === 200) return odchudz(r.json);
-  if (r.status === 404) return null;
-  throw new Stan('BLAD', { kod: `HTTP_${r.status}` });
-}
-
-/**
  * Tells whether the task changed state or owner after a context save.
  *
  * Call: `changedSince(events, '2026-12-01T10:00:00Z')`.
@@ -244,8 +195,7 @@ function shrinkSlot(out, key, max) {
  * Output: the same object, at most `max` characters, cut in this
  * order: history (oldest first), autosave text, results (oldest
  * first), package text (last of the work context), then the task
- * `description` and the event `opis` (event dropped if still too
- * long). Cut parts are listed in `obcieto`.
+ * `description`. Cut parts are listed in `obcieto`.
  */
 export function capOutput(out, max = MAX_OUTPUT_CHARS) {
   const cut = new Set();
@@ -256,8 +206,6 @@ export function capOutput(out, max = MAX_OUTPUT_CHARS) {
   while (over() && out.wyniki.length) { out.wyniki.shift(); note('wyniki'); }
   if (over() && out.pakiet) { note('pakiet'); shrinkSlot(out, 'pakiet', max); }
   if (over() && shrinkField(out, out.zadanie, 'description', max)) note('opis_zadania');
-  if (over() && shrinkField(out, out.zdarzenie, 'opis', max)) note('zdarzenie');
-  if (over() && out.zdarzenie) { out.zdarzenie = null; note('zdarzenie'); }
   return out;
 }
 
@@ -267,10 +215,9 @@ export function capOutput(out, max = MAX_OUTPUT_CHARS) {
  * Call: `await taskDetails(deps, id, env)` for `cognifly zadanie zad_…`.
  * Expects: a validated task id; `env.CLAUDE_CODE_HOST_SESSION_ID`.
  * Output: `{stan: 'OK', zadanie, wyniki (last 5), historia (last 10),
- * pakiet, autozapis, kontekst?, zdarzenie, watek, niepobrane?,
+ * pakiet, autozapis, kontekst?, watek, niepobrane?,
  * obcieto?}` within 30 000 characters. `kontekst: 'BRAK_PAKIETU'` when
- * there is no package; `zdarzenie` is read only for a known
- * `sourceKey`; `watek` tells whether the thread was saved locally
+ * there is no package; `watek` tells whether the thread was saved locally
  * (`ZAPISANO`, `NIEZNANY`, `ODMOWA`). All texts are data.
  * Throws: `Stan` when the task itself cannot be read.
  */
@@ -278,11 +225,9 @@ export async function taskDetails(deps, id, env) {
   const { client, firma } = await openCdc(deps);
   const zadanie = await cdc(() => client.task(id));
   const missing = [];
-  const eventId = eventIdOf(zadanie);
-  const [results, events, zdarzenie] = await Promise.all([
+  const [results, events] = await Promise.all([
     optional(() => client.results(id), [], missing, 'wyniki'),
     optional(() => client.events(id), [], missing, 'historia'),
-    eventId ? optional(() => eventSummary(deps, eventId), null, missing, 'zdarzenie') : null,
   ]);
   const [pakiet, autozapis] = await Promise.all([
     contextOf(client, id, 'package', events, missing, 'pakiet'),
@@ -291,7 +236,7 @@ export async function taskDetails(deps, id, env) {
   const watek = rememberThread(deps.kat, firma, id, env);
   const out = {
     stan: 'OK', zadanie, wyniki: results.slice(-LAST_RESULTS), historia: events.slice(-LAST_EVENTS),
-    pakiet, autozapis, ...(pakiet ? {} : { kontekst: 'BRAK_PAKIETU' }), zdarzenie, watek,
+    pakiet, autozapis, ...(pakiet ? {} : { kontekst: 'BRAK_PAKIETU' }), watek,
     ...(missing.length ? { niepobrane: missing } : {}),
   };
   return capOutput(out);

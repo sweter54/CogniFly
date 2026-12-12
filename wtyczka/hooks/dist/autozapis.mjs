@@ -203,6 +203,11 @@ async function wymagajDostepu(ctx, sesja) {
   if (!d.aktywny) throw odmowaDostepu(ctx.kat, d.powod);
 }
 
+// cli/lib/autosave.mjs
+import { closeSync as closeSync2, fstatSync, lstatSync as lstatSync2, openSync as openSync2, readdirSync, readSync } from "node:fs";
+import { hostname as hostname2 } from "node:os";
+import { join as join2 } from "node:path";
+
 // ../wspolne/src/api.ts
 var TASK_STATES = ["wolne", "w_trakcie", "do_akceptacji", "zrobione", "anulowane"];
 var THREAD_PATTERN = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -349,6 +354,12 @@ function itemsOf(body) {
   if (isObject(body) && Array.isArray(body.items)) return body.items;
   throw local("CDC_NIEZGODNE");
 }
+function subsOf(body) {
+  const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body.items) ? body.items : null;
+  if (list === null) throw local("CDC_NIEZGODNE");
+  const subs = list.map((x) => typeof x === "string" ? x : isObject(x) && typeof x.sub === "string" ? x.sub : "").filter((x) => x !== "");
+  return [...new Set(subs)];
+}
 function listOf(body) {
   if (Array.isArray(body) && body.every(isObject)) return body;
   throw local("CDC_NIEZGODNE");
@@ -432,6 +443,14 @@ function cdcClient(opts) {
     async results(id) {
       return listOf((await send({ method: "GET", path: `${taskPath(id)}/results` })).body);
     },
+    async acceptors(id) {
+      const { body } = await send({ method: "GET", path: `${taskPath(id)}/acceptors` });
+      return subsOf(body);
+    },
+    async spaceMembers(spaceId) {
+      const { body } = await send({ method: "GET", path: `${orgPath}/spaces/${encodeURIComponent(spaceId)}/members` });
+      return subsOf(body);
+    },
     async events(id) {
       return listOf((await send({ method: "GET", path: `${taskPath(id)}/events` })).body);
     },
@@ -461,6 +480,43 @@ function cdcClient(opts) {
       }));
       return { items };
     }, { items: [] }),
+    async agents() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/agents` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      return list.filter(isObject).map(toAgent);
+    },
+    async skills() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/skills` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      const out = [];
+      for (const v of list) {
+        if (!isObject(v)) continue;
+        try {
+          out.push(toAgent(v));
+        } catch {
+        }
+      }
+      return out;
+    },
+    async myRole() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me` });
+      return isObject(body) && typeof body.role === "string" ? body.role : null;
+    },
+    async setAgentStatus(id, status, version) {
+      const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
+      if (!isObject(body)) throw local("CDC_NIEZGODNE");
+      return toAgent(body);
+    },
+    async previewSource(target) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/releases/preview`, body: target });
+      return toPreview(body);
+    },
+    async releaseSource(target, files, note) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/releases`, body: { ...target, files, ...note ? { note } : {} } });
+      const n = isObject(body) && isObject(body.release) ? body.release.n : void 0;
+      if (typeof n !== "number") throw local("CDC_NIEZGODNE");
+      return { n };
+    },
     async notifications() {
       const { body } = await send({ method: "GET", path: `${orgPath}/notifications?unread=1` });
       const items = itemsOf(body);
@@ -471,6 +527,63 @@ function cdcClient(opts) {
       const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
     }
+  };
+}
+function toAgent(v) {
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
+  if (typeof id !== "string" || typeof handle !== "string" || typeof version !== "number") throw local("CDC_NIEZGODNE");
+  if (scope !== "firma" && scope !== "osoba") throw local("CDC_NIEZGODNE");
+  if (status !== "aktywny" && status !== "wylaczony") throw local("CDC_NIEZGODNE");
+  return {
+    id,
+    handle,
+    scope,
+    status,
+    version,
+    title: typeof title === "string" ? title : handle,
+    source: source === "katalog" || source === "heartwood" ? source : "wlasny",
+    ...typeof pinnedRelease === "number" ? { pinnedRelease } : {},
+    ...typeof canEdit === "boolean" ? { canEdit } : {},
+    ...typeof canRelease === "boolean" ? { canRelease } : {},
+    ...typeof reason === "string" ? { reason } : {}
+  };
+}
+function toPreview(body) {
+  if (!isObject(body)) throw local("CDC_NIEZGODNE");
+  const list = (v) => Array.isArray(v) ? v.filter(isObject) : [];
+  const files = list(body.files).map((f) => {
+    if (typeof f.path !== "string" || typeof f.versionId !== "string" || typeof f.sha256 !== "string") throw local("CDC_NIEZGODNE");
+    return {
+      path: f.path,
+      versionId: f.versionId,
+      sha256: f.sha256,
+      ...typeof f.size === "number" ? { size: f.size } : {},
+      ...typeof f.author === "string" ? { author: f.author } : {}
+    };
+  });
+  const diff = isObject(body.diff) ? body.diff : {};
+  const paths = (v) => list(v).filter((x) => typeof x.path === "string").map((x) => ({ path: String(x.path), ...typeof x.author === "string" ? { author: x.author } : {} }));
+  const pinned = isObject(body.pinned) && typeof body.pinned.n === "number" ? { n: body.pinned.n, ...typeof body.pinned.releasedAt === "string" ? { releasedAt: body.pinned.releasedAt } : {}, ...typeof body.pinned.releasedBy === "string" ? { releasedBy: body.pinned.releasedBy } : {} } : void 0;
+  return {
+    exists: body.exists === true,
+    ...pinned ? { pinned } : {},
+    files,
+    diff: { added: paths(diff.added), changed: paths(diff.changed), removed: paths(diff.removed).map((x) => ({ path: x.path })), unchanged: typeof diff.unchanged === "number" ? diff.unchanged : 0 },
+    pending: list(body.pending).filter((x) => typeof x.path === "string").map((x) => ({
+      path: String(x.path),
+      ...typeof x.by === "string" ? { by: x.by } : {},
+      ...typeof x.since === "string" ? { since: x.since } : {}
+    })),
+    checks: list(body.checks).filter((x) => typeof x.code === "string").map((x) => ({
+      code: String(x.code),
+      message: typeof x.message === "string" ? x.message : "",
+      ...typeof x.path === "string" ? { path: x.path } : {}
+    })),
+    agentsUsing: list(body.agentsUsing).filter((x) => typeof x.id === "string" && typeof x.handle === "string").map((x) => ({
+      id: String(x.id),
+      handle: String(x.handle),
+      scope: String(x.scope ?? "")
+    }))
   };
 }
 function str(dane, key) {
@@ -569,11 +682,6 @@ async function openCdc(deps, { timeoutMs } = {}) {
   });
   return { client, sub: typeof r.json.sub === "string" ? r.json.sub : "", firma: entry.firma };
 }
-
-// cli/lib/autosave.mjs
-import { closeSync as closeSync2, fstatSync, lstatSync as lstatSync2, openSync as openSync2, readdirSync, readSync } from "node:fs";
-import { hostname as hostname2 } from "node:os";
-import { join as join2 } from "node:path";
 
 // cli/lib/threads.mjs
 var THREADS_FILE = "watki.json";

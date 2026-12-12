@@ -1,4 +1,4 @@
-// Content tests of the plugin texts (skills, command, hooks, versions).
+// Content tests of the plugin texts (skill, hooks, versions).
 // They check the rules the skill gives the model; whether the model
 // recognises an instruction-like context is checked by hand (S13).
 import { describe, it, expect } from 'vitest';
@@ -11,8 +11,6 @@ import { fileURLToPath } from 'node:url';
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => readFileSync(join(KORZEN, ...p), 'utf8');
 const SKILL = read('skills', 'cognifly', 'SKILL.md');
-const GITHUB_SKILL = read('skills', 'github', 'SKILL.md');
-const COMMAND = read('commands', 'wyslij-komentarz.md');
 
 /** Section of a markdown text from its `## heading` to the next one. */
 const section = (text, title) => {
@@ -27,19 +25,15 @@ describe('skill cognifly', () => {
   it('skill_has_no_removed_commands', () => {
     // `pakiet-usun` is a kept command: only a bare `usun` is the removed one
     const removed = /\b(biore|przekaz|odrzuc|(?<!pakiet-)usun|akceptuj|do-poprawy|PRZEKAZANE|ODRZUCONE|ZAAKCEPTOWANE|WZIETE)\b|stan zad_/;
-    for (const [name, text] of [['SKILL.md', SKILL], ['wyslij-komentarz.md', COMMAND]]) {
-      expect(text.match(removed)?.[0], name).toBeUndefined();
-    }
-    for (const kept of ['zadanie zad_', 'skrzynka', 'zglos-cr', 'osoby', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis wlacz', 'autozapis wylacz', 'autozapis stan', 'autozapis wyczysc', 'ocena-dostarczenia', 'konfiguruj', 'wyloguj']) {
+    expect(SKILL.match(removed)?.[0], 'SKILL.md').toBeUndefined();
+    for (const kept of ['zadanie zad_', 'skrzynka', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis wlacz', 'autozapis wylacz', 'autozapis stan', 'autozapis wyczysc', 'konfiguruj', 'wyloguj']) {
       expect(SKILL, kept).toContain(kept);
     }
   });
 
   it('skills_call_the_bundle_path', () => {
-    for (const [name, text] of [['cognifly', SKILL], ['github', GITHUB_SKILL]]) {
-      expect(text, name).toContain('${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs');
-      expect(text.replace(/cli\/dist\/cognifly\.mjs/g, ''), name).not.toContain('cli/cognifly.mjs');
-    }
+    expect(SKILL).toContain('${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs');
+    expect(SKILL.replace(/cli\/dist\/cognifly\.mjs/g, '')).not.toContain('cli/cognifly.mjs');
   });
 
   it('skill_text_requires_consent_before_save_delete_and_enable_autosave_and_full_text_first', () => {
@@ -100,15 +94,9 @@ describe('skill cognifly', () => {
     const work = section(SKILL, 'Praca nad zadaniem („Pracuj nad zadaniem CogniFly zad_…”)');
     expect(work).toMatch(/Najpierw uruchom `zadanie zad_<id>`/);
     expect(work).toMatch(/NIEZNANY[^\n]*autozapis nie obejmie tej sesji/);
-    expect(work).toMatch(/brak zdarzenia[\s\S]*zapytaj człowieka/);
+    expect(work).toMatch(/zapytaj człowieka/);
     expect(SKILL).toMatch(/zadania_zwolnij[^\n]*`to` = `sub`/);
     expect(SKILL).toMatch(/Gdy odpowiedź ma pole `komunikat`, \*\*pokaż je dosłownie\*\*/);
-  });
-
-  it('command wyslij-komentarz points to the release step', () => {
-    expect(COMMAND).toContain('nastepnyKrok.zwolnij');
-    expect(COMMAND).toContain('zadania_zwolnij');
-    expect(COMMAND).toContain('BRAK_OSOBY');
   });
 });
 
