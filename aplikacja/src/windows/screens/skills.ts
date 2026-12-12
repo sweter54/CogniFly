@@ -186,6 +186,7 @@ export function mountSkills(call: Call): SkillsScreen {
     )));
     const elsewhere = [...(v.list?.foreign ?? []), ...(v.list?.elsewhere ?? [])];
     byId('skills-elsewhere').hidden = elsewhere.length === 0;
+    byId('skills-elsewhere-title').textContent = `Nie z Heartwood (tylko podgląd, ${elsewhere.length})`;
     fill('skills-foreign', elsewhere.map((f) => row(el('span', f.name, 'name'), badge(f.kind), badge(f.origin))));
   }
 
@@ -209,8 +210,9 @@ export function mountSkills(call: Call): SkillsScreen {
    */
   function drawAgents(v: SkillsView): void {
     const note = byId('agents-note');
-    note.textContent = v.agentsNote ?? '';
-    note.hidden = v.agentsNote === null;
+    const text = v.agentsNote ?? (v.agents.length === 0 ? 'Ta firma nie ma jeszcze agentów. Gdy się pojawią, wybierzesz jednego przy „Pracuj w Claude”.' : null);
+    note.textContent = text ?? '';
+    note.hidden = text === null;
     fill('agents-list', v.agents.map((a) => {
       const on = a.status === 'aktywny';
       const toggle = button(on ? 'Wyłącz' : 'Włącz', 'secondary');
@@ -307,9 +309,14 @@ export function mountSkills(call: Call): SkillsScreen {
     /** Draws the preview: files, differences, checks and who edits. */
     const drawPreview = (p: ReleasePreview, unsent: boolean): void => {
       byId('rel-pinned').textContent = p.pinned
-        ? `Obecnie wydana wersja ${p.pinned.n}. Zmiany: ${p.diff.added.length} nowych, ${p.diff.changed.length} zmienionych, ${p.diff.removed.length} usuniętych.`
+        ? `Obecnie wydana wersja ${p.pinned.n}. Od niej: ${p.diff.added.length} nowych, ${p.diff.changed.length} zmienionych, ${p.diff.removed.length} usuniętych plików.`
         : 'To będzie pierwsza wersja.';
-      fill('rel-files', p.files.map((f) => row(el('span', f.path, 'name'), el('span', f.author ?? '', 'meta'))));
+      const added = new Set(p.diff.added.map((f) => f.path));
+      const changed = new Set(p.diff.changed.map((f) => f.path));
+      fill('rel-files', p.files.map((f) => row(
+        el('span', f.path, 'name'),
+        el('span', added.has(f.path) ? 'nowy' : changed.has(f.path) ? 'zmieniony' : 'bez zmian', 'meta'),
+      )));
       const blocks = p.pending.map((x) => `Niewysłane zmiany: ${x.path}${x.by ? ` (${x.by}${x.since ? `, od ${x.since}` : ''})` : ''}`);
       fill('rel-checks', [...p.checks.map((c) => el('li', `${c.message}${c.path ? ` — ${c.path}` : ''}`)), ...blocks.map((t) => el('li', t))]);
       const using = byId('rel-extra');

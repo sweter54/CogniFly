@@ -6,6 +6,7 @@
 //! Errors are short codes (`BAD_REQUEST`, `NOT_RUNNING`, `TIMEOUT`,
 //! `BAD_RESPONSE`) mapped to Polish texts by the UI.
 
+pub mod orgs;
 pub mod service;
 pub mod skills;
 pub mod socket;
@@ -28,7 +29,8 @@ fn home() -> Option<PathBuf> {
 ///
 /// Call: `invoke('heartwood_info', { company, folder })`.
 /// Expects: a company id and the folder the person chose (`''` =
-/// the default `~/Heartwood/<company>`); both come from the app's
+/// the folder Heartwood has registered for the company, else the
+/// default `~/Heartwood/<company>`); both come from the app's
 /// config, not from page content.
 /// Output: `{ state, root, company, custom }`: `running`, `no_service`,
 /// `not_installed` or `no_folder`. Nothing is started or created.
@@ -41,7 +43,10 @@ pub async fn heartwood_info(
     let home = home();
     let root = match (&home, folder.is_empty()) {
         (_, false) => service::company_folder(std::path::Path::new(""), &company, &folder),
-        (Some(h), true) if !company.is_empty() => service::company_folder(h, &company, ""),
+        (Some(h), true) if !company.is_empty() => match orgs::registered_folder(h, &company).await {
+            Some(registered) => registered,
+            None => service::company_folder(h, &company, ""),
+        },
         _ => return Err("BAD_REQUEST".to_string()),
     };
     service::socket_for(&root.to_string_lossy())?;

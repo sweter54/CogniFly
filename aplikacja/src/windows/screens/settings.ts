@@ -32,7 +32,6 @@ function renderAccount(account: Account): void {
 }
 
 /** Text of a company's server line when it has none the app trusts. */
-const NO_SERVER_TEXT = 'nie skonfigurowany';
 
 /**
  * Saves the folder chosen for a company's files and redraws the list.
@@ -68,7 +67,8 @@ function renderFiles(rows: Account['files'], call: Call, reload: () => Promise<v
     const li = el('li', '');
     li.append(el('strong', r.firma, 'company-name'));
     const server = el('span', '', 'files-line');
-    server.append('Serwer: ', el('code', r.server ?? NO_SERVER_TEXT, r.server ? '' : 'muted'));
+    if (r.server) server.append('Serwer: ', el('code', r.server));
+    server.hidden = r.server === null;
     const folder = el('span', '', 'files-line');
     folder.append('Folder: ', pathEl('code', r.folder));
     if (r.custom) folder.append(el('span', ' · wybrany przez Ciebie', 'muted'));
