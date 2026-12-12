@@ -32,7 +32,7 @@ describe('attentionQueue', () => {
   });
 
   it('orders offline, conflicts, unsent spaces, tasks, then the error', () => {
-    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione', 'x', { alarm: undefined })] }, STATUS_REPLY, { ...running, lastError: 'ROOT_TOO_LONG' }));
+    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione', 'x', { alarm: undefined })] }, STATUS_REPLY, { ...running, state: 'disabled', lastError: 'ROOT_TOO_LONG' }));
     expect(keys(items)).toEqual([
       'offline', `conflict:${conflictKey('ws:w1', 'b.docx')}`, `conflict:${conflictKey('ws:w1', 'c.docx')}`, 'unsent:ws:w1', 'unsent:prv:michal',
       `task:${task(1).id}`, 'hw-error',
@@ -117,10 +117,18 @@ describe('attentionQueue', () => {
   });
 
   it('spells out a Heartwood error code and keeps daemon text', () => {
-    expect(attentionQueue(view({}, null, { ...running, lastError: 'NOT_RUNNING' }))[0]!.text).toMatch(/^Pliki: Heartwood/);
-    expect(attentionQueue(view({}, null, { ...running, lastError: 'exit status: 1' }))[0]).toEqual({
+    expect(attentionQueue(view({}, null, { ...running, state: 'restarting', lastError: 'NOT_RUNNING' }))[0]!.text).toMatch(/^Pliki: Heartwood/);
+    expect(attentionQueue(view({}, null, { ...running, state: 'restarting', lastError: 'exit status: 1' }))[0]).toEqual({
       key: 'hw-error', text: 'Pliki: exit status: 1', action: { kind: 'screen', screen: 'files' },
     });
+  });
+
+  it('does_not_show_an_old_daemon_error_while_the_daemon_runs', () => {
+    expect(keys(attentionQueue(view({}, STATUS_REPLY, { ...running, lastError: 'daemon exited: exit status: 1' })))).not.toContain('hw-error');
+  });
+
+  it.each(['DISABLED', 'NOT_INSTALLED'])('does_not_list_%s_as_something_to_do', (code) => {
+    expect(keys(attentionQueue(view({}, null, { ...running, state: 'disabled', lastError: code })))).not.toContain('hw-error');
   });
 
   it('moves items up once higher ones are resolved', () => {

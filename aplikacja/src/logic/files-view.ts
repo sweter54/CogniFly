@@ -182,7 +182,7 @@ const TASK_WORK_PREFIX = 'cdc:';
 export function filesViewModel(files: FilesView): FilesModel {
   const s = files.status;
   return {
-    banner: bannerText(files.info, s !== null, s?.connected ?? false, s?.paused ?? null),
+    banner: bannerText(files.info, s !== null, s?.connected ?? false, s?.paused ?? null, files.statusError),
     ready: s !== null,
     spaces: (s?.spaces ?? []).map((sp) => ({
       label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: sp.unsent,
@@ -219,19 +219,20 @@ export function syncSummary(m: FilesModel): SyncSummary {
 /**
  * Banner text for the supervisor state and connection.
  *
- * Call: `bannerText(info, hasStatus, connected, paused)`.
+ * Call: `bannerText(info, hasStatus, connected, paused, statusError?)`.
  * Expects: supervisor info; whether a status is known and online; the
- * reason the daemon paused its sync (`null` = not paused).
+ * reason the daemon paused its sync (`null` = not paused); the code
+ * of why a running daemon gave no status.
  * Output: the folder refusal (`BAD_ROOT`, `ROOT_TOO_LONG`) or the
- * state's `hwMessage`, "no answer" for a running daemon
- * without status, the offline text, or `null` (also while starting).
+ * state's `hwMessage`, the status error's text ("no answer" by
+ * default) for a running daemon without status, the offline text, or `null` (also while starting).
  */
-function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null): string | null {
+function bannerText(info: HwInfo, hasStatus: boolean, connected: boolean, paused: string | null, statusError?: string): string | null {
   if (info.state === 'disabled' && info.lastError && ROOT_CODES.includes(info.lastError)) return hwMessage(info.lastError);
   const code = STATE_CODES[info.state];
   if (code) return hwMessage(code);
   if (info.state !== 'running') return null;
-  if (!hasStatus) return hwMessage('TIMEOUT');
+  if (!hasStatus) return hwMessage(statusError ?? 'TIMEOUT');
   if (paused !== null) return `Synchronizacja wstrzymana: ${reasonText(paused)}`;
   return connected ? null : OFFLINE;
 }

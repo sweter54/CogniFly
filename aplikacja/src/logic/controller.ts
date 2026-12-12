@@ -35,7 +35,7 @@ import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLa
 export const POLL_INTERVAL_MS = 60_000;
 
 /** Start refusals that will not change until the app changes. */
-const FINAL_START_CODES: readonly string[] = ['DISABLED', 'NOT_INSTALLED', 'BAD_ROOT', 'ROOT_TOO_LONG'];
+const FINAL_START_CODES: readonly string[] = ['DISABLED', 'BAD_ROOT', 'ROOT_TOO_LONG'];
 /** Longest accepted space or topic name (the daemon checks more). */
 const MAX_NAME = 200;
 /** Most `work-files` pages read for one task (100 versions each). */
@@ -900,7 +900,7 @@ export class Controller {
    * Expects: a session (the daemon asks this app for tokens) and the
    * epoch of the calling poll.
    * Output: none; the company is remembered on success and on final
-   * refusals (`DISABLED`, `NOT_INSTALLED`), so others retry at the
+   * refusals (`DISABLED`, bad folders), so others (`NOT_INSTALLED`) retry at the
    * next poll — but only if the session and company are unchanged
    * after the await. A start that ends after a logout is stopped
    * again. Codes go to the log.
@@ -990,8 +990,8 @@ export class Controller {
     if (!this.isCurrent(epoch)) return this.view.files;
     const gen = this.companyGen;
     const info = await this.hwInfo();
-    const status = info.state === 'running' ? await this.readStatus() : null;
-    if (this.isCurrent(epoch) && gen === this.companyGen) this.update({ files: filesView(info, status) });
+    const read = info.state === 'running' ? await this.readStatus() : null;
+    if (this.isCurrent(epoch) && gen === this.companyGen) this.update({ files: filesView(info, read?.status ?? null, read?.error) });
     return this.view.files;
   }
 
@@ -1011,14 +1011,18 @@ export class Controller {
    *
    * Call: `await this.readStatus()`.
    * Expects: a running daemon.
-   * Output: the parsed status, or `null` on any failure (logged).
+   * Output: the parsed status, or its absence with the code of why:
+   * the call's error code, or `BAD_STATUS` for an unreadable reply
+   * (failures are logged).
    */
-  private async readStatus(): Promise<HwStatus | null> {
+  private async readStatus(): Promise<{ status: HwStatus | null; error?: string }> {
     try {
-      return parseStatus(await this.hwCall({ cmd: 'status' }));
+      const status = parseStatus(await this.hwCall({ cmd: 'status' }));
+      return status ? { status } : { status: null, error: 'BAD_STATUS' };
     } catch (e) {
-      this.ports.log?.(`heartwood status: ${errorCode(e)}`);
-      return null;
+      const error = errorCode(e);
+      this.ports.log?.(`heartwood status: ${error}`);
+      return { status: null, error };
     }
   }
 

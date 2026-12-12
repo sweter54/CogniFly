@@ -1968,3 +1968,26 @@ describe('Controller: company choice and refusals', () => {
     expect(v.tasksNote).toMatch(/konta nie ma w CogniFly/);
   });
 });
+
+describe('Controller: daemon status and start', () => {
+  it('a_status_the_daemon_refuses_or_garbles_gives_its_code_to_the_banner', async () => {
+    const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    hw.reply = (req) => (req.cmd === 'status' ? { ok: true, running: 'yes' } : { ok: true });
+    expect((await c.start()).files).toMatchObject({ status: null, statusError: 'BAD_STATUS' });
+    hw.reply = (req) => (req.cmd === 'status' ? { ok: false, code: 'BAD_RESPONSE' } : { ok: true });
+    expect((await c.poll()).files).toMatchObject({ status: null, statusError: 'BAD_RESPONSE' });
+    hw.reply = (req) => (req.cmd === 'status' ? STATUS_REPLY : { ok: true });
+    expect((await c.poll()).files.statusError ?? null).toBeNull();
+  });
+
+  it('not_installed_is_tried_again_at_the_next_poll', async () => {
+    const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+    hw.state = 'not_installed';
+    hw.startError = 'NOT_INSTALLED';
+    await c.start();
+    hw.startError = null;
+    const v = await c.poll();
+    expect(ports.heartwood.start).toHaveBeenCalledTimes(2);
+    expect(v.files.info.state).toBe('running');
+  });
+});
