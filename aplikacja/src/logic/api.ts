@@ -1,28 +1,37 @@
-// Client of the CogniFly HTTP API (Cognito JWT + X-Cognifly-Firma).
-// Tasks are not here: they live in CDC (`cdc-session.ts`). This client
-// serves `/ja`, `/osoby` and `/recenzje`.
-import { type FileServer, type MeResponse, type Mode, type Person } from '@cognifly/wspolne/api';
+// Client of the Platforma Identity API (Cognito access token): who the person is
+// (`GET /me`) and who works in a company (`GET /orgs/{org}/people`). Tasks are not
+// here: they live in CDC (`cdc-session.ts`). The CogniFly server (`/ja`, `/osoby`)
+// is no longer called.
+import { type FileServer, type Mode, type Person } from '@cognifly/wspolne/api';
 import { isCompanyId, type AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
 import type { SessionManager } from './session.js';
 
-/** The person's id and task mode in one company (from `GET /ja`). */
-export type Membership = MeResponse['firmy'][number];
+/** The person in one company (from `GET /me` and the company's people list). */
+export interface Membership {
+  firma: string;
+  /** Display name of the person: the `name` of their people entry, else their e-mail. */
+  osoba: string;
+  /** `cdc` for an active company, `przerwa` for any other status. */
+  tryb: Mode;
+  /** Base URL of the company's CDC (`endpoints.cdc`); `''` when none. Checked against the configured host before use. */
+  cdcUrl?: string;
+  /** File server of the company; the Platforma gives no WebSocket address, so `me()` never sets it. */
+  heartwood?: FileServer;
+}
 
-/** Who the person is (`GET /ja`). */
+/** Who the person is (`GET /me`). */
 export interface Me {
   /** The person's id in CDC; `''` when the server sent none. */
   sub: string;
-  /** Base URL of CDC; checked against the configured host before use. */
-  cdcUrl: string;
   companies: Membership[];
 }
 
-/** Modes a company can be in. */
-const MODES: readonly Mode[] = ['stare', 'przerwa', 'cdc'];
+/** Most pages of one people list the client reads (50 people each, an upper bound against a looping cursor). */
+const MAX_PEOPLE_PAGES = 20;
 
-/** Talks to the API on behalf of the logged-in user. */
+/** Talks to Platforma on behalf of the logged-in user. */
 export class ApiClient {
   /**
    * Call: `new ApiClient(config, session, fetch)`.
@@ -38,68 +47,114 @@ export class ApiClient {
   /**
    * Who the logged-in person is.
    *
-   * Call: `await api.me()` (`GET /ja`).
-   * Expects: a session; no company needs to be chosen yet.
-   * Output: `sub`, `cdcUrl` (`''` when missing) and the companies
-   * with the person's id and task mode in each (malformed entries
-   * dropped; a missing or unknown mode counts as `stare`).
-   * Throws: `ApiError` (403 `BRAK_DOSTEPU` for unknown people),
-   * session errors.
+   * Call: `await api.me()` (`GET /me`, then one people list per company).
+   * Expects: a session and `identityUrl` set.
+   * Output: `sub` (`''` when missing) and the person's companies with
+   * their name (people entry, else e-mail), `tryb` (`cdc` when the
+   * company is `active`) and `cdcUrl`; malformed entries and company ids
+   * the app cannot store are dropped. A failed people list only costs the
+   * name (the e-mail is shown).
+   * Throws: `ApiError` (`IDENTITY_OFF` without an address, or the
+   * response's `kod`/`HTTP_<status>`), session errors.
    */
   async me(): Promise<Me> {
-    const r = await this.call('GET', '/ja');
+    const r = await this.call('GET', '/me');
     if (r.status !== 200) throw apiError(r);
-    const list = (r.json as { firmy?: unknown }).firmy;
-    return {
-      sub: stringField(r.json, 'sub') ?? '',
-      cdcUrl: stringField(r.json, 'cdcUrl') ?? '',
-      companies: Array.isArray(list) ? list.filter(isMembership).map(withMode) : [],
-    };
+    const json = r.json as { sub?: unknown; email?: unknown; orgs?: unknown };
+    const sub = typeof json.sub === 'string' ? json.sub : '';
+    const email = typeof json.email === 'string' ? json.email : '';
+    const orgs = Array.isArray(json.orgs) ? json.orgs.filter(isOrg) : [];
+    const companies = await Promise.all(orgs.map(async (o): Promise<Membership> => {
+      const name = sub ? await this.ownName(o.org, sub) : undefined;
+      return { firma: o.org, osoba: name ?? (email || o.org), tryb: o.status === 'active' ? 'cdc' : 'przerwa', cdcUrl: o.endpoints?.cdc ?? '' };
+    }));
+    return { sub, companies };
   }
 
   /**
-   * People of the company (reviewer picker).
+   * People of the current company (candidate picker).
    *
-   * Call: `await api.people()` (`GET /osoby`).
-   * Expects: a session.
-   * Output: well-formed people (`osoba`, optional `github`, `sub`).
+   * Call: `await api.people()` (`GET /orgs/{company}/people`).
+   * Expects: a session and a chosen company.
+   * Output: active people with `sub`, named by `name` or else e-mail.
    * Throws: `ApiError`, session errors.
    */
   async people(): Promise<Person[]> {
-    const r = await this.call('GET', '/osoby');
-    if (r.status !== 200) throw apiError(r);
-    const list = (r.json as { osoby?: unknown }).osoby;
-    return Array.isArray(list) ? list.filter(isPerson) : [];
+    return (await this.peopleOf(this.config.company)).map(({ osoba, sub }) => ({ osoba, sub }));
+  }
+
+  /**
+   * The person's own display name in a company.
+   *
+   * Call: `await this.ownName(org, sub)` in `me`.
+   * Expects: a company id and the person's `sub`.
+   * Output: the `name` of their people entry, or `undefined` when there is
+   * none or the list could not be read (the caller falls back to e-mail).
+   */
+  private async ownName(org: string, sub: string): Promise<string | undefined> {
+    try {
+      return (await this.peopleOf(org)).find((p) => p.sub === sub && p.named)?.osoba;
+    } catch (e) {
+      if (e instanceof LoginRequiredError) throw e;
+      return undefined;
+    }
+  }
+
+  /**
+   * Reads all pages of a company's people.
+   *
+   * Call: `await this.peopleOf(org)`.
+   * Expects: a company id.
+   * Output: active people (`status: 'active'`) with a `sub`; `osoba` is the
+   * `name`, else the e-mail; `named` tells which of the two it is.
+   * Throws: `ApiError` on a non-200 page.
+   */
+  private async peopleOf(org: string): Promise<(Person & { named: boolean })[]> {
+    const out: (Person & { named: boolean })[] = [];
+    let cursor = '';
+    for (let page = 0; page < MAX_PEOPLE_PAGES; page++) {
+      const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const r = await this.call('GET', `/orgs/${encodeURIComponent(org)}/people${q}`);
+      if (r.status !== 200) throw apiError(r);
+      const j = r.json as { items?: unknown; cursor?: unknown };
+      for (const x of Array.isArray(j.items) ? j.items : []) {
+        const p = toPerson(x);
+        if (p) out.push(p);
+      }
+      if (typeof j.cursor !== 'string' || j.cursor === '') break;
+      cursor = j.cursor;
+    }
+    return out;
   }
 
   /**
    * Sends an authorised request, retrying once after a 401.
    *
-   * Call: `await this.call(method, path, body?)`.
+   * Call: `await this.call(method, path)`.
    * Expects: a path starting with `/`.
    * Output: the response of the (possibly retried) request.
-   * Throws: `LoginRequiredError` when a refreshed token is still
-   * rejected; errors of `SessionManager` and `requestJson`.
+   * Throws: `ApiError('IDENTITY_OFF')` without `identityUrl`;
+   * `LoginRequiredError` when a refreshed token is still rejected; errors
+   * of `SessionManager` and `requestJson`.
    */
-  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<JsonResponse> {
-    const first = await this.send(method, path, await this.session.accessToken(), body);
+  private async call(method: 'GET', path: string): Promise<JsonResponse> {
+    if (!this.config.identityUrl) throw new ApiError(0, 'IDENTITY_OFF');
+    const first = await this.send(method, path, await this.session.accessToken());
     if (first.status !== 401) return first;
-    const retry = await this.send(method, path, await this.session.forceRefresh(), body);
+    const retry = await this.send(method, path, await this.session.forceRefresh());
     if (retry.status === 401) throw new LoginRequiredError();
     return retry;
   }
 
   /**
-   * Sends one request with auth and company headers.
+   * Sends one request with the access token.
    *
-   * Call: `await this.send(method, path, token, body?)`.
+   * Call: `await this.send(method, path, token)`.
    * Expects: a valid access token.
    * Output: the raw JSON response.
    */
-  private send(method: 'GET' | 'POST', path: string, token: string, body?: unknown): Promise<JsonResponse> {
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (this.config.company) headers['X-Cognifly-Firma'] = this.config.company;
-    return requestJson(this.fetchFn, this.config.apiUrl + path, { method, headers, body });
+  private send(method: 'GET', path: string, token: string): Promise<JsonResponse> {
+    return requestJson(this.fetchFn, this.config.identityUrl + path, { method, headers: { Authorization: `Bearer ${token}` } });
   }
 }
 
@@ -108,53 +163,46 @@ export class ApiClient {
  *
  * Call: `apiError(response)`.
  * Expects: a non-success response.
- * Output: error with the body's `kod` or `HTTP_<status>`.
+ * Output: error with the body's `kod` (or `error`) or `HTTP_<status>`.
  */
 function apiError(r: JsonResponse): ApiError {
-  return new ApiError(r.status, stringField(r.json, 'kod') ?? `HTTP_${r.status}`);
+  return new ApiError(r.status, stringField(r.json, 'kod') ?? stringField(r.json, 'error') ?? `HTTP_${r.status}`);
 }
 
+/** One company of `GET /me` as far as the app reads it. */
+interface OrgEntry { org: string; status: string; endpoints?: { cdc?: string } }
+
 /**
- * Checks one `GET /ja` entry.
+ * Checks one `GET /me` company entry.
  *
- * Call: `isMembership(x)`.
+ * Call: `isOrg(x)`.
  * Expects: anything from the network.
- * Output: `true` when `firma` is an id the app can store (`isCompanyId`)
- * and `osoba` is a non-empty string.
+ * Output: true when `org` is an id the app can store (`isCompanyId`) and
+ * `status` is a string; a non-string `endpoints.cdc` is ignored later.
  */
-function isMembership(x: unknown): x is Membership {
+function isOrg(x: unknown): x is OrgEntry {
   if (typeof x !== 'object' || x === null) return false;
-  const m = x as Record<string, unknown>;
-  return typeof m.firma === 'string' && isCompanyId(m.firma) && typeof m.osoba === 'string' && m.osoba !== '';
+  const o = x as Record<string, unknown>;
+  if (typeof o.org !== 'string' || !isCompanyId(o.org) || typeof o.status !== 'string') return false;
+  const e = o.endpoints as Record<string, unknown> | undefined;
+  if (typeof e === 'object' && e !== null && typeof e.cdc !== 'string') delete e.cdc;
+  return true;
 }
 
 /**
- * Keeps the known task mode of a `GET /ja` entry.
+ * Reads one people-list entry.
  *
- * Call: `withMode(entry)`.
- * Expects: an entry checked by `isMembership`.
- * Output: `{ firma, osoba, tryb }`; a missing or unknown mode is
- * `stare` (the app then makes no CDC call for tasks).
- */
-function withMode(m: Membership): Membership {
-  const tryb = (MODES as readonly unknown[]).includes(m.tryb) ? m.tryb : 'stare';
-  const hw = m.heartwood as unknown;
-  const server = typeof hw === 'object' && hw !== null && typeof (hw as FileServer).url === 'string' && typeof (hw as FileServer).wsUrl === 'string'
-    ? { url: (hw as FileServer).url, wsUrl: (hw as FileServer).wsUrl } : undefined;
-  return { firma: m.firma, osoba: m.osoba, tryb, ...(server ? { heartwood: server } : {}) };
-}
-
-/**
- * Checks one `GET /osoby` entry.
- *
- * Call: `isPerson(x)`.
+ * Call: `toPerson(x)`.
  * Expects: anything from the network.
- * Output: true when `osoba` is a non-empty string and `github` and
- * `sub`, if present, are strings.
+ * Output: the active person with a `sub`: `osoba` is the non-empty `name`,
+ * else the e-mail (`named: false`); `null` for removed or malformed entries.
  */
-function isPerson(x: unknown): x is Person {
-  if (typeof x !== 'object' || x === null) return false;
+function toPerson(x: unknown): (Person & { named: boolean }) | null {
+  if (typeof x !== 'object' || x === null) return null;
   const p = x as Record<string, unknown>;
-  const optional = (v: unknown) => v === undefined || typeof v === 'string';
-  return typeof p.osoba === 'string' && p.osoba !== '' && optional(p.github) && optional(p.sub);
+  if (p.status !== 'active' || typeof p.sub !== 'string' || p.sub === '') return null;
+  const name = typeof p.name === 'string' ? p.name.trim() : '';
+  const email = typeof p.email === 'string' ? p.email : '';
+  const osoba = name || email;
+  return osoba ? { osoba, sub: p.sub, named: name !== '' } : null;
 }

@@ -1,17 +1,19 @@
 //! Runs the Heartwood client's `skille` command for the skills panel.
 //!
-//! The client is a separate process (`heartwood skille --json`,
-//! `heartwood skille aktualizuj [nazwa]`); it is not part of the
-//! daemon's socket API. Only fixed arguments and a checked item name
-//! reach the process, which runs without a shell, from the sync root
-//! (so the client finds the CogniFly company folder) and under a time
-//! limit. Errors are short codes mapped to Polish texts by the UI.
+//! The client is a separate process (`heartwood --folder <folder> skille
+//! --json`, `heartwood --folder <folder> skille aktualizuj [nazwa]`); it
+//! is not part of the daemon's socket API. The binary is found in the
+//! standard places (`service::binary_candidates`); the app never bundles
+//! or starts Heartwood. Only fixed arguments and a checked item name
+//! reach the process, which runs without a shell, from the company
+//! folder and under a time limit. Errors are short codes mapped to
+//! Polish texts by the UI.
 
-use super::supervisor::{Launch, Supervisor};
+use super::{home, service};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tauri::State;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
@@ -38,7 +40,7 @@ pub fn valid_name(name: &str) -> bool {
         && chars.all(|c| ok(c) || c == '-')
 }
 
-/// Builds the arguments after `--config <path>`.
+/// Builds the arguments after `--folder <folder>`.
 ///
 /// Call: `args(&Value::Null)`, `args(&json!(""))`, `args(&json!("a"))`.
 /// Expects: `null` (list), `""` (update all) or a valid item name.
@@ -56,20 +58,30 @@ pub fn args(update: &Value) -> Result<Vec<String>, String> {
     }
 }
 
+/// Finds the `heartwood` binary in the standard places.
+///
+/// Call: `find_binary(home.as_deref())`.
+/// Expects: the home directory when known.
+/// Output: the first existing candidate of `service::binary_candidates`,
+/// or `None` when Heartwood is not installed.
+fn find_binary(home: Option<&Path>) -> Option<PathBuf> {
+    service::binary_candidates(home).into_iter().find(|p| p.is_file())
+}
+
 /// Runs the client for one request.
 ///
-/// Call: `run(&launch, args, limit).await`.
-/// Expects: the running daemon's launch (binary, config, root).
+/// Call: `run(&bin, &folder, args, limit).await`.
+/// Expects: the binary found by `find_binary` and the company folder.
 /// Output: `{ code, stdout }` (the exit code and the output text,
 /// decoded lossily); `NOT_INSTALLED` when the binary cannot start,
 /// `TIMEOUT` after `limit` (the process is killed), `BAD_RESPONSE`
 /// for output over `MAX_OUTPUT`.
-async fn run(launch: &Launch, args: Vec<String>, limit: Duration) -> Result<Value, String> {
-    let mut child = Command::new(&launch.bin)
-        .arg("--config")
-        .arg(&launch.config.path)
+async fn run(bin: &Path, folder: &Path, args: Vec<String>, limit: Duration) -> Result<Value, String> {
+    let mut child = Command::new(bin)
+        .arg("--folder")
+        .arg(folder)
         .args(&args)
-        .current_dir(&launch.config.root)
+        .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -89,20 +101,22 @@ async fn run(launch: &Launch, args: Vec<String>, limit: Duration) -> Result<Valu
     tokio::time::timeout(limit, work).await.map_err(|_| "TIMEOUT".to_string())?
 }
 
-/// Runs `heartwood skille` for the current company.
+/// Runs `heartwood skille` for a company folder.
 ///
-/// Call: `invoke('heartwood_skills', { update: null })` for the list,
-/// `{ update: '' }` to download everything, `{ update: 'nazwa' }` for
-/// one item (with its skills, if it is an agent).
-/// Expects: the daemon started (the app's company folder is its root).
-/// Output: `{ code, stdout }`; `BAD_REQUEST`, `NOT_RUNNING`,
-/// `NOT_INSTALLED`, `TIMEOUT` or `BAD_RESPONSE`.
+/// Call: `invoke('heartwood_skills', { folder, update: null })` for the
+/// list, `{ update: '' }` to download everything, `{ update: 'nazwa' }`
+/// for one item (with its skills, if it is an agent).
+/// Expects: the company folder from `heartwood_info` (absolute); the
+/// Heartwood client installed. The daemon need not run.
+/// Output: `{ code, stdout }`; `BAD_REQUEST`, `NOT_INSTALLED`,
+/// `TIMEOUT` or `BAD_RESPONSE`.
 #[tauri::command]
-pub async fn heartwood_skills(update: Value, sup: State<'_, Supervisor>) -> Result<Value, String> {
+pub async fn heartwood_skills(folder: String, update: Value) -> Result<Value, String> {
     let args = args(&update)?;
+    service::socket_for(&folder)?; // rejects a relative or odd folder
     let limit = if update.is_null() { LIST_WAIT } else { UPDATE_WAIT };
-    let launch = sup.launch().await.ok_or_else(|| "NOT_RUNNING".to_string())?;
-    run(&launch, args, limit).await
+    let bin = find_binary(home().as_deref()).ok_or_else(|| "NOT_INSTALLED".to_string())?;
+    run(&bin, Path::new(&folder), args, limit).await
 }
 
 #[cfg(test)]

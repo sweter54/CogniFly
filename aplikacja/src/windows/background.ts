@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     refresh: () => void controller.poll(),
     openSettings: () => void showScreen('settings'),
     login: () => void showScreen('login'),
-    logout: () => void controller.logout(),
+    logout: () => void controller.logoutFromTray().then((done) => { if (!done) void showScreen('files'); }),
   });
   const allowed = await setupNotifications(() => void showScreen('inbox')).catch((e) => {
     reportError('notifications.setup', e);

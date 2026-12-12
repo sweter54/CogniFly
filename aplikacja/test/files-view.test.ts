@@ -5,36 +5,48 @@ import {
   splitLabel, syncSummary, taskFilesModel, taskRefs, treeViewModel, untrackedRows, versionLine, versionsLabel, visibleRows,
 } from '../src/logic/files-view.js';
 import {
-  DISABLED_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
+  NO_INFO, filesView, hwMessage, parseStatus, type HwBrowse, type HwBrowseEntry, type HwInfo, type HwState, type HwVersion, type HwWorkFiles,
   type HwWorkLock, type HwWorkVersion,
 } from '../src/logic/heartwood.js';
 import { RpcError } from '../src/logic/rpc.js';
 import { STATUS_REPLY } from './helpers.js';
 
-const info = (state: HwState): HwInfo => ({ state, root: '/Users/a/Heartwood', restarts: 0, lastError: null });
+const info = (state: HwState): HwInfo => ({ state, root: '/Users/a/Heartwood/pilot', custom: false, company: 'pilot' });
 const running = (status: unknown = STATUS_REPLY) => filesView(info('running'), parseStatus(status));
 
 describe('filesViewModel', () => {
-  it('shows the D10 banner when files are disabled', () => {
-    const m = filesViewModel(filesView(DISABLED_INFO, null));
-    expect(m.banner).toBe('Pliki tej firmy nie są jeszcze włączone.');
+  it('shows no banner and no spaces before a folder is known', () => {
+    const m = filesViewModel(filesView(NO_INFO, null));
+    expect(m.banner).toBeNull();
     expect(m.ready).toBe(false);
     expect(m.spaces).toEqual([]);
   });
 
   it.each([
-    ['not_installed', 'Heartwood nie jest zainstalowany na tym komputerze.'],
-    ['restarting', 'Heartwood nie działa — uruchamiam ponownie…'],
-  ] as const)('shows a banner for %s', (state, text) => {
+    ['not_installed', hwMessage('NOT_INSTALLED')],
+    ['no_service', hwMessage('NO_SERVICE')],
+    ['no_folder', `${hwMessage('NO_FOLDER')} Utwórz go poleceniem: heartwood init --org pilot`],
+  ] as const)('tells what to install or run for %s', (state, text) => {
     expect(filesViewModel(filesView(info(state), null)).banner).toBe(text);
+  });
+
+  it('the service hints name the commands', () => {
+    expect(hwMessage('NO_SERVICE')).toContain('heartwood service install');
+    expect(hwMessage('NOT_INSTALLED')).toContain('heartwood service install');
   });
 
   it('says the daemon does not answer when running without status', () => {
     expect(filesViewModel(filesView(info('running'), null)).banner).toBe('Heartwood nie odpowiada.');
   });
 
-  it('has no banner while starting or when connected', () => {
-    expect(filesViewModel(filesView(info('starting'), null)).banner).toBeNull();
+  it('says_why_the_status_is_missing_instead_of_no_answer', () => {
+    expect(filesViewModel(filesView(info('running'), null, 'BAD_STATUS')).banner).toBe('Nieczytelna odpowiedź Heartwood.');
+    expect(filesViewModel(filesView(info('running'), null, 'BAD_RESPONSE')).banner).toBe('Nieczytelna odpowiedź Heartwood.');
+    expect(filesViewModel(filesView(info('running'), null, 'TIMEOUT')).banner).toBe('Heartwood nie odpowiada.');
+    expect(filesViewModel(filesView(info('running'), null, 'NO_SUCH')).banner).toBe('Nie udało się (NO_SUCH).');
+  });
+
+  it('has no banner when connected', () => {
     expect(filesViewModel(running()).banner).toBeNull();
   });
 
@@ -125,7 +137,8 @@ describe('canLockFiles', () => {
     expect(canLockFiles(task('wolne'), 'anna', 'running')).toBe(false);
     expect(canLockFiles(task('zrobione'), 'anna', 'running')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), null, 'running')).toBe(false);
-    expect(canLockFiles(task('w_trakcie'), 'anna', 'disabled')).toBe(false);
+    expect(canLockFiles(task('w_trakcie'), 'anna', 'no_folder')).toBe(false);
+    expect(canLockFiles(task('w_trakcie'), 'anna', 'no_service')).toBe(false);
     expect(canLockFiles(task('w_trakcie'), 'anna', 'not_installed')).toBe(false);
   });
 });
@@ -328,7 +341,7 @@ describe('task refs of the browser', () => {
 
   it('offers only tasks the user may lock files for', () => {
     expect(lockableTasks(tasks, 'anna', 'running').map((t) => t.id)).toEqual(['zad_000000000001']);
-    expect(lockableTasks(tasks, 'anna', 'disabled')).toEqual([]);
+    expect(lockableTasks(tasks, 'anna', 'no_service')).toEqual([]);
   });
 });
 
@@ -340,15 +353,9 @@ describe('versionsLabel', () => {
 
 describe('spaceChoices', () => {
   it('lists the selected spaces of the status', () => expect(spaceChoices(running())).toEqual(['ws:w1', 'prv:michal']));
-  it('is empty without a status', () => expect(spaceChoices(filesView(DISABLED_INFO, null))).toEqual([]));
+  it('is empty without a status', () => expect(spaceChoices(filesView(NO_INFO, null))).toEqual([]));
 });
 
-describe('folder refusals', () => {
-  it('shows why the daemon did not start for the chosen folder', () => {
-    const files = { info: { state: 'disabled' as const, root: '', restarts: 0, lastError: 'ROOT_TOO_LONG' }, status: null, counts: { conflicts: 0, unsent: 0 } };
-    expect(filesViewModel(files).banner).toBe(hwMessage('ROOT_TOO_LONG'));
-  });
-});
 
 describe('untrackedRows', () => {
   const R = '/Users/a/Heartwood/pilot/w1';
@@ -415,7 +422,7 @@ describe('splitLabel', () => {
 });
 
 describe('a paused sync', () => {
-  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', restarts: 0, lastError: null }, parseStatus({ ...STATUS_REPLY, paused: code })));
+  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', custom: false, company: 'pilot' }, parseStatus({ ...STATUS_REPLY, paused: code })));
 
   it('is_the_banner_with_the_reason_in_polish_and_wins_over_a_synced_look', () => {
     const m = paused('NO_LICENCE');

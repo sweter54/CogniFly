@@ -3,7 +3,7 @@ import { classifyTasks } from '@cognifly/wspolne/podsumowanie';
 import { describe, expect, it } from 'vitest';
 import { attentionEntries, attentionQueue, attentionTasks, MAX_ATTENTION_ITEMS, menuText, taskSummary, type AttentionItem } from '../src/logic/attention.js';
 import { conflictKey } from '../src/logic/files-view.js';
-import { DISABLED_INFO, filesView, parseStatus, type HwInfo } from '../src/logic/heartwood.js';
+import { NO_INFO, filesView, parseStatus, type HwInfo } from '../src/logic/heartwood.js';
 import type { InboxView } from '../src/windows/protocol.js';
 import { EMPTY_VIEW, STATUS_REPLY } from './helpers.js';
 
@@ -13,7 +13,7 @@ const task = (n: number, state: TaskState = 'wolne', title = `Zadanie ${n}`, ove
   id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title, description: '', state, version: 1, candidates: [ME],
   createdAt: '', updatedAt: '', ...over,
 });
-const running: HwInfo = { state: 'running', root: '/Users/a/Heartwood', restarts: 0, lastError: null };
+const running: HwInfo = { state: 'running', root: '/Users/a/Heartwood/pilot', custom: false, company: 'pilot' };
 
 /** A logged-in view; `status` is a daemon `status` reply or `null`. */
 function view(over: Partial<InboxView> = {}, status: unknown = null, info: HwInfo = running): InboxView {
@@ -28,11 +28,11 @@ const keys = (items: AttentionItem[]) => items.map((i) => i.key);
 describe('attentionQueue', () => {
   it('is empty when logged out or when nothing waits', () => {
     expect(attentionQueue(view({ loggedIn: false, offline: true, tasks: [task(1)] }))).toEqual([]);
-    expect(attentionQueue(view({}, null, DISABLED_INFO))).toEqual([]);
+    expect(attentionQueue(view({}, null, NO_INFO))).toEqual([]);
   });
 
   it('orders offline, conflicts, unsent spaces, tasks, then the error', () => {
-    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione', 'x', { alarm: undefined })] }, STATUS_REPLY, { ...running, lastError: 'ROOT_TOO_LONG' }));
+    const items = attentionQueue(view({ offline: true, tasks: [task(1), task(2, 'zrobione', 'x', { alarm: undefined })] }, STATUS_REPLY, { ...running, state: 'no_service' }));
     expect(keys(items)).toEqual([
       'offline', `conflict:${conflictKey('ws:w1', 'b.docx')}`, `conflict:${conflictKey('ws:w1', 'c.docx')}`, 'unsent:ws:w1', 'unsent:prv:michal',
       `task:${task(1).id}`, 'hw-error',
@@ -116,11 +116,18 @@ describe('attentionQueue', () => {
     expect(items).toEqual([{ key: 'tasks-note', text: 'Przełączanie zadań', action: { kind: 'refresh' } }]);
   });
 
-  it('spells out a Heartwood error code and keeps daemon text', () => {
-    expect(attentionQueue(view({}, null, { ...running, lastError: 'NOT_RUNNING' }))[0]!.text).toMatch(/^Pliki: Heartwood/);
-    expect(attentionQueue(view({}, null, { ...running, lastError: 'exit status: 1' }))[0]).toEqual({
-      key: 'hw-error', text: 'Pliki: exit status: 1', action: { kind: 'screen', screen: 'files' },
+  it('a_stopped_service_is_an_item_that_opens_the_files_screen', () => {
+    expect(attentionQueue(view({}, null, { ...running, state: 'no_service' }))[0]).toEqual({
+      key: 'hw-error', text: expect.stringMatching(/^Pliki: Usługa Heartwood nie działa/), action: { kind: 'screen', screen: 'files' },
     });
+  });
+
+  it('a_running_service_has_no_item', () => {
+    expect(keys(attentionQueue(view({}, STATUS_REPLY)))).not.toContain('hw-error');
+  });
+
+  it.each(['not_installed', 'no_folder'] as const)('does_not_list_%s_as_something_to_do', (state) => {
+    expect(keys(attentionQueue(view({}, null, { ...running, state })))).not.toContain('hw-error');
   });
 
   it('moves items up once higher ones are resolved', () => {

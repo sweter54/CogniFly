@@ -3,7 +3,7 @@ import { CdcError } from '@cognifly/wspolne/cdc';
 import type { HwBrowse, HwStatus } from '../src/logic/heartwood.js';
 import {
   agentChoices, agentOptions, agentRows, companyFolderReady, diskName, hasUnsent, hasUpdates, parseSkillsList, readDefaultAgent,
-  reportLines, sessionFolder, skillsError, sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent,
+  reportLines, skillsError, sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent,
 } from '../src/logic/skills.js';
 import { memoryStore } from '../src/logic/storage.js';
 
@@ -97,16 +97,12 @@ describe('agentOptions', () => {
 
 describe('session folder', () => {
   it('is ready only for the running daemon on exactly that folder', () => {
-    expect(companyFolderReady({ state: 'running', root: '/p/Pliki/pilot' }, '/p/Pliki/pilot')).toBe(true);
-    expect(companyFolderReady({ state: 'starting', root: '/p/Pliki/pilot' }, '/p/Pliki/pilot')).toBe(false);
-    expect(companyFolderReady({ state: 'running', root: '/p/Pliki/inna' }, '/p/Pliki/pilot')).toBe(false);
-    expect(companyFolderReady({ state: 'running', root: '' }, '')).toBe(false);
+    expect(companyFolderReady({ state: 'running', root: '/h/Heartwood/pilot' })).toBe(true);
+    expect(companyFolderReady({ state: 'no_service', root: '/h/Heartwood/pilot' })).toBe(false);
+    expect(companyFolderReady({ state: 'not_installed', root: '/h/Heartwood/pilot' })).toBe(false);
+    expect(companyFolderReady({ state: 'running', root: '' })).toBe(false);
   });
 
-  it('puts the company folder under the sync root', () => {
-    expect(sessionFolder('/p/Pliki/pilot/', 'pilot')).toBe('/p/Pliki/pilot/pilot');
-    expect(sessionFolder('', 'pilot')).toBe('');
-  });
 });
 
 describe('default agent', () => {

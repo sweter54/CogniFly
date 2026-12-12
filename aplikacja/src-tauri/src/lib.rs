@@ -5,19 +5,15 @@
 //! Finder, dialog for the folder picker, deep link `cognifly://` to
 //! show a task),
 //! the keychain commands, the read-only readers of the plugin's state
-//! files (`cognifly_files`) and the tray badge, the Heartwood daemon commands and window
+//! files (`cognifly_files`) and the tray badge, the Heartwood service commands and window
 //! behaviour. Business logic is in the TypeScript UI (`aplikacja/src`);
-//! daemon supervision and its socket API are in `heartwood/`.
+//! detecting the Heartwood service and its socket API are in `heartwood/`.
 
 mod cognifly_files;
 pub mod heartwood;
 mod picker;
 pub mod vault;
 
-/// First CLI argument that switches the binary to token-printing mode.
-pub const TOKEN_ARG: &str = "heartwood-token";
-
-use heartwood::supervisor::Supervisor;
 use tauri::{AppHandle, Manager, RunEvent, Runtime, Window, WindowEvent};
 
 /// Label of the hidden window that owns the session and the tray icon.
@@ -110,13 +106,11 @@ fn show_main<R: Runtime>(app: &AppHandle<R>) {
 ///
 /// Call: from the run loop with each event.
 /// Expects: any event.
-/// Output: a Dock-icon click (`Reopen`) shows the main window; on
-/// `Exit` the Heartwood daemon is killed.
+/// Output: a Dock-icon click (`Reopen`) shows the main window.
 fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
     match event {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
-        RunEvent::Exit => app.state::<Supervisor>().shutdown(),
         _ => {}
     }
 }
@@ -167,13 +161,10 @@ pub fn run() {
             vault::vault_read,
             vault::vault_write,
             vault::vault_delete,
-            heartwood::heartwood_start,
-            heartwood::heartwood_stop,
             heartwood::heartwood_info,
             heartwood::heartwood_call,
             heartwood::skills::heartwood_skills
         ])
-        .manage(Supervisor::default())
         .setup(|app| {
             set_in_dock(app.handle(), false);
             Ok(())

@@ -192,17 +192,18 @@ function taskItems(view: InboxView): AttentionItem[] {
 }
 
 /**
- * The item of the last Heartwood error.
+ * The item of a stopped Heartwood service.
  *
  * Call: `errorItems(view)`.
  * Expects: a logged-in view.
- * Output: one item opening the files screen when the supervisor
- * reports a last error (a code gets its Polish text), else none.
+ * Output: one item opening the files screen when the company's folder
+ * exists but no service answers (files do not sync); nothing in other
+ * states (a missing folder or installation is not something to do
+ * now, the files screen explains it).
  */
 function errorItems(view: InboxView): AttentionItem[] {
-  const error = view.files.info.lastError;
-  if (!error) return [];
-  const text = clip(oneLine(hwMessage(error, error)), TITLE_CHARS);
+  if (view.files.info.state !== 'no_service') return [];
+  const text = clip(oneLine(hwMessage('NO_SERVICE')), TITLE_CHARS);
   return [{ key: 'hw-error', text: `Pliki: ${text}`, action: { kind: 'screen', screen: 'files' } }];
 }
 

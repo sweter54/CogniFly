@@ -8,7 +8,7 @@ import { header, scriptedFetch, type Scripted } from './helpers.js';
 
 const HOST = 'cdc.example.test';
 const me = (tryb: 'stare' | 'przerwa' | 'cdc' = 'cdc', cdcUrl = `https://${HOST}/v2`): Me => ({
-  sub: 'sub-me', cdcUrl, companies: [{ firma: 'pilot', osoba: 'michal', tryb }],
+  sub: 'sub-me', companies: [{ firma: 'pilot', osoba: 'michal', tryb, cdcUrl }],
 });
 
 /** A token source like the session: `A1`, then `A2` after a refresh. */

@@ -100,6 +100,10 @@ export interface CdcClient {
   results(id: string): Promise<CdcRecord[]>;
   /** History of the task. */
   events(id: string): Promise<CdcRecord[]>;
+  /** `sub`s of the people who may accept the task now (`GET /tasks/{id}/acceptors`). */
+  acceptors(id: string): Promise<string[]>;
+  /** `sub`s of the members of a space (`GET /spaces/{id}/members`). */
+  spaceMembers(spaceId: string): Promise<string[]>;
   /** Saves a private context; `ZA_DLUGI` locally, `BRAK_MAGAZYNU` on 404/501. */
   contextPut(taskId: string, slot: ContextSlot, body: { tekst: string; maszyna: string }): Promise<void>;
   /** Reads a private context; `null` when there is none (404/501). */
@@ -342,6 +346,22 @@ function itemsOf(body: unknown): unknown[] {
 }
 
 /**
+ * Reads a list of people as `sub`s.
+ *
+ * Call: `subsOf(body)`.
+ * Expects: a plain array or `{ items }` whose entries are `sub` strings or
+ * objects with a string `sub` (space members); anything else is skipped.
+ * Output: the distinct non-empty `sub`s.
+ * Throws: `CdcError` `CDC_NIEZGODNE` when the body is no list.
+ */
+function subsOf(body: unknown): string[] {
+  const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body.items) ? body.items : null;
+  if (list === null) throw local('CDC_NIEZGODNE');
+  const subs = list.map((x) => (typeof x === 'string' ? x : isObject(x) && typeof x.sub === 'string' ? x.sub : '')).filter((x) => x !== '');
+  return [...new Set(subs)];
+}
+
+/**
  * Picks the array of a plain-list answer (results, history).
  *
  * Call: `listOf(body)`.
@@ -457,6 +477,14 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
     },
     async results(id) {
       return listOf((await send({ method: 'GET', path: `${taskPath(id)}/results` })).body);
+    },
+    async acceptors(id) {
+      const { body } = await send({ method: 'GET', path: `${taskPath(id)}/acceptors` });
+      return subsOf(body);
+    },
+    async spaceMembers(spaceId) {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/spaces/${encodeURIComponent(spaceId)}/members` });
+      return subsOf(body);
     },
     async events(id) {
       return listOf((await send({ method: 'GET', path: `${taskPath(id)}/events` })).body);

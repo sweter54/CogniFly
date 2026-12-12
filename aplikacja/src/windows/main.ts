@@ -15,7 +15,7 @@ import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type C
 import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
-import { byId, connect, messageFor, setStatus } from './ui.js';
+import { byId, confirmUnsent, connect, messageFor, setStatus } from './ui.js';
 
 const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'settings'];
 
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
    */
   async function choose(firma: string): Promise<void> {
     try {
-      await call('config.setCompany', { company: firma });
+      await confirmUnsent('company', (yes) => call('config.setCompany', { company: firma, yes }));
       setStatus(`Przełączono na firmę ${firma}.`, 'ok');
     } catch (e) {
       setStatus(messageFor(e), 'error');
@@ -240,7 +240,7 @@ async function main(): Promise<void> {
     call('inbox.refresh', {}).then((next) => { setStatus(''); apply(next as InboxView); }).catch((e) => setStatus(messageFor(e), 'error'));
   });
   byId('nolink-settings').addEventListener('click', () => go('settings'));
-  byId('logout').addEventListener('click', () => void call('session.logout', {}).catch((e) => setStatus(messageFor(e), 'error')));
+  byId('logout').addEventListener('click', () => void confirmUnsent('logout', (yes) => call('session.logout', { yes })).catch((e) => setStatus(messageFor(e), 'error')));
   renderHeader(view);
   go(view.loggedIn ? 'inbox' : 'login');
 }

@@ -111,13 +111,16 @@ describe('plan', () => {
     expect(await plan({ ...ev('lock.broken', lock()), time: 'wczoraj' }, lookup())).toBeNull();
   });
 
-  it('shows ws:X as X and user:* as Prywatne in text and subject', async () => {
+  it('shows ws:X as X and keeps the path of user:* out of text and subject', async () => {
     const ws = await plan(ev('change.rejected', rejected('no_lock', { space: 'ws:wspolne' })), lookup());
     expect(ws!.zdarzenie.opis).toBe('Zmiana pliku wspolne/Oferty/a.docx odrzucona (brak blokady)');
     expect(ws!.zdarzenie.podmiot).toEqual({ org: 'pilot', sciezka: 'wspolne/Oferty/a.docx' });
     const own = await plan(ev('change.rejected', rejected('conflict', { space: 'user:sub-m' })), lookup());
-    expect(own!.zdarzenie.opis).toBe('Konflikt pliku Prywatne/Oferty/a.docx: przepisz swoje zmiany z kopii konfliktu');
-    expect(own!.zdarzenie.podmiot).toEqual({ org: 'pilot', sciezka: 'Prywatne/Oferty/a.docx' });
+    expect(own!.zdarzenie.opis).toBe('Konflikt pliku w Prywatnych: przepisz swoje zmiany z kopii konfliktu');
+    expect(own!.zdarzenie.podmiot).toEqual({ org: 'pilot' });
+    const rej = await plan(ev('change.rejected', rejected('no_lock', { space: 'user:sub-m' })), lookup());
+    expect(rej!.zdarzenie.opis).toBe('Zmiana pliku w Prywatnych odrzucona (brak blokady)');
+    expect(JSON.stringify(rej!.zdarzenie)).not.toContain('a.docx');
   });
 
   it('strips control and bidi characters from the shown path', async () => {

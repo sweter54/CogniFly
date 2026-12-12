@@ -378,7 +378,7 @@ function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   select.multiple = many;
   byId('dlg-person-label').textContent = many ? 'Kandydaci' : 'Komu';
   byId<HTMLButtonElement>('dlg-send').textContent = many ? 'Zapisz kandydatów' : 'Przekaż';
-  fillPeople(select, ctx, draft.picked, many ? null : ctx.sub);
+  fillPeople(select, ctx, draft.picked, many ? null : ctx.sub, 'Wybierz osobę…', { id: task.id, purpose: 'candidates' });
   select.onchange = () => (draft.picked = Array.from(select.selectedOptions).map((o) => o.value).filter(Boolean));
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -397,14 +397,19 @@ function personForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
 /**
  * Fills a select with company people that have a `sub`.
  *
- * Call: `fillPeople(select, ctx, picked, skip, empty?)`.
- * Expects: `skip` = a `sub` to leave out (me), or null.
+ * Call: `fillPeople(select, ctx, picked, skip, empty?, narrow?)`.
+ * Expects: `skip` = a `sub` to leave out (me), or null; `narrow` names
+ * the task and what the choice is for.
  * Output: none; options are text (names are data), `picked` stays
- * selected.
+ * selected. When CDC names the allowed people (`people.allowed`) only
+ * they are listed (plus the ones already picked); when it does not
+ * answer or narrows nothing, the whole company list is shown.
  */
-function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[], skip: string | null, empty = 'Wybierz osobę…'): void {
-  void ctx.people().then((list) => {
-    const options = list.filter((p) => p.sub && p.sub !== skip).map((p) => new Option(p.osoba, p.sub, false, picked.includes(p.sub!)));
+function fillPeople(select: HTMLSelectElement, ctx: CardContext, picked: string[], skip: string | null, empty = 'Wybierz osobę…', narrow?: { id: string; purpose: 'acceptors' | 'candidates' }): void {
+  const allowed = narrow ? ctx.call('people.allowed', narrow).then((r) => r.subs, () => null) : Promise.resolve(null);
+  void Promise.all([ctx.people(), allowed]).then(([list, subs]) => {
+    const keep = (sub: string) => subs === null || subs.includes(sub) || picked.includes(sub);
+    const options = list.filter((p) => p.sub && p.sub !== skip && keep(p.sub)).map((p) => new Option(p.osoba, p.sub, false, picked.includes(p.sub!)));
     select.replaceChildren(...(select.multiple ? [] : [new Option(empty, '')]), ...options);
   }).catch(() => dialogError('Nie udało się pobrać listy osób. Zamknij okno i spróbuj ponownie.'));
 }
@@ -430,7 +435,7 @@ function submitForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
   row.hidden = false; // the list is always there: the default (the requester) is only the first entry when it can accept
-  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: zlecający');
+  fillPeople(select, ctx, draft.picked, ctx.sub, draft.askAcceptor ? 'Wybierz osobę…' : 'Domyślnie: zlecający', { id: task.id, purpose: 'acceptors' });
   select.onchange = () => (draft.picked = select.value ? [select.value] : []);
   byId<HTMLButtonElement>('dlg-send').textContent = 'Oddaj do akceptacji';
   form.onsubmit = (e) => {

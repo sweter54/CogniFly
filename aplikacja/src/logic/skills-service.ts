@@ -40,16 +40,15 @@ export interface ChoicesView { ready: boolean; choices: AgentChoice[]; defaultAg
 /** What the service needs from the controller. */
 export interface SkillsDeps {
   store: KeyValueStore;
-  /** Active company id, the person's `sub` (`''` when unknown) and the company's folder. */
+  /** Active company id and the person's `sub` (`''` when unknown). */
   company(): string;
   sub(): string;
-  root(): string;
   info(): Promise<HwInfo>;
   /** Daemon status, `null` when it cannot be read. */
   status(): Promise<HwStatus | null>;
   /** One daemon call with refusals turned into errors. */
   hwCall(req: HwRequest): Promise<HwReply>;
-  /** The Heartwood client's `skille`; rejects with a code. */
+  /** The Heartwood client's `skille` in the company folder; rejects with a code. */
   runSkills(update: string | null): Promise<{ code: number; stdout: string }>;
   /** CDC client of the company; throws a `RefusalError` when tasks are not in CDC. */
   cdc(): Promise<CdcClient>;
@@ -78,7 +77,7 @@ export class SkillsService {
    * Output: true when `companyFolderReady`.
    */
   private async ready(): Promise<boolean> {
-    return companyFolderReady(await this.deps.info().catch(() => ({ state: 'disabled', root: '' }) as const), this.deps.root());
+    return companyFolderReady(await this.deps.info().catch(() => ({ state: 'no_service', root: '' }) as const));
   }
 
   /**

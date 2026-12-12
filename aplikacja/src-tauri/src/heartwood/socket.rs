@@ -92,7 +92,7 @@ pub async fn call(
 
 /// Tells whether a daemon answers on the socket.
 ///
-/// Call: `probe(&socket).await` before spawning our own daemon.
+/// Call: `probe(&socket).await` from `service::detect`.
 /// Expects: a socket path (it may not exist).
 /// Output: `true` when a `status` request gets any JSON answer
 /// within `PROBE_WAIT`, else `false`.
@@ -268,63 +268,5 @@ mod tests {
             assert_eq!(command(&json!({"cmd": cmd})), Ok(cmd));
         }
         assert_eq!(timeout_for("resolve"), Duration::from_secs(10));
-    }
-
-    /// Tells whether a daemon of the given config file is running.
-    ///
-    /// Call: `daemon_alive(&config_path)` in the live test.
-    /// Expects: `pgrep` on the PATH.
-    /// Output: `true` when a process runs `--config <path> daemon`.
-    fn daemon_alive(config: &Path) -> bool {
-        let pattern = format!("--config {} daemon", config.display());
-        std::process::Command::new("pgrep")
-            .args(["-f", "--", &pattern])
-            .output()
-            .map(|o| !o.stdout.is_empty())
-            .unwrap_or(false)
-    }
-
-    /// Live smoke test against a Heartwood dev server.
-    ///
-    /// Call: `aplikacja/scripts/heartwood-smoke.sh` (sets the env).
-    /// Expects: `COGNIFLY_HEARTWOOD_CONFIG` (a ready config.toml) and
-    /// `COGNIFLY_HEARTWOOD_BIN` (the `heartwood` binary).
-    /// Output: the real start path (`prepare`) runs our own daemon,
-    /// `status` answers `ok` + `running`, `work-files` of an unknown
-    /// work is `ok` with empty locks and versions, stop leaves no child.
-    /// Without `COGNIFLY_HEARTWOOD_CONFIG` it returns early (skip).
-    #[tokio::test]
-    #[ignore = "needs a live Heartwood dev server (docs/heartwood.md)"]
-    async fn live_status_roundtrip() {
-        use crate::heartwood::supervisor::{Phase, Supervisor};
-        if std::env::var_os("COGNIFLY_HEARTWOOD_CONFIG").is_none() {
-            eprintln!("skipped: COGNIFLY_HEARTWOOD_CONFIG is not set");
-            return;
-        }
-        let config = crate::heartwood::config::resolve("", "", "", "", std::path::Path::new("")).unwrap();
-        let sup = Supervisor::default();
-        let launch = crate::heartwood::prepare("", "", "", "", "").unwrap();
-        sup.start(launch).await;
-        let up = crate::heartwood::testutil::wait_until(
-            Duration::from_secs(20),
-            || sup.info().state == Phase::Running,
-        )
-        .await;
-        assert!(up, "{:?}", sup.info());
-        assert_eq!(sup.info().last_error, None, "daemon must be our own");
-        assert!(daemon_alive(&config.path));
-        let socket = sup.socket().unwrap();
-        let req = json!({"cmd": "status"});
-        let got = call(&socket, &req, Duration::from_secs(10)).await.unwrap();
-        assert_eq!(got["ok"], json!(true), "{got}");
-        assert_eq!(got["running"], json!(true), "{got}");
-        // An unknown work is not an error: empty locks and versions.
-        let work = json!({"cmd": "work-files", "workId": "cognifly:zad_000000000000"});
-        let got = call(&socket, &work, Duration::from_secs(30)).await.unwrap();
-        assert_eq!(got["ok"], json!(true), "{got}");
-        assert_eq!(got["locks"], json!([]), "{got}");
-        assert_eq!(got["versions"], json!([]), "{got}");
-        sup.stop(Phase::Disabled).await;
-        assert!(!daemon_alive(&config.path), "daemon left after stop");
     }
 }

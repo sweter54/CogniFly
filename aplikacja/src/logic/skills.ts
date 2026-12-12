@@ -248,24 +248,14 @@ export function agentOptions(choices: readonly AgentChoice[]): AgentOption[] {
 /**
  * Tells whether the company's folder can be the folder of a session.
  *
- * Call: `companyFolderReady(info, companyRoot(...))`.
- * Expects: the supervisor state and the folder chosen for the company.
- * Output: true when the daemon runs and its root is exactly that folder.
+ * Call: `companyFolderReady(info)`.
+ * Expects: the state the Heartwood service reported for the company.
+ * Output: true when the service answers for the folder and the folder is
+ * known. That folder is the company's: the client puts its files, and
+ * `.claude/` beside `.heartwood/`, there.
  */
-export function companyFolderReady(info: Pick<HwInfo, 'state' | 'root'>, root: string): boolean {
-  return root !== '' && info.state === 'running' && info.root === root;
-}
-
-/**
- * Folder of the company's files and `.claude/`.
- *
- * Call: `sessionFolder(info.root, 'pilot')`.
- * Expects: the daemon's sync root and the company id.
- * Output: `<root>/<company>` (the Heartwood client puts the company's
- * files, and `.claude/` beside `.heartwood/`, there); `''` without both.
- */
-export function sessionFolder(root: string, company: string): string {
-  return root && company ? `${root.replace(/\/+$/, '')}/${company}` : '';
+export function companyFolderReady(info: Pick<HwInfo, 'state' | 'root'>): boolean {
+  return info.root !== '' && info.state === 'running';
 }
 
 const AGENT_KEY = 'cognifly.skills.agent';
