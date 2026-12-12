@@ -13,6 +13,7 @@ fn main() {
         "vault_delete",
         "heartwood_info",
         "heartwood_call",
+        "heartwood_skills",
         "pick_files",
         "pick_folder",
         "read_threads",

@@ -19,7 +19,7 @@ export interface HwInfo { state: HwState; root: string; custom: boolean; company
 /** Commands the Rust side lets through to the daemon. */
 export type HwCommand =
   | 'status' | 'lock' | 'release' | 'request-release' | 'history' | 'download' | 'restore' | 'select' | 'unselect'
-  | 'files' | 'work-files' | 'adopt' | 'resolve';
+  | 'send' | 'files' | 'work-files' | 'adopt' | 'resolve';
 
 /** One local API request line. */
 export interface HwRequest { cmd: HwCommand; [field: string]: unknown }
@@ -36,6 +36,12 @@ export interface HeartwoodPort {
   info(company: string, folder: string): Promise<HwInfo>;
   /** One local API call to the daemon of a company folder; rejects with a transport code string. */
   call(folder: string, req: HwRequest): Promise<HwReply>;
+  /**
+   * Runs the Heartwood client's `skille` in a company folder: `null` lists
+   * (`--json`), `''` downloads everything, a name downloads that item;
+   * rejects with a code.
+   */
+  skills(folder: string, update: string | null): Promise<{ code: number; stdout: string }>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }

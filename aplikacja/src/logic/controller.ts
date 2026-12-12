@@ -2,7 +2,7 @@
 // notifications and the rpc handlers. Platform effects are injected
 // as ports, so the whole flow is unit-tested without Tauri.
 import { TASK_ID_PATTERN, THREAD_PATTERN, type FileServer, type Task, type TaskState } from '@cognifly/wspolne/api';
-import type { CdcClient, CdcNotification, ContextMeta } from '@cognifly/wspolne/cdc';
+import type { CdcClient, CdcNotification, ContextMeta, ReleaseFile, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import { komunikat, type ErrorCode } from '@cognifly/wspolne/odpowiedzi';
 import type { InboxView, Methods, Screen } from '../windows/protocol.js';
 import {
@@ -16,7 +16,9 @@ import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAcce
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
-import { claudeLink, threadLink } from './claude-link.js';
+import { AGENT_NAME_PATTERN, claudeLink, threadLink } from './claude-link.js';
+import { NOT_READY_NOTE, SkillsService } from './skills-service.js';
+import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import {
@@ -307,7 +309,7 @@ export class Controller {
       'inbox.get': async () => this.view,
       'inbox.refresh': () => this.poll(),
       ...this.taskHandlers(),
-      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p))),
+      'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p), optionalText(p, 'agent'))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
       'config.setFilesFolder': async (p) => {
@@ -322,6 +324,7 @@ export class Controller {
         return { ok: true };
       },
       ...this.fileHandlers(),
+      ...this.skillHandlers(),
     };
   }
 
@@ -364,6 +367,36 @@ export class Controller {
         await this.markRead(known);
         return { ok: true };
       },
+    };
+  }
+
+  /**
+   * Handlers of the skills and agents screen and of the agent choice.
+   *
+   * Call: spread into `handlers()`.
+   * Expects: nothing; each handler checks its params.
+   * Output: one handler per `skills.*` method.
+   */
+  private skillHandlers(): Pick<Record<keyof Methods, Handler>, SkillMethod> {
+    return {
+      'skills.list': () => this.guarded(() => this.skills().view()),
+      'skills.choices': () => this.guarded(() => this.skills().choices()),
+      'skills.update': (p) => this.guarded(() => this.skills().update(skillNameParam(p))),
+      'skills.agentStatus': (p) => this.guarded(async () => {
+        const status = field(p, 'status');
+        if (status !== 'aktywny' && status !== 'wylaczony') throw new AppError('BAD_REQUEST');
+        await this.skills().setAgentStatus(text(p, 'id'), status);
+        return { ok: true };
+      }),
+      'skills.setDefaultAgent': async (p) => {
+        const name = field(p, 'name');
+        if (name !== null && !(typeof name === 'string' && AGENT_NAME_PATTERN.test(name))) throw new AppError('BAD_REQUEST');
+        this.skills().setDefaultAgent(name);
+        return { ok: true };
+      },
+      'skills.sendChanges': (p) => this.guarded(() => this.skills().sendChanges(releaseTargetParam(p))),
+      'skills.preview': (p) => this.guarded(() => this.skills().preview(releaseTargetParam(p))),
+      'skills.release': (p) => this.guarded(() => this.skills().release(releaseTargetParam(field(p, 'target')), releaseFilesParam(field(p, 'files')), optionalText(p, 'note'))),
     };
   }
 
@@ -1867,22 +1900,34 @@ export class Controller {
    * Opens Claude Code for a task: the remembered thread, or a new one.
    *
    * Call: rpc `task.openInClaude` (`newThread: true` forces a new one;
-   * `title` names a new session).
+   * `title` names a new session; `agent` starts it as that agent).
    * Expects: a task id; a new-session link holds only the id, the
-   * work folder and the cleaned title; a thread comes from `watki.json` of this computer
-   * (read at each poll) and must be a Claude Desktop session id.
+   * folder, the cleaned title and a checked agent name; a thread comes
+   * from `watki.json` of this computer (read at each poll) and must be
+   * a Claude Desktop session id. A new session opens in the company's
+   * folder (where its skills and agents are) when it runs and has its
+   * files here, else in the work folder.
    * Output: `{ ok: true }` once the OS accepted the link.
    * Throws: `AppError('NO_WORK_FOLDER')` before setup is finished,
-   * `AppError('BAD_TASK_ID')`, `AppError('CLAUDE_NOT_FOUND')` when no
-   * app handles `claude://` (the cause is logged).
+   * `AppError('BAD_TASK_ID')`, `AppError('BAD_AGENT')`,
+   * `RefusalError('NOT_READY')` for an agent while the company's folder
+   * does not run, `AppError('CLAUDE_NOT_FOUND')` when no app handles
+   * `claude://` (the cause is logged).
    */
-  private async openInClaude(id: string, newThread: boolean, title?: string): Promise<{ ok: true }> {
+  private async openInClaude(id: string, newThread: boolean, title?: string, agent?: string): Promise<{ ok: true }> {
     if (!this.config.workFolder) {
       await this.ports.showScreen('login');
       throw new AppError('NO_WORK_FOLDER');
     }
     const thread = newThread ? undefined : this.view.threads[id];
-    const link = thread && THREAD_PATTERN.test(thread) ? threadLink(thread) : claudeLink(id, this.config.workFolder, title);
+    let link: string;
+    if (thread && THREAD_PATTERN.test(thread)) {
+      link = threadLink(thread);
+    } else {
+      const folder = await this.companySessionFolder();
+      if (agent && folder === '') throw new RefusalError('NOT_READY', NOT_READY_NOTE);
+      link = claudeLink(id, folder || this.config.workFolder, title, agent);
+    }
     try {
       await this.ports.openUrl(link);
     } catch (e) {
@@ -1890,6 +1935,41 @@ export class Controller {
       throw new AppError('CLAUDE_NOT_FOUND');
     }
     return { ok: true };
+  }
+
+  /**
+   * Folder where a new session sees the company's skills and agents.
+   *
+   * Call: `await this.companySessionFolder()`.
+   * Expects: nothing.
+   * Output: the company's Heartwood folder when the service answers for
+   * it (the folder exists then); else `''`.
+   */
+  private async companySessionFolder(): Promise<string> {
+    const info = await this.hwInfo();
+    return companyFolderReady(info) ? info.root : '';
+  }
+
+  /**
+   * The skills and agents service of the active company.
+   *
+   * Call: `this.skills().view()`.
+   * Expects: nothing; the dependencies read the current company and
+   * session at each call.
+   * Output: the service.
+   */
+  private skills(): SkillsService {
+    return new SkillsService({
+      store: this.ports.store,
+      company: () => this.config.company,
+      sub: () => this.view.sub ?? '',
+      info: () => this.hwInfo(),
+      status: async () => (await this.readStatus()).status,
+      hwCall: (req) => this.hwCall(req),
+      runSkills: async (update) => this.ports.heartwood.skills((await this.hwInfo()).root, update),
+      cdc: () => this.cdcClient(),
+      log: (line) => this.ports.log?.(line),
+    });
   }
 
   /**
@@ -2050,8 +2130,64 @@ function text(params: unknown, name: string): string {
 type TaskMethod = 'inbox.take' | 'task.release' | 'task.setCandidates' | 'task.submit' | 'task.finish' | 'task.accept'
   | 'task.sendBack' | 'task.cancel' | 'task.opened' | 'notifications.read';
 
+/** Methods served by `skillHandlers`. */
+type SkillMethod = Extract<keyof Methods, `skills.${string}`>;
+
 /** Methods served by `fileHandlers`. */
 type FileMethod = Extract<keyof Methods, `files.${string}` | 'task.lockFiles' | 'task.releaseFiles' | 'task.files' | 'task.focus'>;
+
+/**
+ * Reads the name of an item on disk from rpc params.
+ *
+ * Call: `skillNameParam(params)`.
+ * Expects: the rpc params of `skills.update`.
+ * Output: `''` (everything) or a valid name.
+ * Throws: `AppError('BAD_REQUEST')` for any other value.
+ */
+function skillNameParam(params: unknown): string {
+  const name = field(params, 'name');
+  if (name === '' || (typeof name === 'string' && AGENT_NAME_PATTERN.test(name))) return name;
+  throw new AppError('BAD_REQUEST');
+}
+
+/**
+ * Reads a skill or agent source from rpc params.
+ *
+ * Call: `releaseTargetParam(params)`.
+ * Expects: `{ kind, scope, handle }`.
+ * Output: the target with a valid handle.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function releaseTargetParam(params: unknown): ReleaseTarget {
+  const kind = field(params, 'kind');
+  const scope = field(params, 'scope');
+  const handle = field(params, 'handle');
+  if ((kind !== 'skill' && kind !== 'agent') || (scope !== 'firma' && scope !== 'osoba')) throw new AppError('BAD_REQUEST');
+  if (typeof handle !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(handle)) throw new AppError('BAD_REQUEST');
+  return { kind, scope, handle };
+}
+
+/**
+ * Reads the files of a release from rpc params.
+ *
+ * Call: `releaseFilesParam(value)`.
+ * Expects: the files exactly as the preview gave them.
+ * Output: the list (at most 500 entries, each with a path, version and
+ * checksum).
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function releaseFilesParam(value: unknown): ReleaseFile[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 500) throw new AppError('BAD_REQUEST');
+  return value.map((f) => {
+    const path = field(f, 'path');
+    const versionId = field(f, 'versionId');
+    const sha256 = field(f, 'sha256');
+    if (typeof path !== 'string' || typeof versionId !== 'string' || typeof sha256 !== 'string') throw new AppError('BAD_REQUEST');
+    const size = field(f, 'size');
+    const author = field(f, 'author');
+    return { path, versionId, sha256, ...(typeof size === 'number' ? { size } : {}), ...(typeof author === 'string' ? { author } : {}) };
+  });
+}
 
 /**
  * Reads a task id param.

@@ -20,6 +20,9 @@ export function taskPrompt(taskId: string): string {
   return `Pracuj nad zadaniem CogniFly ${taskId}`;
 }
 
+/** Name of an agent on disk (`.claude/agents/<name>.md`); private ones start with `moj-`. */
+export const AGENT_NAME_PATTERN = /^(moj-)?[a-z0-9][a-z0-9-]{0,62}$/;
+
 /** Longest session title put into the prompt. */
 export const MAX_TITLE = 80;
 
@@ -45,20 +48,27 @@ export function cleanSessionTitle(raw: string): string {
 /**
  * Builds the link that opens Claude Code on a task.
  *
- * Call: `claudeLink(taskId, workFolder, title?)`; `workFolder` may be `''`.
+ * Call: `claudeLink(taskId, folder, title?, agent?)`; `folder` may be `''`.
  * Expects: a task id matching `TASK_ID_PATTERN`; a folder already
- * validated by the config (absolute, no `..`); an optional session
- * title (the deep link has no title parameter, so Claude is asked in
- * the prompt to name the session; it is cleaned here).
+ * validated by the config (absolute, no `..`): the company folder when
+ * it is ready, else the work folder; an optional session title (the
+ * deep link has no title parameter, so Claude is asked in the prompt
+ * to name the session; it is cleaned here); an optional agent name on
+ * disk (the deep link has no agent parameter either, so the prompt
+ * starts with `@agent-<name> `).
  * Output: `claude://code/new?q=<prompt>[&folder=<folder>]`, encoded.
- * Throws: `AppError('BAD_TASK_ID')` for any other id, so nothing but
- * an id and the cleaned title can reach the prompt.
+ * Throws: `AppError('BAD_TASK_ID')` for any other id and
+ * `AppError('BAD_AGENT')` for an agent name outside
+ * `AGENT_NAME_PATTERN`, so nothing but an id, a checked name and the
+ * cleaned title can reach the prompt.
  */
-export function claudeLink(taskId: string, workFolder: string, title?: string): string {
+export function claudeLink(taskId: string, folder: string, title?: string, agent?: string): string {
   if (!TASK_ID_PATTERN.test(taskId)) throw new AppError('BAD_TASK_ID');
+  if (agent !== undefined && agent !== '' && !AGENT_NAME_PATTERN.test(agent)) throw new AppError('BAD_AGENT');
   const name = cleanSessionTitle(title ?? '');
-  const params = new URLSearchParams({ q: name ? `${taskPrompt(taskId)}. Nazwij tę sesję: „${name}”.` : taskPrompt(taskId) });
-  if (workFolder) params.set('folder', workFolder);
+  const prompt = name ? `${taskPrompt(taskId)}. Nazwij tę sesję: „${name}”.` : taskPrompt(taskId);
+  const params = new URLSearchParams({ q: agent ? `@agent-${agent} ${prompt}` : prompt });
+  if (folder) params.set('folder', folder);
   return `${CLAUDE_CODE_NEW}?${params.toString().replace(/\+/g, '%20')}`;
 }
 

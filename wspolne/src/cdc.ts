@@ -112,6 +112,18 @@ export interface CdcClient {
   contextDelete(taskId: string, slot: ContextSlot): Promise<void>;
   /** Metadata of the person's contexts; empty when CDC has none (404/501). */
   contextList(): Promise<{ items: ContextMeta[] }>;
+  /** Agents the person sees (company and own, also disabled ones). */
+  agents(): Promise<CdcAgent[]>;
+  /** Turns an agent on or off; `version` adds `If-Match`. Returns the agent. */
+  setAgentStatus(id: string, status: 'aktywny' | 'wylaczony', version: number): Promise<CdcAgent>;
+  /** The skills the person sees, in the same shape as agents (rights included); malformed entries are skipped. */
+  skills(): Promise<CdcAgent[]>;
+  /** The person's role in the company (`GET /orgs/{org}/me`): `admin`, `member`, or `null` when CDC does not say. */
+  myRole(): Promise<string | null>;
+  /** What releasing the source would do; changes nothing. */
+  previewSource(target: ReleaseTarget): Promise<ReleasePreview>;
+  /** Releases exactly the preview's files; returns the number of the new release. */
+  releaseSource(target: ReleaseTarget, files: ReleaseFile[], note?: string): Promise<{ n: number }>;
   /** Unread notifications (first page) and the full unread count. */
   notifications(): Promise<{ items: CdcNotification[]; unread: number }>;
   /** Marks notifications read; returns how many CDC marked. */
@@ -130,6 +142,63 @@ export interface CdcClientOptions {
   fetchFn?: FetchFn;
   timeoutMs?: number;
 }
+
+
+/** Where an agent or skill came from (CDC `source`). */
+export type ItemSource = 'heartwood' | 'katalog' | 'wlasny';
+
+/** An agent as the person sees it (`GET /orgs/{org}/agents`); other CDC fields are ignored. */
+export interface CdcAgent {
+  id: string;
+  handle: string;
+  title: string;
+  scope: 'firma' | 'osoba';
+  source: ItemSource;
+  status: 'aktywny' | 'wylaczony';
+  /** Counter for `If-Match` when changing the agent. */
+  version: number;
+  /** Number of the pinned release, when released from Heartwood. */
+  pinnedRelease?: number;
+  /** CDC says whether the person may change or delete the item; absent on an older CDC. */
+  canEdit?: boolean;
+  /** CDC says whether the person may preview and make releases of the item; absent on an older CDC. */
+  canRelease?: boolean;
+  /** First refusal when a right is missing (`ADMIN_ONLY`, `PERSON_ONLY`, `NOT_FROM_HEARTWOOD`). */
+  reason?: string;
+}
+
+/** One file of a release snapshot, exactly as the preview gives it. */
+export interface ReleaseFile { path: string; versionId: string; sha256: string; size?: number; author?: string }
+
+/** A finding of the preview; any one of them blocks the release. */
+export interface ReleaseCheck { code: string; message: string; path?: string }
+
+/** A lock with unsent changes under the released path. */
+export interface ReleasePending { path: string; by?: string; since?: string }
+
+/** What a release would change. */
+export interface ReleaseDiff {
+  added: { path: string; author?: string }[];
+  changed: { path: string; author?: string }[];
+  removed: { path: string }[];
+  unchanged: number;
+}
+
+/** Answer of the release preview (`POST /orgs/{org}/releases/preview`). */
+export interface ReleasePreview {
+  exists: boolean;
+  /** The pinned release, when the item already exists. */
+  pinned?: { n: number; releasedAt?: string; releasedBy?: string };
+  files: ReleaseFile[];
+  diff: ReleaseDiff;
+  pending: ReleasePending[];
+  checks: ReleaseCheck[];
+  /** Agents that use the skill. */
+  agentsUsing: { id: string; handle: string; scope: string }[];
+}
+
+/** What is released: a skill or an agent of the company or of the person. */
+export interface ReleaseTarget { kind: 'skill' | 'agent'; scope: 'firma' | 'osoba'; handle: string }
 
 /** Status and parsed JSON body of a successful call. */
 interface Answer { status: number; body: unknown }
@@ -444,6 +513,44 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
         }));
         return { items };
       }, { items: [] }),
+    async agents() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/agents` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      return list.filter(isObject).map(toAgent);
+    },
+    async skills() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/skills` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      const out: CdcAgent[] = [];
+      for (const v of list) {
+        if (!isObject(v)) continue;
+        try {
+          out.push(toAgent(v));
+        } catch {
+          // an item of a shape this client does not know is not offered for release
+        }
+      }
+      return out;
+    },
+    async myRole() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/me` });
+      return isObject(body) && typeof body.role === 'string' ? body.role : null;
+    },
+    async setAgentStatus(id, status, version) {
+      const { body } = await send({ method: 'PATCH', path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
+      if (!isObject(body)) throw local('CDC_NIEZGODNE');
+      return toAgent(body);
+    },
+    async previewSource(target) {
+      const { body } = await send({ method: 'POST', path: `${orgPath}/releases/preview`, body: target });
+      return toPreview(body);
+    },
+    async releaseSource(target, files, note) {
+      const { body } = await send({ method: 'POST', path: `${orgPath}/releases`, body: { ...target, files, ...(note ? { note } : {}) } });
+      const n = isObject(body) && isObject(body.release) ? body.release.n : undefined;
+      if (typeof n !== 'number') throw local('CDC_NIEZGODNE');
+      return { n };
+    },
     async notifications() {
       const { body } = await send({ method: 'GET', path: `${orgPath}/notifications?unread=1` });
       const items = itemsOf(body) as CdcNotification[];
@@ -454,6 +561,74 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'POST', path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === 'number' ? body.marked : 0;
     },
+  };
+}
+
+/**
+ * Reads an agent from CDC's answer.
+ *
+ * Call: `toAgent(record)`.
+ * Expects: one element of the agents list.
+ * Output: the agent with the fields the app uses.
+ * Throws: `CdcError` `CDC_NIEZGODNE` for a missing id, handle, scope,
+ * status or version.
+ */
+function toAgent(v: Record<string, unknown>): CdcAgent {
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
+  if (typeof id !== 'string' || typeof handle !== 'string' || typeof version !== 'number') throw local('CDC_NIEZGODNE');
+  if (scope !== 'firma' && scope !== 'osoba') throw local('CDC_NIEZGODNE');
+  if (status !== 'aktywny' && status !== 'wylaczony') throw local('CDC_NIEZGODNE');
+  return {
+    id, handle, scope, status, version,
+    title: typeof title === 'string' ? title : handle,
+    source: source === 'katalog' || source === 'heartwood' ? source : 'wlasny',
+    ...(typeof pinnedRelease === 'number' ? { pinnedRelease } : {}),
+    ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
+    ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
+    ...(typeof reason === 'string' ? { reason } : {}),
+  };
+}
+
+/**
+ * Reads the release preview from CDC's answer.
+ *
+ * Call: `toPreview(body)`.
+ * Expects: the body of `POST releases/preview`.
+ * Output: the preview; lists missing in the answer are empty.
+ * Throws: `CdcError` `CDC_NIEZGODNE` when the body is not an object or a
+ * file lacks `path`, `versionId` or `sha256`.
+ */
+function toPreview(body: unknown): ReleasePreview {
+  if (!isObject(body)) throw local('CDC_NIEZGODNE');
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+  const files = list(body.files).map((f): ReleaseFile => {
+    if (typeof f.path !== 'string' || typeof f.versionId !== 'string' || typeof f.sha256 !== 'string') throw local('CDC_NIEZGODNE');
+    return {
+      path: f.path, versionId: f.versionId, sha256: f.sha256,
+      ...(typeof f.size === 'number' ? { size: f.size } : {}),
+      ...(typeof f.author === 'string' ? { author: f.author } : {}),
+    };
+  });
+  const diff = isObject(body.diff) ? body.diff : {};
+  const paths = (v: unknown): { path: string; author?: string }[] =>
+    list(v).filter((x) => typeof x.path === 'string').map((x) => ({ path: String(x.path), ...(typeof x.author === 'string' ? { author: x.author } : {}) }));
+  const pinned = isObject(body.pinned) && typeof body.pinned.n === 'number'
+    ? { n: body.pinned.n, ...(typeof body.pinned.releasedAt === 'string' ? { releasedAt: body.pinned.releasedAt } : {}), ...(typeof body.pinned.releasedBy === 'string' ? { releasedBy: body.pinned.releasedBy } : {}) }
+    : undefined;
+  return {
+    exists: body.exists === true,
+    ...(pinned ? { pinned } : {}),
+    files,
+    diff: { added: paths(diff.added), changed: paths(diff.changed), removed: paths(diff.removed).map((x) => ({ path: x.path })), unchanged: typeof diff.unchanged === 'number' ? diff.unchanged : 0 },
+    pending: list(body.pending).filter((x) => typeof x.path === 'string').map((x) => ({
+      path: String(x.path), ...(typeof x.by === 'string' ? { by: x.by } : {}), ...(typeof x.since === 'string' ? { since: x.since } : {}),
+    })),
+    checks: list(body.checks).filter((x) => typeof x.code === 'string').map((x) => ({
+      code: String(x.code), message: typeof x.message === 'string' ? x.message : '', ...(typeof x.path === 'string' ? { path: x.path } : {}),
+    })),
+    agentsUsing: list(body.agentsUsing).filter((x) => typeof x.id === 'string' && typeof x.handle === 'string').map((x) => ({
+      id: String(x.id), handle: String(x.handle), scope: String(x.scope ?? ''),
+    })),
   };
 }
 

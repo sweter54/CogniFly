@@ -337,3 +337,16 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 #work-section { margin-bottom: 14px; }
 #work-section .hint { margin: 0 0 6px; }
 .work-state { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+
+/* Skills and agents screen */
+.skill-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.skill-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.skill-list .name { font-weight: 600; overflow-wrap: anywhere; }
+.skill-list .meta { font-size: 12px; opacity: 0.75; }
+.skill-list .spacer { flex: 1 1 auto; }
+.skill-list .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.skill-list .badge[data-tone="warn"] { border-color: currentColor; }
+.skill-list button { padding: 4px 10px; font-size: 13px; }
+#release-dialog { max-width: 640px; width: calc(100% - 32px); }
+#release-dialog .skill-list { max-height: 220px; overflow: auto; }
+#rel-note-row { display: grid; gap: 4px; margin: 10px 0; }

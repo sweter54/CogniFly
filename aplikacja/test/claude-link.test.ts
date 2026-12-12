@@ -65,3 +65,17 @@ describe('claudeLink with a session title', () => {
     expect(claudeLink(ID, '', undefined)).toBe(claudeLink(ID, ''));
   });
 });
+
+describe('claudeLink with an agent', () => {
+  it('starts the prompt with @agent-<name>', () => {
+    const link = claudeLink('zad_0123456789ab', '/Users/m/Praca/Pliki/pilot', '', 'ksiegowa');
+    const q = new URL(link).searchParams.get('q');
+    expect(q).toBe('@agent-ksiegowa Pracuj nad zadaniem CogniFly zad_0123456789ab');
+    expect(new URL(link).searchParams.get('folder')).toBe('/Users/m/Praca/Pliki/pilot');
+  });
+  it('accepts private agents and refuses other names', () => {
+    expect(claudeLink('zad_0123456789ab', '', '', 'moj-asystent')).toContain('moj-asystent');
+    expect(() => claudeLink('zad_0123456789ab', '', '', 'x y')).toThrow();
+    expect(() => claudeLink('zad_0123456789ab', '', '', '../a')).toThrow();
+  });
+});

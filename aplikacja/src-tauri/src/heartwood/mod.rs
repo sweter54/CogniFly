@@ -7,6 +7,7 @@
 //! `BAD_RESPONSE`) mapped to Polish texts by the UI.
 
 pub mod service;
+pub mod skills;
 pub mod socket;
 #[cfg(all(test, unix))]
 mod testutil;

@@ -415,3 +415,83 @@ describe('cdcClient create', () => {
     expect(refusalOf(e as CdcError).kod).toBe('CDC_NIEZGODNE');
   });
 });
+
+describe('agents and releases', () => {
+  const agent = { id: 'agt_1', handle: 'ksiegowa', title: 'Księgowa', scope: 'firma', source: 'heartwood', status: 'aktywny', version: 3, pinnedRelease: 2, instructions: 'x' };
+
+  test('agents_lists_the_fields_the_app_uses', async () => {
+    const { fetchFn, calls } = fake(reply(200, [agent]));
+    const out = await client(fetchFn).agents();
+    expect(out).toEqual([{ id: 'agt_1', handle: 'ksiegowa', title: 'Księgowa', scope: 'firma', source: 'heartwood', status: 'aktywny', version: 3, pinnedRelease: 2 }]);
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/agents');
+  });
+
+  test('agents_refuses_an_unknown_status', async () => {
+    const { fetchFn } = fake(reply(200, [{ ...agent, status: 'dziwny' }]));
+    const e = await client(fetchFn).agents().catch((x: unknown) => x) as CdcError;
+    expect(refusalOf(e).kod).toBe('CDC_NIEZGODNE');
+  });
+
+  test('set_agent_status_sends_patch_with_if_match', async () => {
+    const { fetchFn, calls } = fake(reply(200, { ...agent, status: 'wylaczony', version: 4 }));
+    const out = await client(fetchFn).setAgentStatus('agt_1', 'wylaczony', 3);
+    expect(out.status).toBe('wylaczony');
+    expect(calls[0]!.init.method).toBe('PATCH');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/agents/agt_1');
+    expect(header(calls[0]!, 'If-Match')).toBe('"3"');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ status: 'wylaczony' });
+  });
+
+  test('agent_and_skill_rights_are_read_when_cdc_gives_them', async () => {
+    const withRights = { ...agent, canEdit: false, canRelease: false, reason: 'ADMIN_ONLY' };
+    const { fetchFn } = fake(reply(200, [withRights, { id: 'x' }]));
+    const [a] = await client(fetchFn).skills();
+    expect(a).toMatchObject({ canEdit: false, canRelease: false, reason: 'ADMIN_ONLY' });
+    expect((await client(fake(reply(200, [agent])).fetchFn).agents())[0]!.canEdit).toBeUndefined();
+  });
+
+  test('my_role_reads_the_role_from_me', async () => {
+    const { fetchFn, calls } = fake(reply(200, { org: 'pilot', sub: 's', role: 'admin', spaces: [] }));
+    expect(await client(fetchFn).myRole()).toBe('admin');
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/me');
+    expect(await client(fake(reply(200, { org: 'pilot' })).fetchFn).myRole()).toBeNull();
+  });
+
+  test('plan_limit_keeps_its_data', async () => {
+    const { fetchFn } = fake(reply(403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }));
+    const e = await client(fetchFn).setAgentStatus('agt_1', 'aktywny', 3).catch((x: unknown) => x) as CdcError;
+    expect(e.code).toBe('PLAN_LIMIT');
+    expect(e.dane.limit).toBe(2);
+  });
+
+  test('preview_reads_files_diff_checks_and_pending', async () => {
+    const { fetchFn, calls } = fake(reply(200, {
+      exists: true, pinned: { n: 1, releasedAt: 't', releasedBy: 'sub-m' },
+      files: [{ path: 'a/SKILL.md', versionId: 'v1', sha256: 'ab', size: 5, author: 'Michał' }],
+      diff: { added: [], changed: [{ path: 'a/SKILL.md', author: 'Michał' }], removed: [{ path: 'a/x.md' }], unchanged: 2 },
+      pending: [{ path: 'a/SKILL.md', by: 'Ania', since: '10:12' }],
+      checks: [{ code: 'BLOKADA', message: 'Ania edytuje' }], agentsUsing: [{ id: 'agt_1', handle: 'k', scope: 'firma' }],
+    }));
+    const p = await client(fetchFn).previewSource({ kind: 'skill', scope: 'firma', handle: 'a' });
+    expect(p.files[0]).toEqual({ path: 'a/SKILL.md', versionId: 'v1', sha256: 'ab', size: 5, author: 'Michał' });
+    expect(p.diff.removed).toEqual([{ path: 'a/x.md' }]);
+    expect(p.checks[0]!.code).toBe('BLOKADA');
+    expect(p.pending[0]!.by).toBe('Ania');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ kind: 'skill', scope: 'firma', handle: 'a' });
+  });
+
+  test('preview_refuses_a_file_without_a_version', async () => {
+    const { fetchFn } = fake(reply(200, { exists: false, files: [{ path: 'a' }] }));
+    const e = await client(fetchFn).previewSource({ kind: 'skill', scope: 'osoba', handle: 'a' }).catch((x: unknown) => x) as CdcError;
+    expect(refusalOf(e).kod).toBe('CDC_NIEZGODNE');
+  });
+
+  test('release_sends_the_previews_files_unchanged', async () => {
+    const files = [{ path: 'a/SKILL.md', versionId: 'v1', sha256: 'ab', author: 'M' }];
+    const { fetchFn, calls } = fake(reply(201, { item: {}, release: { n: 4 } }));
+    const out = await client(fetchFn).releaseSource({ kind: 'skill', scope: 'firma', handle: 'a' }, files, 'zmiana');
+    expect(out).toEqual({ n: 4 });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ kind: 'skill', scope: 'firma', handle: 'a', files, note: 'zmiana' });
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/releases');
+  });
+});

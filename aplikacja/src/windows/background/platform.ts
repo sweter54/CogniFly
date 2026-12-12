@@ -151,6 +151,7 @@ async function pickFiles(root: string): Promise<string[]> {
 export const heartwoodPort: HeartwoodPort = {
   info: (company, folder) => invoke<HwInfo>('heartwood_info', { company, folder }),
   call: (folder, request) => invoke<HwReply>('heartwood_call', { folder, request }),
+  skills: (folder, update) => invoke<{ code: number; stdout: string }>('heartwood_skills', { folder, update }),
   pickFiles,
 };
 
