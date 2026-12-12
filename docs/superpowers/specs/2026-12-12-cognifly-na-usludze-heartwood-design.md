@@ -31,7 +31,8 @@ z nim łączy przez gniazdo i używa jego API.
 
 - Rust: `socket.rs` bez zmian + nowy `service.rs` (czysta funkcja `classify` + wyszukanie binarki w
   `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `/usr/bin`). Polecenia Tauri: `heartwood_info(company, folder)`
-  (zwraca `{state, root, custom}`; pusty `folder` = `~/Heartwood/<firma>`) i `heartwood_call(root, request)`.
+  (zwraca `{state, root, company, custom}`; `folder` to wybór osoby z `filesFolders`, który kontroler zawsze przekazuje;
+  pusty `folder` = `~/Heartwood/<firma>`) i `heartwood_call(folder, request)`.
   Usunięte: `supervisor.rs`, `orphan.rs`, `config.rs`, `heartwood_start`, `heartwood_stop`, tryb `heartwood-token`
   (token_command był potrzebny tylko do wygenerowanej konfiguracji demona; usługa loguje się sama kodem z maila).
 - TypeScript: `HwState = 'running' | 'no_service' | 'not_installed' | 'no_folder'`. Kontroler przy każdym
@@ -42,20 +43,22 @@ z nim łączy przez gniazdo i używa jego API.
 
 | # | Ryzyko | Skutek |
 |---|---|---|
-| a | Usługa działa, ale ma inną listę folderów (folder dodany po starcie) | gniazda nie ma, a folder istnieje: stan „brak usługi” z podpowiedzią `heartwood service restart` |
+| a | Usługa działa, ale ma starą listę folderów (folder dodany po jej starcie) | gniazda nie ma, a folder istnieje: stan „brak usługi”; tekst podaje obie komendy: `heartwood service install` (brak usługi) i `heartwood service restart` (po zmianie folderów) |
 | b | Zalogowanie w Heartwood i w CogniFly to dwie sesje, inna osoba w każdej | demon synchronizuje jako ktoś inny; pokazujemy to, co zwraca `status`, bez zgadywania |
 | c | Wylogowanie z CogniFly nie zatrzymuje synchronizacji | oczekiwane (usługa żyje własnym życiem); brama niewysłanych dotyczy zmian, które Heartwood jeszcze nie wysłał |
 | d | `heartwood` poza standardowymi miejscami | błędne „niezainstalowany” mimo działającej usługi; gniazdo odpowiada, więc `running` ma pierwszeństwo |
-| e | Ścieżka folderu za długa dla gniazda Unix (103 znaki) | gniazdo nie powstanie; opisane w stanie „brak usługi” z logiem, bez osobnego kodu |
-| f | Okno prosi o gniazdo dowolnego folderu | polecenie `heartwood_call` przyjmuje tylko folder aktywnej firmy z `heartwood_info` (kontroler), a `socket.rs` dalej przepuszcza tylko listę poleceń |
+| e | Ścieżka folderu za długa dla gniazda Unix (103 znaki) | gniazdo nie powstanie; widać „brak usługi”, bez osobnego kodu ani logu (świadomie) |
+| f | Okno prosi o gniazdo dowolnego folderu | okno nie woła Rust bezpośrednio: folder podaje kontroler (tło) z `info` aktywnej firmy; Rust sprawdza tylko ścieżkę bezwzględną bez `..` (`socket_for`), a `socket.rs` przepuszcza wyłącznie listę poleceń. Bezpieczeństwo opiera się więc na kontrolerze |
 | g | Stare pliki konfiguracyjne i sieroty z poprzedniej wersji | nie ruszamy (bez migracji); nowy kod ich nie czyta |
-| h | Starsza wersja Heartwood bez `service` | stan „niezainstalowany” z hasłem „zainstaluj aktualną wersję” |
+| h | Starsza wersja Heartwood bez `service` | nie wykrywamy wersji; stan „brak usługi” z komendą `heartwood service install` pokaże błąd samego Heartwood. Świadomie bez piątego stanu |
 
 ## 5. Naprawa i świadome pominięcia
 
 - a, e, h: komunikaty w stanach, bez dodatkowego kodu. d: kolejność sprawdzeń (gniazdo, potem binarka).
-- f: `heartwood_call` waliduje, że gniazdo leży w `<folder>/.heartwood/heartwood.sock` folderu przekazanego
-  w tym samym poleceniu, a kontroler podaje wyłącznie własny folder aktywnej firmy.
+- f: `socket_for` odrzuca ścieżki względne i z `..`; kontroler podaje wyłącznie folder aktywnej firmy.
+- Brama niewysłanych: działa tylko gdy stan to `running` i `status` da się odczytać; przy `no_service` albo błędzie statusu nie blokuje (nie ma skąd wiedzieć). Zmiana względem #27: brak (poza komunikatem: zmiany zostają w folderze, nie „w starym”). `running` bez odczytu `status` to banner „nie odpowiada”.
+- „Tryb zgodności” = stary tryb `heartwood skille` z konfiguracją CogniFly (`<root>/<org>`); znika, bo usługa go nie przyjmuje.
+- Założenie „usługa loguje się sama” pochodzi z `client/README.md` Heartwood (`heartwood login`), nie z testu na żywo.
 - b, c, g: **świadomie zostawiamy**. b i c to cecha usługi Heartwood, nie CogniFly; g to decyzja „bez migracji”.
 - Instalator (paczka instalująca Heartwood jako zależność) to osobna decyzja, tu go nie ma.
 
