@@ -34,7 +34,7 @@ describe('filesViewModel', () => {
   it('the service hints name the commands', () => {
     expect(hwMessage('NO_SERVICE')).toContain('heartwood service install');
     expect(hwMessage('NOT_INSTALLED')).toContain('heartwood service install');
-    expect(hwMessage('NOT_SERVED')).toContain('heartwood service restart');
+    expect(hwMessage('NOT_SERVED')).toContain('heartwood attach');
     expect(hwMessage('NOT_SERVED')).not.toContain('service install');
   });
 
