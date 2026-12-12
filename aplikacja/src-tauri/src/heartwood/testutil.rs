@@ -41,6 +41,19 @@ pub fn answer_forever(listener: UnixListener) {
     });
 }
 
+/// Answers one request line of a stream, then closes it.
+///
+/// Call: `answer_one(stream).await`.
+/// Expects: an accepted connection.
+/// Output: none; the peer got `{"ok":true}` for its first line.
+pub async fn answer_one(stream: tokio::net::UnixStream) {
+    let (r, mut w) = stream.into_split();
+    let mut lines = BufReader::new(r).lines();
+    if let Ok(Some(_)) = lines.next_line().await {
+        let _ = w.write_all(b"{\"ok\":true}\n").await;
+    }
+}
+
 /// Polls a condition until it holds or a deadline passes.
 ///
 /// Call: `wait_until(Duration::from_secs(3), || done()).await`.

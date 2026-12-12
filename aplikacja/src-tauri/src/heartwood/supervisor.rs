@@ -30,10 +30,24 @@ pub const EXTERNAL_NOTE: &str =
     "Heartwood działa już poza CogniFly (inny proces).";
 /// How often an adopted external daemon is checked again.
 const EXTERNAL_RECHECK: Duration = Duration::from_secs(10);
-/// Longest wait for our child's socket before it counts as running.
-const READY_GRACE: Duration = Duration::from_secs(5);
 /// Pause between socket probes while our child starts.
 const READY_POLL: Duration = Duration::from_millis(250);
+/// Longest wait for our child's socket; after it the child is killed
+/// and restarted like a crashed one.
+const START_LIMIT: Duration = Duration::from_secs(30);
+/// Pause between liveness probes of a running child.
+const LIVENESS_EVERY: Duration = Duration::from_secs(30);
+/// Failed liveness probes in a row after which the child is killed.
+const LIVENESS_FAILS: u32 = 3;
+/// Crashes in a row (each shorter than `STABLE_RUN`) after which the
+/// supervisor gives up and reports `failed`.
+const MAX_QUICK_CRASHES: u32 = 10;
+/// `lastError` of a child that never opened its socket.
+pub const NO_SOCKET_ERROR: &str =
+    "Heartwood nie otworzył gniazda — uruchamiam ponownie.";
+/// `lastError` of a child whose socket stopped answering.
+pub const HUNG_ERROR: &str =
+    "Heartwood przestał odpowiadać — uruchamiam ponownie.";
 /// How long stopping waits for the supervisor task to finish.
 const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long our orphan gets to exit after SIGTERM (and again after
@@ -50,6 +64,9 @@ pub enum Phase {
     Starting,
     Running,
     Restarting,
+    /// Crashed `MAX_QUICK_CRASHES` times in a row; a new
+    /// `heartwood_start` (manual refresh) tries again.
+    Failed,
 }
 
 impl Phase {
@@ -175,7 +192,8 @@ impl Supervisor {
     /// when that fails: nothing runs and the state is `disabled`.
     pub async fn start(&self, launch: Launch) -> Result<HeartwoodInfo, String> {
         let mut current = self.current.lock().await;
-        if current.as_ref().is_some_and(|r| r.launch == launch) {
+        let same = current.as_ref().is_some_and(|r| r.launch == launch);
+        if same && self.info().state != Phase::Failed {
             return Ok(self.info());
         }
         if let Some(old) = current.take() {
@@ -310,25 +328,69 @@ fn forward_stderr(stderr: ChildStderr) {
     });
 }
 
-/// Marks the state `running` once our child is ready.
+/// Timing of the liveness check of our child.
+#[derive(Debug, Clone, Copy)]
+struct Timing {
+    /// Longest wait for the first answer.
+    start_limit: Duration,
+    /// Pause between probes while starting.
+    poll: Duration,
+    /// Pause between probes once running.
+    check_every: Duration,
+    /// Failed probes in a row that end the child.
+    max_fails: u32,
+}
+
+/// The timing used by the app.
+const TIMING: Timing = Timing {
+    start_limit: START_LIMIT,
+    poll: READY_POLL,
+    check_every: LIVENESS_EVERY,
+    max_fails: LIVENESS_FAILS,
+};
+
+/// Watches the socket of our child: `running` only once it answers.
 ///
-/// Call: raced against the child's exit in `run_once`.
-/// Expects: the socket of the launch and the shared state.
-/// Output: never completes; sets `running` as soon as the socket
-/// answers, or after `READY_GRACE` when the child is still alive,
-/// and drops a stale `EXTERNAL_NOTE`.
-async fn mark_ready(socket: &Path, status: &Shared) -> Outcome {
-    let deadline = Instant::now() + READY_GRACE;
-    while Instant::now() < deadline && !probe(socket).await {
-        tokio::time::sleep(READY_POLL).await;
+/// Call: raced against the child's exit in `watch_child`.
+/// Expects: the socket of the launch, the shared state, the spawn
+/// time and the timing.
+/// Output: returns only when the child is not usable: `Crashed` when
+/// the socket never answered within `start_limit` or `max_fails`
+/// probes in a row failed (the caller kills the child, so the normal
+/// restart follows). Meanwhile the state is `starting` until the
+/// first answer, then `running` with `lastError` cleared (a
+/// healthy daemon shows no old error).
+async fn keep_alive(
+    socket: &Path,
+    status: &Shared,
+    started: Instant,
+    timing: Timing,
+) -> Outcome {
+    let deadline = Instant::now() + timing.start_limit;
+    while !probe(socket).await {
+        if Instant::now() >= deadline {
+            let error = NO_SOCKET_ERROR.to_string();
+            return Outcome::Crashed { error, uptime: started.elapsed() };
+        }
+        tokio::time::sleep(timing.poll).await;
     }
     update(status, |s| {
         s.state = Phase::Running;
-        if s.last_error.as_deref() == Some(EXTERNAL_NOTE) {
-            s.last_error = None;
-        }
+        s.last_error = None;
     });
-    std::future::pending().await
+    let mut fails = 0;
+    loop {
+        tokio::time::sleep(timing.check_every).await;
+        if probe(socket).await {
+            fails = 0;
+            continue;
+        }
+        fails += 1;
+        if fails >= timing.max_fails {
+            let error = HUNG_ERROR.to_string();
+            return Outcome::Crashed { error, uptime: started.elapsed() };
+        }
+    }
 }
 
 /// Handles a socket that already answers before we spawn.
@@ -446,7 +508,10 @@ async fn run_once(
     let started = Instant::now();
     let mut child = match spawn_daemon(launch) {
         Ok(child) => child,
-        Err(error) => return Outcome::Crashed { error, uptime: Duration::ZERO },
+        Err(e) => {
+            let error = format!("Nie udało się uruchomić Heartwood: {e}");
+            return Outcome::Crashed { error, uptime: Duration::ZERO };
+        }
     };
     let pid = child.id();
     if let Some(pid) = pid {
@@ -485,8 +550,9 @@ async fn stop_child(child: &mut Child) {
 /// Call: `watch_child(&mut child, &socket, status, stopped, started)`.
 /// Expects: the spawned child, its socket, the shared state, the
 /// stop receiver and the spawn time.
-/// Output: `Crashed` when the child exits, `Stopped` (child killed)
-/// on stop; marks `running` meanwhile.
+/// Output: `Crashed` when the child exits, never answers or hangs
+/// (then it is stopped first), `Stopped` (child stopped) on stop;
+/// marks `running` meanwhile (see `keep_alive`).
 async fn watch_child(
     child: &mut Child,
     socket: &Path,
@@ -497,12 +563,15 @@ async fn watch_child(
     tokio::select! {
         exit = child.wait() => {
             let error = match exit {
-                Ok(code) => format!("daemon exited: {code}"),
-                Err(e) => e.to_string(),
+                Ok(code) => format!("Heartwood zakończył pracę ({code})."),
+                Err(e) => format!("Nie można sprawdzić procesu Heartwood: {e}"),
             };
             Outcome::Crashed { error, uptime: started.elapsed() }
         }
-        outcome = mark_ready(socket, status) => outcome,
+        outcome = keep_alive(socket, status, started, TIMING) => {
+            stop_child(child).await;
+            outcome
+        }
         _ = stopped => {
             stop_child(child).await;
             Outcome::Stopped
@@ -514,17 +583,27 @@ async fn watch_child(
 ///
 /// Call: `record_crash(&status, error, uptime)` after a crash.
 /// Expects: the reason and how long the child ran.
-/// Output: the delay; the state is `restarting` with `lastError`
-/// and the updated restart count.
-fn record_crash(status: &Shared, error: String, uptime: Duration) -> Duration {
+/// Output: `Some(delay)`; the state is `restarting` with `lastError`
+/// and the updated restart count. `None` once `MAX_QUICK_CRASHES`
+/// short runs followed each other: the state is `failed` (error kept)
+/// and the supervisor stops trying.
+fn record_crash(
+    status: &Shared,
+    error: String,
+    uptime: Duration,
+) -> Option<Duration> {
     log::warn!("heartwood: {error}");
-    let mut delay = Duration::ZERO;
+    let mut delay = None;
     update(status, |s| {
         let (restarts, wait) = after_crash(s.restarts, uptime);
         s.restarts = restarts;
-        s.state = Phase::Restarting;
         s.last_error = Some(error);
-        delay = wait;
+        if restarts >= MAX_QUICK_CRASHES {
+            s.state = Phase::Failed;
+        } else {
+            s.state = Phase::Restarting;
+            delay = Some(wait);
+        }
     });
     delay
 }
@@ -547,14 +626,12 @@ fn record_external(status: &Shared) -> Duration {
 ///
 /// Call: `record_own(&status)` for `Outcome::AdoptedOwn`.
 /// Expects: the shared state.
-/// Output: `EXTERNAL_RECHECK`; the state is `running` and a stale
-/// `EXTERNAL_NOTE` is dropped (no note: the daemon is ours).
+/// Output: `EXTERNAL_RECHECK`; the state is `running` and any old
+/// error or note is dropped (the daemon is ours and answers).
 fn record_own(status: &Shared) -> Duration {
     update(status, |s| {
         s.state = Phase::Running;
-        if s.last_error.as_deref() == Some(EXTERNAL_NOTE) {
-            s.last_error = None;
-        }
+        s.last_error = None;
     });
     EXTERNAL_RECHECK
 }
@@ -583,7 +660,9 @@ async fn stop_own(launch: &Launch, pid: u32) {
 /// Output: none; ends when stop is requested (or its sender is
 /// dropped), with our child or adopted own orphan stopped. An
 /// external daemon on the socket is adopted, re-checked and left
-/// running; ours starts once it stops answering.
+/// running; ours starts once it stops answering. After
+/// `MAX_QUICK_CRASHES` short runs in a row it ends too, with state
+/// `failed`.
 async fn supervise(
     launch: Launch,
     status: Shared,
@@ -600,7 +679,10 @@ async fn supervise(
                 record_own(&status)
             }
             Outcome::Crashed { error, uptime } => {
-                record_crash(&status, error, uptime)
+                match record_crash(&status, error, uptime) {
+                    Some(wait) => wait,
+                    None => return,
+                }
             }
         };
         adopted = own;
@@ -634,6 +716,47 @@ mod tests {
         assert_eq!(after_crash(0, short), (1, Duration::from_secs(1)));
         assert_eq!(after_crash(3, short), (4, Duration::from_secs(8)));
         assert_eq!(after_crash(3, STABLE_RUN), (1, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn crash_loop_gives_up_after_the_limit() {
+        let status: Shared = Arc::new(Mutex::new(HeartwoodInfo {
+            state: Phase::Starting,
+            root: String::new(),
+            restarts: 0,
+            last_error: None,
+        }));
+        let short = Duration::from_secs(1);
+        for n in 1..MAX_QUICK_CRASHES {
+            let wait = record_crash(&status, format!("e{n}"), short);
+            assert!(wait.is_some(), "gave up too early at {n}");
+            assert_eq!(update_state(&status), Phase::Restarting);
+        }
+        assert_eq!(record_crash(&status, "last".into(), short), None);
+        assert_eq!(update_state(&status), Phase::Failed);
+        let kept = status.lock().unwrap().last_error.clone();
+        assert_eq!(kept.as_deref(), Some("last"));
+    }
+
+    #[test]
+    fn a_stable_run_does_not_count_towards_the_limit() {
+        let status: Shared = Arc::new(Mutex::new(HeartwoodInfo {
+            state: Phase::Running,
+            root: String::new(),
+            restarts: MAX_QUICK_CRASHES - 1,
+            last_error: None,
+        }));
+        assert!(record_crash(&status, "e".into(), STABLE_RUN).is_some());
+        assert_eq!(update_state(&status), Phase::Restarting);
+    }
+
+    /// Phase in a shared state.
+    ///
+    /// Call: `update_state(&status)`.
+    /// Expects: the shared state.
+    /// Output: its current phase.
+    fn update_state(status: &Shared) -> Phase {
+        status.lock().unwrap().state
     }
 
     #[test]
@@ -961,6 +1084,99 @@ mod process_tests {
         .await;
         assert!(crashed, "{:?}", sup.info());
         assert!(sup.info().last_error.is_some());
+        sup.stop(Phase::Disabled).await;
+    }
+
+    /// Timing with short waits for the liveness tests.
+    const FAST: Timing = Timing {
+        start_limit: Duration::from_millis(400),
+        poll: Duration::from_millis(20),
+        check_every: Duration::from_millis(50),
+        max_fails: 2,
+    };
+
+    /// Shared state of a starting daemon with an old crash error.
+    ///
+    /// Call: `starting_status()`.
+    /// Expects: nothing.
+    /// Output: a state `restarting` with `lastError` set.
+    fn starting_status() -> Shared {
+        Arc::new(Mutex::new(HeartwoodInfo {
+            state: Phase::Restarting,
+            root: String::new(),
+            restarts: 2,
+            last_error: Some("old crash".into()),
+        }))
+    }
+
+    #[tokio::test]
+    async fn silent_child_is_not_running_and_is_given_up_on() {
+        let dir = temp_dir();
+        let status = starting_status();
+        let out = keep_alive(&socket_path(&dir), &status, Instant::now(), FAST).await;
+        match out {
+            Outcome::Crashed { error, .. } => assert_eq!(error, NO_SOCKET_ERROR),
+            _ => panic!("a child without a socket must count as crashed"),
+        }
+        assert_ne!(status.lock().unwrap().state, Phase::Running);
+    }
+
+    #[tokio::test]
+    async fn answering_child_is_running_and_old_error_is_cleared() {
+        let dir = temp_dir();
+        fake_socket(&dir);
+        let status = starting_status();
+        let task = {
+            let (dir, status) = (dir.clone(), status.clone());
+            tokio::spawn(async move {
+                keep_alive(&socket_path(&dir), &status, Instant::now(), FAST).await
+            })
+        };
+        let up = wait_until(Duration::from_secs(2), || {
+            status.lock().unwrap().state == Phase::Running
+        })
+        .await;
+        assert!(up);
+        assert_eq!(status.lock().unwrap().last_error, None);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn child_whose_socket_goes_silent_is_given_up_on() {
+        let dir = temp_dir();
+        let sock = socket_path(&dir);
+        std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let serving = tokio::spawn(async move {
+            // Answers the first probe only, then hangs up on everyone.
+            if let Ok((stream, _)) = listener.accept().await {
+                crate::heartwood::testutil::answer_one(stream).await;
+            }
+            drop(listener);
+        });
+        let status = starting_status();
+        let out = keep_alive(&sock, &status, Instant::now(), FAST).await;
+        serving.abort();
+        match out {
+            Outcome::Crashed { error, .. } => assert_eq!(error, HUNG_ERROR),
+            _ => panic!("a hung child must count as crashed"),
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_supervisor_starts_again_on_the_same_launch() {
+        let dir = temp_dir();
+        let marker = dir.join("runs");
+        let body = format!("echo x >> '{}'\nexit 1", marker.display());
+        let l = launch(&dir, script(&dir, &body));
+        let sup = Supervisor::default();
+        sup.start(l.clone()).await.unwrap();
+        update(&sup.status, |s| s.state = Phase::Failed);
+        let runs = || std::fs::read_to_string(&marker).unwrap_or_default().lines().count();
+        let before = runs();
+        sup.start(l).await.unwrap();
+        assert_eq!(sup.info().state, Phase::Starting);
+        assert!(wait_until(Duration::from_secs(3), || runs() > before).await);
         sup.stop(Phase::Disabled).await;
     }
 
