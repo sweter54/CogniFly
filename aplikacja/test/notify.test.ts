@@ -75,6 +75,7 @@ describe('trayTooltip', () => {
     [{ ...base, conflicts: 2, unsent: 1 }, 'CogniFly: 2 konflikty plików · 1 plik do wysłania'],
     [{ ...base, conflicts: 5, unsent: 12 }, 'CogniFly: 5 konfliktów plików · 12 plików do wysłania'],
     [{ ...base, offline: true, summary: '1 alarm' }, 'CogniFly: brak połączenia z serwerem · 1 alarm'],
+    [{ ...base, chooseCompany: true }, 'CogniFly: wybierz firmę'],
     [{ ...base, blocked: 'Brak dostępu do CogniFly: firma jest zawieszona.', summary: '1 do wzięcia' }, 'CogniFly: Brak dostępu do CogniFly: firma jest zawieszona. · 1 do wzięcia'],
   ])('%j → %s', (state, text) => expect(trayTooltip(state)).toBe(text));
 });

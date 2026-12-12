@@ -40,6 +40,12 @@ describe('attentionQueue', () => {
     expect(items[0]).toEqual({ key: 'offline', text: 'Brak połączenia z serwerem — kliknij, aby odświeżyć', action: { kind: 'refresh' } });
   });
 
+  it('asks_to_choose_a_company_when_none_is_known', () => {
+    const items = attentionQueue(view({ chooseCompany: true }));
+    expect(items).toEqual([{ key: 'choose-company', text: 'Wybierz firmę, w której chcesz pracować.', action: { kind: 'screen', screen: 'inbox' } }]);
+    expect(attentionEntries(items, true)[0]!.enabled).toBe(true);
+  });
+
   it('blocked_is_first_in_queue', () => {
     const reason = 'Brak dostępu do CogniFly: licencja firmy na CogniFly wygasła.';
     const items = attentionQueue(view({ blocked: reason, offline: true, tasks: [task(1)] }, STATUS_REPLY));

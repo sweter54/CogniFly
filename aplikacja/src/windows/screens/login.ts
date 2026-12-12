@@ -9,8 +9,8 @@ export type LoginStep = 'email' | 'code' | 'folder' | 'done';
 export interface LoginScreen {
   /** Back to the e-mail step (logged out). */
   reset(): void;
-  /** Jump to the work-folder step (logged in, folder missing). */
-  showFolder(): void;
+  /** Jump to the work-folder step (logged in as `email`, folder missing). */
+  showFolder(email: string): void;
 }
 
 /**
@@ -124,5 +124,5 @@ export function mountLogin(call: Call, hasFolder: () => boolean): LoginScreen {
   byId('change-email').addEventListener('click', () => showStep('email'));
   wireFolderStep(call, () => showStep('done'));
   showStep('email');
-  return { reset: () => showStep('email'), showFolder: () => showStep('folder') };
+  return { reset: () => showStep('email'), showFolder: (who) => { byId('email-done').textContent = who; showStep('folder'); } };
 }

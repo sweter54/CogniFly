@@ -146,9 +146,9 @@ describe('nodeTitle', () => {
 
   it('a_problem_adds_its_sentence_after_the_path', () => {
     const t = issuesTree({ banner: null, ready: true, spaces: [], untracked: [], skipped: [], issues: [], conflicts: [{
-      label: 'w1/Umowy/a.docx', space: 'ws:w1', path: 'Umowy/a.docx', copyPath: '', message: '', when: '', count: 2, countText: '2 kopie', copies: [],
+      label: 'w1/Umowy/a.docx', space: 'ws:w1', path: 'Umowy/a.docx', copyPath: '', message: '', when: '', count: 2, countText: '2 konflikty', copies: [],
     }] });
-    expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/a.docx\nDwie osoby zmieniły ten plik · 2 kopie');
+    expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/a.docx\nDwie osoby zmieniły ten plik · 2 konflikty');
   });
 
   it('a_folder_lock_says_the_whole_folder_and_a_space_has_no_title', () => {
@@ -160,7 +160,7 @@ describe('nodeTitle', () => {
 
 describe('issuesTree', () => {
   const conflict = (path: string, over: Partial<ConflictRow> = {}): ConflictRow => ({
-    label: `w1/${path}`, space: 'ws:w1', path, copyPath: '/k/x', message: 'm', when: 'teraz', count: 2, countText: '2 kopie', copies: [], ...over,
+    label: `w1/${path}`, space: 'ws:w1', path, copyPath: '/k/x', message: 'm', when: 'teraz', count: 2, countText: '2 konflikty', copies: [], ...over,
   });
   const outside = (path: string, over: Partial<UntrackedRow> = {}): UntrackedRow => ({
     path: `/disk/${path}`, relPath: path, label: `w1/${path}`, reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1', ...over,
@@ -186,7 +186,7 @@ describe('issuesTree', () => {
       skipped: [rejected('c?.docx', { suggestion: 'c.docx' }), rejected('d?.docx', { hint: 'Zmień nazwę.' }), rejected('e?.docx')],
     });
     const byName = Object.fromEntries(issuesTree(m).map((n) => [n.name, n.issue]));
-    expect(byName['a.docx']).toMatchObject({ kind: 'conflict', text: 'Dwie osoby zmieniły ten plik · 2 kopie' });
+    expect(byName['a.docx']).toMatchObject({ kind: 'conflict', text: 'Dwie osoby zmieniły ten plik · 2 konflikty' });
     expect(byName['b.docx']).toMatchObject({ kind: 'outside', text: 'brak blokady — dołącz do zadania, żeby wysłać' });
     expect(byName['c?.docx']).toMatchObject({ kind: 'rejected', text: 'nazwa zawiera niedozwolone znaki → c.docx' });
     expect(byName['d?.docx']).toMatchObject({ kind: 'rejected', text: 'nazwa zawiera niedozwolone znaki. Zmień nazwę.' });

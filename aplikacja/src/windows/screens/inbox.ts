@@ -89,6 +89,7 @@ export function mountInbox(call: Call): InboxScreen {
       setStatus(outcome.text, outcome.kind);
     } catch (e) {
       if (!onError?.(e)) setStatus(messageFor(e), 'error');
+      else setStatus(''); // the caller showed the failure itself: drop "Zapisuję zmianę…"
     }
   }
 
@@ -342,7 +343,9 @@ export function mountInbox(call: Call): InboxScreen {
       ? 'Brak alarmów w zadaniach, w których bierzesz udział. Alarmy wolnych zadań widać na ich liście w „Nowe”.'
       : 'Brak zadań w tej sekcji.';
     renderDetail(next, visible);
-    setStatus(statusText(next), next.offline ? 'error' : 'info');
+    const line = byId('inbox-status'); // its own line: outcome messages in `#status` are not overwritten by a redraw
+    line.textContent = statusText(next);
+    line.dataset.kind = next.offline ? 'error' : 'info';
     flash.apply();
   }
 

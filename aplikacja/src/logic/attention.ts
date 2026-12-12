@@ -5,6 +5,7 @@ import { classifyTasks, summaryLine, type TaskGroups } from '@cognifly/wspolne/p
 import type { InboxView, Screen } from '../windows/protocol.js';
 import { conflictKey, conflictRows, spaceName } from './files-view.js';
 import { hwMessage } from './heartwood.js';
+import { CHOOSE_COMPANY_TEXT } from './link-state.js';
 import { oneLine } from './notify.js';
 import { clip, shortPath } from './text.js';
 
@@ -63,7 +64,7 @@ export interface AttentionEntry {
 export function attentionQueue(view: InboxView): AttentionItem[] {
   if (!view.loggedIn) return [];
   return [
-    ...blockedItems(view), ...offlineItems(view), ...tasksNoteItems(view), ...conflictItems(view), ...unsentItems(view),
+    ...blockedItems(view), ...chooseCompanyItems(view), ...offlineItems(view), ...tasksNoteItems(view), ...conflictItems(view), ...unsentItems(view),
     ...taskItems(view), ...errorItems(view),
   ];
 }
@@ -130,6 +131,18 @@ export function taskSummary(tasks: readonly Task[], sub: string | null, unread: 
  */
 function blockedItems(view: InboxView): AttentionItem[] {
   return view.blocked ? [{ key: 'blocked', text: view.blocked, action: { kind: 'refresh' } }] : [];
+}
+
+/**
+ * The "choose a company" item.
+ *
+ * Call: `chooseCompanyItems(view)`.
+ * Expects: a logged-in view.
+ * Output: one item opening the inbox (where the company list is) while
+ * the app does not know which company to work in, else none.
+ */
+function chooseCompanyItems(view: InboxView): AttentionItem[] {
+  return view.chooseCompany ? [{ key: 'choose-company', text: CHOOSE_COMPANY_TEXT, action: { kind: 'screen', screen: 'inbox' } }] : [];
 }
 
 /**

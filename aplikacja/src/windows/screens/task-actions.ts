@@ -234,7 +234,7 @@ function openSessionForm(task: Task, action: Action, heading: string | undefined
 }
 
 /**
- * Wires the session form ("Kontynuuj w Edytorze", "Pracuj w Claude", "Nowy wątek").
+ * Wires the session form ("Kontynuuj w Claude", "Pracuj w Claude", "Nowy wątek").
  *
  * Call: `sessionForm(form, task, draft, ctx, close)`.
  * Output: none; an empty title opens the session without a name request.
@@ -249,7 +249,7 @@ function sessionForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardC
   text.rows = 2;
   text.value = draft.text;
   text.oninput = () => (draft.text = text.value);
-  byId<HTMLButtonElement>('dlg-send').textContent = 'Otwórz w Edytorze';
+  byId<HTMLButtonElement>('dlg-send').textContent = 'Otwórz w Claude';
   const agents = mountAgentChoice(ctx);
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -260,7 +260,7 @@ function sessionForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardC
       if (agent) await ctx.call('skills.setDefaultAgent', { name: agent.value || null });
       await ctx.call('task.openInClaude', { id: task.id, newThread: true, title, ...(agent && agent.value ? { agent: agent.value } : {}) });
       close();
-      return { text: 'Otwieram nowy wątek w Edytorze — wyślij polecenie.', kind: 'ok' };
+      return { text: 'Otwieram nowy wątek w Claude — wyślij polecenie.', kind: 'ok' };
     });
   };
 }
@@ -336,6 +336,15 @@ function openForm(task: Task, draft: Draft, ctx: CardContext): void {
 }
 
 /**
+ * Makes a typed or pasted reason one line.
+ *
+ * Call: `oneLineReason(text)`. Output: line breaks replaced by spaces.
+ */
+function oneLineReason(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ');
+}
+
+/**
  * Wires the reason form ("Nie mogę", "Do poprawy").
  *
  * Call: `reasonForm(form, task, draft, ctx, close)`.
@@ -347,14 +356,19 @@ function reasonForm(form: HTMLFormElement, task: Task, draft: Draft, ctx: CardCo
   const text = byId<HTMLTextAreaElement>('dlg-text');
   byId('dlg-text-row').hidden = false;
   byId('dlg-text-label').textContent = fix ? 'Co poprawić' : 'Dlaczego nie możesz (powód)';
-  text.maxLength = 500;
+  text.maxLength = 200; // the server takes up to 200 characters (ZLY_POWOD)
   text.required = true;
-  text.value = draft.text;
-  text.oninput = () => (draft.text = text.value);
+  text.value = oneLineReason(draft.text);
+  text.oninput = () => {
+    const clean = oneLineReason(text.value); // no line breaks: the reason is one short line
+    if (clean !== text.value) text.value = clean;
+    draft.text = clean;
+  };
+  text.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
   byId<HTMLButtonElement>('dlg-send').textContent = fix ? 'Odeślij do poprawy' : 'Zwróć jako wolne';
   form.onsubmit = (e) => {
     e.preventDefault();
-    const reason = text.value;
+    const reason = oneLineReason(text.value);
     void sendFromDialog(ctx, async () => {
       if (fix) await ctx.call('task.sendBack', { id: task.id, reason });
       else await ctx.call('task.release', { id: task.id, note: reason });

@@ -58,7 +58,7 @@
 
         <div data-pane="email">
           <h1>Witaj w CogniFly</h1>
-          <p>CogniFly pokazuje zadania Twojej firmy i powiadamia Cię, gdy pojawi się nowe zadanie albo eskalacja.
+          <p>CogniFly pokazuje zadania Twojej firmy i powiadamia Cię, gdy pojawi się nowe zadanie albo alarm.
             Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
           <form id="email-form" novalidate>
             <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
@@ -97,7 +97,7 @@
           <p>Jesteś zalogowany jako <strong id="email-done"></strong>.</p>
           <ul class="guide">
             <li>Ikona <strong>CogniFly</strong> przy zegarze pokazuje liczbę zadań, które na Ciebie czekają.</li>
-            <li>Gdy pojawi się nowe zadanie lub eskalacja, dostaniesz powiadomienie. Kliknij je, aby otworzyć skrzynkę.</li>
+            <li>Gdy pojawi się nowe zadanie lub alarm, dostaniesz powiadomienie. Kliknij je, aby otworzyć skrzynkę.</li>
             <li>Pliki firmy synchronizuje Heartwood. Ekran <strong>Pliki</strong> pokazuje, czy działa, a gdy czegoś brakuje (program, usługa albo folder firmy) — co zrobić.</li>
             <li>To okno możesz zamknąć — CogniFly działa dalej w tle. Wrócisz tu z menu ikony.</li>
           </ul>
@@ -116,6 +116,7 @@
                 <button type="button" id="refresh" class="secondary">Odśwież</button>
               </div>
             </div>
+            <p id="inbox-status" class="hint" role="status"></p>
             <h2 id="notifications-title" hidden>Powiadomienia</h2>
             <ul id="notifications" class="notifications"></ul>
             <ul id="rows" class="row-list"></ul>
@@ -147,7 +148,7 @@
                   <button type="button" class="release-all secondary" hidden>Zwolnij wszystkie</button>
                 </div>
               </div>
-              <p class="files-off muted" hidden>Serwer plików nie działa, więc plików zadania nie widać.</p>
+              <p class="files-off muted" hidden></p>
               <div class="files-body">
                 <p class="files-error" hidden></p>
                 <ul class="file-tree" role="tree"></ul>
@@ -207,7 +208,7 @@
         </div>
         <section id="work-section">
           <h2>Praca w toku</h2>
-          <p class="hint">Stan pracy nad zadaniami zapisany w chmurze. Na innym komputerze otwórz zadanie i wybierz „Kontynuuj w Edytorze”.</p>
+          <p class="hint">Stan pracy nad zadaniami zapisany w chmurze. Na innym komputerze otwórz zadanie i wybierz „Kontynuuj w Claude”.</p>
           <p class="work-state"><span id="work-dot" class="dot" aria-hidden="true"></span><span id="work-state"></span></p>
           <ul id="work-list" class="file-tree"></ul>
           <p id="work-empty" class="muted" hidden>Brak zapisanego stanu pracy.</p>
@@ -244,7 +245,7 @@
         <ul id="files-companies" class="files-companies"></ul>
         <details id="sync-details" class="sync-details">
           <summary id="sync-title">Wybrane przestrzenie</summary>
-          <p class="hint" id="sync-hint">Zaawansowane. Które działy (przestrzenie) plików aktywnej firmy są kopiowane do jej folderu. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
+          <p class="hint" id="sync-hint">Zaawansowane. Które przestrzenie plików aktywnej firmy są kopiowane do jej folderu. Tematy są opcjonalne: ograniczają kopię do wybranych tematów.</p>
           <p id="sync-note" class="muted" hidden></p>
           <ul id="sync-spaces" class="rows"></ul>
           <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>

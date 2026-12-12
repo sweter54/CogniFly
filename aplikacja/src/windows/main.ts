@@ -10,6 +10,7 @@ import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { mountSkills } from './screens/skills.js';
+import { closeActionDialogUnless } from './screens/task-actions.js';
 import { installErrorLog, reportError } from './diagnostics.js';
 import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
 import { linkState, linkStatus } from '../logic/link-state.js';
@@ -88,6 +89,11 @@ function showOnly(screen: Screen): void {
  * the inbox and settings follow tray and notification requests.
  */
 async function main(): Promise<void> {
+  // A screen request (tray, notification) may arrive while the window is still starting: keep it until the screens exist.
+  const bus = tauriBus();
+  let route: ((p: unknown) => void) | null = null;
+  const early: unknown[] = [];
+  await bus.listen(SCREEN_EVENT, (p) => (route ? route(p) : void early.push(p)));
   const call = await connect();
   // The background window may still be starting: resend until it answers.
   let view = await callWhenReady(call as RawCall, 'inbox.get', {}) as InboxView;
@@ -172,6 +178,7 @@ async function main(): Promise<void> {
   function go(screen: Screen): void {
     current = needsSetup(view) ? 'login' : screen;
     showOnly(current);
+    if (current !== 'inbox') closeActionDialogUnless(null); // an open form of a task must not outlive the inbox (or the session)
     if (current === 'files') files.show(view);
     else files.hide();
     if (current === 'skills') skills.show();
@@ -185,7 +192,7 @@ async function main(): Promise<void> {
     if (current === 'login' && !view.loggedIn) {
       login.reset();
       showLogoutReason(view);
-    } else if (current === 'login' && !view.workFolder) login.showFolder();
+    } else if (current === 'login' && !view.workFolder) login.showFolder(view.email ?? '');
     renderChrome();
   }
 
@@ -211,14 +218,13 @@ async function main(): Promise<void> {
     renderChrome();
   }
 
-  const bus = tauriBus();
   await bus.listen(INBOX_EVENT, (p) => apply(p as InboxView));
-  await bus.listen(SCREEN_EVENT, (p) => {
+  const onScreen = (p: unknown): void => {
     const { screen, highlight } = p as { screen: Screen; highlight?: string | null };
     go(screen);
     if (highlight && current === 'inbox') inbox.highlight(highlight);
     if (highlight && current === 'files') files.highlight(highlight);
-  });
+  };
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-go]'))) {
     el.addEventListener('click', () => go(el.dataset.go as Screen));
   }
@@ -243,6 +249,8 @@ async function main(): Promise<void> {
   byId('logout').addEventListener('click', () => void confirmUnsent('logout', (yes) => call('session.logout', { yes })).catch((e) => setStatus(messageFor(e), 'error')));
   renderHeader(view);
   go(view.loggedIn ? 'inbox' : 'login');
+  route = onScreen;
+  for (const p of early.splice(0)) onScreen(p);
 }
 
 installErrorLog('main');

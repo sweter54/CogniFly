@@ -150,7 +150,7 @@ describe('button texts', () => {
     }
     expect(actionLabel('pracuj_w_claude', false)).toBe('Pracuj w Claude');
     expect(actionLabel('pracuj_w_claude', true)).toBe('Wróć do wątku w Claude');
-    expect(actionLabel('kontynuuj_tutaj', false)).toBe('Kontynuuj w Edytorze');
+    expect(actionLabel('kontynuuj_tutaj', false)).toBe('Kontynuuj w Claude');
   });
 
   it('zly_akceptujacy_opens_person_picker', () => {

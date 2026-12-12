@@ -58,13 +58,32 @@ fn read_regular(path: &Path, max_bytes: u64) -> Option<String> {
     if !meta.file_type().is_file() || meta.len() > max_bytes {
         return None;
     }
+    // Open without following a link (a link swapped in after the check above
+    // is refused), then check the opened file itself, not the path.
+    let file = open_no_follow(path).ok()?;
+    let opened = file.metadata().ok()?;
+    if !opened.file_type().is_file() || opened.len() > max_bytes {
+        return None;
+    }
     let mut text = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(max_bytes + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    file.take(max_bytes + 1).read_to_string(&mut text).ok()?;
     (text.len() as u64 <= max_bytes).then_some(text)
+}
+
+/// Opens a file for reading; on Unix a symbolic link as the last
+/// component is refused (`O_NOFOLLOW`).
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_no_follow(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
 }
 
 /// Reads the raw text of `watki.json` under a state folder.
