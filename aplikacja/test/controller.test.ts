@@ -885,7 +885,7 @@ describe('Controller', () => {
       expect(hw.callFolders[0]).toBe(ROOT);
     });
 
-    it.each(['no_service', 'not_installed', 'no_folder'] as const)('%s: the inbox works, no status is read and no daemon call is made', async (state) => {
+    it.each(['no_service', 'not_served', 'not_installed', 'no_folder'] as const)('%s: the inbox works, no status is read and no daemon call is made', async (state) => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       hw.state = state;
       const v = await c.start();

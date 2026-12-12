@@ -143,7 +143,7 @@ export interface Crumb { label: string; folder: string }
 
 /** Service states that are not `running`, with their banner code (`hwMessage`). */
 const STATE_CODES: Partial<Record<HwState, string>> = {
-  no_service: 'NO_SERVICE', not_installed: 'NOT_INSTALLED', no_folder: 'NO_FOLDER',
+  no_service: 'NO_SERVICE', not_served: 'NOT_SERVED', not_installed: 'NOT_INSTALLED', no_folder: 'NO_FOLDER',
 };
 
 /** Banner when the daemon works but cannot reach the server. */

@@ -25,6 +25,7 @@ describe('filesViewModel', () => {
   it.each([
     ['not_installed', hwMessage('NOT_INSTALLED')],
     ['no_service', hwMessage('NO_SERVICE')],
+    ['not_served', hwMessage('NOT_SERVED')],
     ['no_folder', `${hwMessage('NO_FOLDER')} Utwórz go poleceniem: heartwood init --org pilot`],
   ] as const)('tells what to install or run for %s', (state, text) => {
     expect(filesViewModel(filesView(info(state), null)).banner).toBe(text);
@@ -33,6 +34,8 @@ describe('filesViewModel', () => {
   it('the service hints name the commands', () => {
     expect(hwMessage('NO_SERVICE')).toContain('heartwood service install');
     expect(hwMessage('NOT_INSTALLED')).toContain('heartwood service install');
+    expect(hwMessage('NOT_SERVED')).toContain('heartwood service restart');
+    expect(hwMessage('NOT_SERVED')).not.toContain('service install');
   });
 
   it('says the daemon does not answer when running without status', () => {
