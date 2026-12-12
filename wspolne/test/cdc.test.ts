@@ -114,6 +114,22 @@ describe('cdcClient requests', () => {
     ]);
   });
 
+  test('acceptors_and_space_members_are_read_as_subs', async () => {
+    const { fetchFn, calls } = fake(
+      reply(200, ['u1', 'u2', 'u1', 5, '']),
+      reply(200, [{ org: 'pilot', spaceId: 's1', sub: 'u2', role: 'member' }, { sub: 'u3' }, { zle: 1 }]),
+      reply(200, { zle: 1 }),
+    );
+    const c = client(fetchFn);
+    expect(await c.acceptors('zad_1')).toEqual(['u1', 'u2']);
+    expect(await c.spaceMembers('s 1')).toEqual(['u2', 'u3']);
+    await expect(c.acceptors('zad_1')).rejects.toMatchObject({ code: 'CDC_NIEZGODNE' });
+    expect(calls.slice(0, 2).map((x) => x.url)).toEqual([
+      'https://cdc.example.test/orgs/pilot/tasks/zad_1/acceptors',
+      'https://cdc.example.test/orgs/pilot/spaces/s%201/members',
+    ]);
+  });
+
   test('take_posts_and_sends_if_match_only_with_version', async () => {
     const { fetchFn, calls } = fake(reply(200, task()));
     const c = client(fetchFn);

@@ -819,6 +819,22 @@ describe('Controller', () => {
     expect(await c.handlers()['people.list']!({})).toEqual({ people: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
   });
 
+  it('people.allowed narrows by acceptors and by space members, and falls back to null', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME, spaceId: 'sp1' }), task(2, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    const allowed = c.handlers()['people.allowed']!;
+    state.cdcAnswer['/acceptors'] = [200, ['sub-ania']];
+    expect(await allowed({ id: id(1), purpose: 'acceptors' })).toEqual({ subs: ['sub-ania'] });
+    state.cdcAnswer['/members'] = [200, [{ sub: ME, role: 'member' }, { sub: 'sub-ania', role: 'member' }]];
+    expect(await allowed({ id: id(1), purpose: 'candidates' })).toEqual({ subs: [ME, 'sub-ania'] });
+    expect(await allowed({ id: id(2), purpose: 'candidates' })).toEqual({ subs: null }); // no space: no narrowing
+    state.cdcAnswer['/acceptors'] = [403, { code: 'FORBIDDEN' }];
+    expect(await allowed({ id: id(1), purpose: 'acceptors' })).toEqual({ subs: null });
+    state.cdcAnswer['/members'] = [200, []];
+    expect(await allowed({ id: id(1), purpose: 'candidates' })).toEqual({ subs: null }); // an empty list narrows nothing
+    expect(await allowed({ id: id(9), purpose: 'acceptors' })).toEqual({ subs: null });
+  });
+
   it('openInClaude puts a cleaned session title in a new-session link only', async () => {
     const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
     await c.start();

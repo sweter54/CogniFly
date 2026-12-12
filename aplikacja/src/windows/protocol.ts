@@ -117,6 +117,8 @@ export interface Methods {
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
   'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
   'people.list': { params: Record<string, never>; result: { people: Person[] } };
+  /** Who the task may go to: `subs` of the allowed people, or `null` when CDC does not narrow it (the whole company list applies). */
+  'people.allowed': { params: { id: string; purpose: 'acceptors' | 'candidates' }; result: { subs: string[] | null } };
   'files.get': { params: Record<string, never>; result: FilesView };
   'files.refresh': { params: Record<string, never>; result: FilesView };
   /** `path` is local, or in `space` when given (`''`/trailing `/` = folder). */
