@@ -32,7 +32,7 @@
         <button type="button" class="nav-item" data-go="settings" title="Ustawienia"><span class="icon" aria-hidden="true">⚙</span><span class="label">Ustawienia</span></button>
       </nav>
     </aside>
-    <div id="divider-side" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość panelu bocznego" tabindex="0"></div>
+    <div id="divider-side" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość panelu bocznego" tabindex="-1"></div>
     <main>
       <p id="status" role="status"></p>
 
@@ -121,7 +121,7 @@
             <ul id="rows" class="row-list"></ul>
             <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
           </div>
-          <div id="divider-list" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość listy" tabindex="0"></div>
+          <div id="divider-list" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość listy" tabindex="-1"></div>
           <div id="detail-pane">
             <button type="button" id="detail-back" class="secondary">← Wstecz</button>
             <p id="detail-note" class="muted">Wybierz zadanie z listy.</p>
@@ -168,6 +168,7 @@
           <button type="button" id="skills-refresh" class="secondary">Odśwież</button>
         </div>
         <p id="skills-note" class="hint" role="status" hidden></p>
+        <div class="actions start"><button type="button" id="skills-go-files" data-go="files" hidden>Przejdź do ekranu Pliki</button></div>
         <section id="skills-local" hidden>
           <h2>Na tym komputerze</h2>
           <p class="hint">Z tych wersji korzysta Claude (folder firmy, <code>.claude</code>). Nowe wersje pobierasz sam.</p>
@@ -198,10 +199,10 @@
         <div class="status-strip">
           <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span></div>
           <span class="strip-actions">
-            <button type="button" id="files-refresh" class="icon-btn secondary" title="Odśwież" aria-label="Odśwież"></button>
-            <button type="button" id="files-reveal-root" class="icon-btn secondary" title="Otwórz folder w Finderze" aria-label="Otwórz folder w Finderze" hidden></button>
-            <button type="button" id="files-change-root" class="icon-btn secondary" title="Zmień folder plików tej firmy…" aria-label="Zmień folder plików tej firmy"></button>
-            <button type="button" id="files-reset-root" class="icon-btn secondary" title="Przywróć domyślny folder" aria-label="Przywróć domyślny folder" hidden></button>
+            <button type="button" id="files-refresh" class="icon-btn secondary" title="Odśwież" aria-label="Odśwież"><span class="btn-caption">Odśwież</span></button>
+            <button type="button" id="files-reveal-root" class="icon-btn secondary" title="Otwórz folder w Finderze" aria-label="Otwórz folder w Finderze" hidden><span class="btn-caption">Finder</span></button>
+            <button type="button" id="files-change-root" class="icon-btn secondary" title="Zmień folder plików tej firmy…" aria-label="Zmień folder plików tej firmy"><span class="btn-caption">Zmień</span></button>
+            <button type="button" id="files-reset-root" class="icon-btn secondary" title="Przywróć domyślny folder" aria-label="Przywróć domyślny folder" hidden><span class="btn-caption">Domyślny</span></button>
           </span>
           <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
         </div>

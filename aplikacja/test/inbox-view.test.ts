@@ -1,6 +1,6 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
-import { displayOrder, isFinished, STATE_BADGES, taskMeta } from '../src/logic/inbox-view.js';
+import { displayOrder, isFinished, STATE_BADGES, taskMark, taskMeta } from '../src/logic/inbox-view.js';
 
 const t = (n: number, state: TaskState, over: Partial<Task> = {}): Task => ({
   id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
@@ -39,5 +39,15 @@ describe('taskMeta', () => {
       .toBe('osoba: ania · akceptuje: bartek · postęp: prawie gotowe');
     expect(taskMeta(t(1, 'w_trakcie', { ownerSub: 'm', processingBy: { kind: 'agent', id: 'a', label: 'Agent CR' } }))).toBe('pracuje: Agent CR');
     expect(taskMeta(t(1, 'wolne'))).toBe('');
+  });
+});
+
+describe('taskMark', () => {
+  const base = { id: 'zad_0123456789ab', createdAt: '2026-12-11T10:00:00' } as Task;
+  it('shows_the_end_of_the_id_and_the_creation_day', () => {
+    expect(taskMark(base)).toBe('#89ab · 11.12');
+  });
+  it('keeps_only_the_id_when_the_date_is_unreadable', () => {
+    expect(taskMark({ ...base, createdAt: 'x' })).toBe('#89ab');
   });
 });

@@ -1,5 +1,6 @@
-:root { color-scheme: light dark; --accent: #2563eb; --muted: #6b7280; --error: #b91c1c; --ok: #15803d; --line: #d1d5db; }
-@media (prefers-color-scheme: dark) { :root { --muted: #9ca3af; --error: #f87171; --ok: #4ade80; --line: #374151; } }
+:root { color-scheme: light dark; --accent: #2563eb; --on-accent: #fff; --warn: #b45309; --violet: #7c3aed; --muted: #6b7280; --error: #b91c1c; --ok: #15803d; --line: #d1d5db; }
+/* Dark mode: lighter accent colours (>= 4.5:1 on the dark canvas); text on an accent background turns dark. */
+@media (prefers-color-scheme: dark) { :root { --accent: #60a5fa; --on-accent: #0b1220; --warn: #fbbf24; --violet: #c4b5fd; --muted: #9ca3af; --error: #f87171; --ok: #4ade80; --line: #374151; } }
 * { box-sizing: border-box; }
 :root { --side: 220px; --list: 320px; --list-min: 260px; --detail-min: 340px; }
 body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -8,7 +9,7 @@ h1 { font-size: 18px; margin: 0 0 16px; }
 form { display: grid; gap: 12px; }
 label { display: grid; gap: 4px; font-weight: 500; }
 input, select { max-width: 100%; font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }
-button { max-width: 100%; font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+button { max-width: 100%; font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
 button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; min-width: 0; }
@@ -42,7 +43,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .hint { color: var(--muted); font-size: 13px; }
 .steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 18px; }
 .steps li { flex: 1 1 8em; min-width: 0; text-align: center; font-size: 12px; padding: 6px 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 50%, transparent); color: var(--muted); }
-.steps li[data-state="current"] { background: var(--accent); color: #fff; }
+.steps li[data-state="current"] { background: var(--accent); color: var(--on-accent); }
 .steps li[data-state="done"] { color: var(--ok); }
 .guide { padding-left: 18px; display: grid; gap: 8px; }
 section h1 { margin-bottom: 10px; }
@@ -61,8 +62,8 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; background: color-mix(in srgb, var(--line) 60%, transparent); }
 .badge[data-state="nowe"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .badge[data-state="eskalowane"] { background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); }
-.badge[data-state="w_trakcie"], .badge[data-state="wziete"] { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
-.badge[data-state="do_akceptacji"] { background: color-mix(in srgb, #7c3aed 18%, transparent); color: #7c3aed; }
+.badge[data-state="w_trakcie"], .badge[data-state="wziete"] { background: color-mix(in srgb, #d97706 18%, transparent); color: var(--warn); }
+.badge[data-state="do_akceptacji"] { background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); }
 .badge[data-state="wolne"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .badge[data-state="zrobione"] { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .task .progress { margin: 0 0 6px; font-size: 13px; font-style: italic; overflow-wrap: anywhere; }
@@ -104,7 +105,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 #tree-other input { flex: 1; min-width: 0; }
 .rows li.flash { animation: cognifly-flash 1.25s ease-in-out 4; border-color: var(--accent); outline: none; }
 .task .flags { list-style: none; margin: 0 0 4px; padding: 0; font-size: 13px; }
-.task .flags li { overflow-wrap: anywhere; color: #b45309; }
+.task .flags li { overflow-wrap: anywhere; color: var(--warn); }
 .task .flags:empty, .task .saved:empty, .task .meta:empty { display: none; }
 .task .saved { margin: 0 0 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .notifications { list-style: none; margin: 0 0 12px; padding: 0; }
@@ -126,7 +127,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .nav-item .count:empty { display: none; }
 .nav-item[data-active="true"] { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
 .nav-item[data-attention="true"] .count { color: var(--accent); font-weight: 700; }
-.nav-item[data-attention="alarm"] .count { color: #b45309; font-weight: 700; }
+.nav-item[data-attention="alarm"] .count { color: var(--warn); font-weight: 700; }
 .panes { display: grid; grid-template-columns: var(--list) auto minmax(var(--detail-min), 1fr); height: 100%; min-height: 0; gap: 0; }
 #list-pane, #detail-pane { min-width: 0; min-height: 0; overflow-y: auto; padding: 0 14px; }
 #list-pane { grid-column: 1; padding-left: 0; }
@@ -141,7 +142,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .row-main .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; }
 .row-main .line { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; font-size: .85rem; color: var(--muted); min-width: 0; }
 .row-main .session[data-has="true"] { color: var(--ok); }
-.row-main .flag { color: #b45309; overflow-wrap: anywhere; }
+.row-main .flag { color: var(--warn); overflow-wrap: anywhere; }
 #detail-back { display: none; margin: 0 0 10px; }
 #detail-note { overflow-wrap: anywhere; }
 .panes[data-detail="false"] #detail-note { display: block; }
@@ -180,9 +181,13 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 }
 
 /* ---- actions: a row per action (label + what it does) and one dialog ---- */
-.action-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 8px; }
+.action-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 8px; }
 .action-item { min-width: 0; }
+/* The main action takes its own full-width row; the other actions sit together in compact buttons under it. */
+.action-item:has(> .action-btn:not(.secondary)) { flex: 1 1 100%; }
 .action-btn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 8px 14px; font-weight: 600; }
+.action-btn.secondary { min-height: 34px; gap: 6px; padding: 5px 10px; font-size: 13px; font-weight: 500; }
+.action-btn.secondary .icon-svg { width: 16px; height: 16px; }
 .action-btn .icon-svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .action-btn .label { min-width: 0; }
 .action-btn[data-kind="danger"] { color: var(--error); }
@@ -350,3 +355,13 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 #release-dialog { max-width: 640px; width: calc(100% - 32px); }
 #release-dialog .skill-list { max-height: 220px; overflow: auto; }
 #rel-note-row { display: grid; gap: 4px; margin: 10px 0; }
+
+/* Keyboard focus: one visible ring everywhere; inside scrolling lists it is drawn inside the item so it is never cut. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-main:focus-visible, .nav-item:focus-visible { outline-offset: -2px; }
+.row-list { padding: 2px; }
+.row-main .mark { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+/* Pliki screen: the icon buttons carry a short caption (the tooltip stays). */
+.icon-btn:has(.btn-caption) { width: auto; min-width: 34px; height: auto; min-height: 34px; padding: 4px 10px; gap: 6px; grid-auto-flow: column; }
+.btn-caption { font-size: 12px; }
