@@ -1,0 +1,209 @@
+//! Detection of the Heartwood service: where the company folder is,
+//! whether the service answers on its socket and whether Heartwood is
+//! installed at all.
+//!
+//! CogniFly never starts, stops or configures the daemon (the
+//! `pl.siteholic.heartwood` launchd service of `heartwood service
+//! install` owns it) and never creates folders (`heartwood init --org
+//! <company>` does). It only reports one of four states for the UI.
+
+use super::socket::probe;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// File name of the Heartwood binary.
+const BIN_NAME: &str = "heartwood";
+/// Folder of `heartwood init` below the home directory.
+const HOME_FOLDER: &str = "Heartwood";
+/// Hidden state folder `heartwood init` creates in a company folder.
+const STATE_DIR: &str = ".heartwood";
+/// Longest socket path a Unix socket accepts (`sun_path` is 104 on macOS).
+const MAX_SOCKET_PATH: usize = 103;
+
+/// State of the files feature reported to the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// The socket of the company folder answers.
+    Running,
+    /// Heartwood and the folder exist, but nothing answers.
+    NoService,
+    /// No `heartwood` binary in the standard places.
+    NotInstalled,
+    /// The company folder was never created by `heartwood init`.
+    NoFolder,
+}
+
+/// Info returned by `heartwood_info` (camelCase for the UI).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    pub state: State,
+    /// Company folder in use (the socket lives below it).
+    pub root: String,
+    /// The person chose the folder (it is not `~/Heartwood/<company>`).
+    pub custom: bool,
+}
+
+/// Company folder of `heartwood init`.
+///
+/// Call: `company_folder(&home, "pilot", "")`.
+/// Expects: the home directory, a company id and the folder the person
+/// chose (`""` = none).
+/// Output: the chosen folder, else `<home>/Heartwood/<company>`.
+pub fn company_folder(home: &Path, company: &str, chosen: &str) -> PathBuf {
+    if chosen.is_empty() {
+        home.join(HOME_FOLDER).join(company)
+    } else {
+        PathBuf::from(chosen)
+    }
+}
+
+/// Path of the daemon's local API socket of a company folder.
+///
+/// Call: `socket_path(&folder)`.
+/// Expects: a company folder.
+/// Output: `<folder>/.heartwood/heartwood.sock` (contract section 9).
+pub fn socket_path(folder: &Path) -> PathBuf {
+    folder.join(STATE_DIR).join("heartwood.sock")
+}
+
+/// Standard places of the `heartwood` binary.
+///
+/// Call: `binary_candidates(Some(&home))`.
+/// Expects: the home directory when known.
+/// Output: `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin` and
+/// `<home>/.local/bin`, each with the binary name, in this order.
+pub fn binary_candidates(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> =
+        ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+    dirs.extend(home.map(|h| h.join(".local").join("bin")));
+    dirs.into_iter().map(|d| d.join(BIN_NAME)).collect()
+}
+
+/// Tells whether Heartwood is installed.
+///
+/// Call: `is_installed(Some(&home))`.
+/// Expects: the home directory when known.
+/// Output: `true` when one of `binary_candidates` is a file.
+pub fn is_installed(home: Option<&Path>) -> bool {
+    binary_candidates(home).iter().any(|p| p.is_file())
+}
+
+/// Picks the state from the three observations.
+///
+/// Call: `classify(answers, installed, has_folder)`.
+/// Expects: whether the socket answered, whether a binary was found
+/// and whether `<folder>/.heartwood` exists.
+/// Output: an answering socket wins (a binary outside the standard
+/// places must not hide a working service); then no binary, then no
+/// folder, else the service is missing.
+pub fn classify(answers: bool, installed: bool, has_folder: bool) -> State {
+    if answers {
+        State::Running
+    } else if !installed {
+        State::NotInstalled
+    } else if !has_folder {
+        State::NoFolder
+    } else {
+        State::NoService
+    }
+}
+
+/// Reports the state of the files feature for a company folder.
+///
+/// Call: `detect(&folder, home).await`.
+/// Expects: the company folder (it need not exist).
+/// Output: the state; a path too long for a socket never answers and
+/// shows as `NoService`. Nothing is created or started.
+pub async fn detect(folder: &Path, home: Option<&Path>) -> State {
+    let socket = socket_path(folder);
+    let short = socket.as_os_str().len() <= MAX_SOCKET_PATH;
+    let answers = short && probe(&socket).await;
+    classify(answers, is_installed(home), folder.join(STATE_DIR).is_dir())
+}
+
+/// Checks that a socket belongs to a company folder.
+///
+/// Call: `socket_for(&folder)` before a local API call.
+/// Expects: the folder the UI passed.
+/// Output: its socket path, or `BAD_REQUEST` for a relative path or a
+/// folder with `..`, so a window can only reach `<folder>/.heartwood`.
+pub fn socket_for(folder: &str) -> Result<PathBuf, String> {
+    let path = Path::new(folder);
+    let clean = path.is_absolute()
+        && !path.components().any(|c| matches!(c, std::path::Component::ParentDir));
+    clean.then(|| socket_path(path)).ok_or_else(|| "BAD_REQUEST".to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::heartwood::testutil::{answer_forever, temp_dir};
+    use tokio::net::UnixListener;
+
+    #[test]
+    fn default_folder_is_heartwood_init_folder() {
+        let home = Path::new("/Users/m");
+        assert_eq!(company_folder(home, "pilot", ""), PathBuf::from("/Users/m/Heartwood/pilot"));
+        assert_eq!(company_folder(home, "pilot", "/Volumes/D/p"), PathBuf::from("/Volumes/D/p"));
+    }
+
+    #[test]
+    fn socket_lives_in_the_state_folder() {
+        assert_eq!(socket_path(Path::new("/x/pilot")), PathBuf::from("/x/pilot/.heartwood/heartwood.sock"));
+    }
+
+    #[test]
+    fn candidates_are_standard_places_and_never_bundled() {
+        let c = binary_candidates(Some(Path::new("/Users/m")));
+        assert_eq!(c[0], PathBuf::from("/usr/local/bin/heartwood"));
+        assert!(c.contains(&PathBuf::from("/Users/m/.local/bin/heartwood")));
+        assert_eq!(binary_candidates(None).len(), 3);
+    }
+
+    #[test]
+    fn classify_orders_the_four_states() {
+        assert_eq!(classify(true, false, false), State::Running);
+        assert_eq!(classify(false, false, true), State::NotInstalled);
+        assert_eq!(classify(false, true, false), State::NoFolder);
+        assert_eq!(classify(false, true, true), State::NoService);
+    }
+
+    #[test]
+    fn socket_for_refuses_relative_and_parent_paths() {
+        assert!(socket_for("/a/b").is_ok());
+        assert_eq!(socket_for("a/b"), Err("BAD_REQUEST".to_string()));
+        assert_eq!(socket_for("/a/../b"), Err("BAD_REQUEST".to_string()));
+        assert_eq!(socket_for(""), Err("BAD_REQUEST".to_string()));
+    }
+
+    #[tokio::test]
+    async fn answering_socket_means_running() {
+        let folder = temp_dir();
+        std::fs::create_dir_all(folder.join(STATE_DIR)).unwrap();
+        answer_forever(UnixListener::bind(socket_path(&folder)).unwrap());
+        assert_eq!(detect(&folder, None).await, State::Running);
+    }
+
+    #[tokio::test]
+    async fn folder_without_answer_is_no_service_or_not_installed() {
+        let folder = temp_dir();
+        std::fs::create_dir_all(folder.join(STATE_DIR)).unwrap();
+        let got = detect(&folder, None).await;
+        // Depends on this computer: a binary may or may not be installed.
+        let want = classify(false, is_installed(None), true);
+        assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    async fn missing_folder_is_never_running_and_is_not_created() {
+        let folder = temp_dir().join("nope");
+        let got = detect(&folder, None).await;
+        assert_ne!(got, State::Running);
+        assert!(!folder.exists(), "detection must not create folders");
+    }
+}
