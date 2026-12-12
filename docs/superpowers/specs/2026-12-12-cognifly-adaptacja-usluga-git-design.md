@@ -46,10 +46,19 @@ R5. Usunięte: `serwer/`, trasy GitHub, stos serwera w `infra/`, dokumenty o web
 6. Widok bierze tytuł z CDC; brak pola to pusty tytuł z id (sprawdza P3).
 7. Hak i komenda odchodzą dopiero razem z wejściem skilli `git-*` (ten sam moment co P2); **świadomie zostawiam** brak haka w oknie między nimi.
 
-## 6. Pytania do sesji głównej (blokują P1)
+## 6. Odpowiedzi sesji głównej (sprawdzone w kodzie `origin/main`, nie na żywo) i wynik P1
 
-Q1. Kształt `GET /me` Platformy: czy zwraca `sub`, firmy (`id`, nazwa, rola, `endpoints.cdc`, `endpoints.heartwood`) i nazwę osoby?
-Q2. Czy po stronie CDC jest lista osób firmy (do wyboru kandydatów zadania, dziś `people.list`)? Jeśli nie, wybór kandydatów w aplikacji też znika.
+- Platforma `GET /me` zwraca `{ sub, email, orgs: [{ org, name, status, role, licences, instances, endpoints{cdc, heartwood, …} }] }`. **Nazwy osoby nie ma**, jest tylko `email`; adres Heartwood jest jednym URL-em (bez adresu WebSocket).
+- Platforma `GET /orgs/{org}/people` (stronicowane, czyta każdy członek) daje `{ sub, email, name?, role, status }`.
+- CDC nie ma ogólnej listy osób (tylko członkowie przestrzeni i `acceptors` zadania).
+
+**P1 zrobione** (gałąź `claude/adaptacja-p1`, na bazie PR #28):
+- `ApiClient` woła `identityUrl` + `/me` i `/orgs/{org}/people`; token dostępu, bez nagłówka `X-Cognifly-Firma`; stare `/ja` i `/osoby` nie są wołane.
+- `osoba` = `name` z listy osób po własnym `sub`, inaczej e-mail. `tryb` = `cdc` dla `status: active`, inaczej `przerwa`; tryb `stare` nie powstaje. `cdcUrl` jest per firma (`endpoints.cdc`).
+- Wybór kandydatów zostaje (osoby z Platformy, aktywne). Zawężenie do członków przestrzeni i wybór recenzenta z `acceptors` **zostawiam na później** (nie wynika z celów P1).
+- Pole `heartwood` z `/ja` znika: Platforma nie daje adresu WebSocket, a po #28 aplikacja korzysta z usługi Heartwood. Kolumna „serwer plików” w ustawieniach jest pusta do osobnej zmiany.
+- `apiUrl` w konfiguracji jest już nieużywane; usunięcie w P2 razem z `serwer/`.
+- Zakładam, że `/me` jest na tym samym adresie co `/access` (`identityUrl`). Nie sprawdzone na żywo.
 
 ## 7. Poza zakresem
 

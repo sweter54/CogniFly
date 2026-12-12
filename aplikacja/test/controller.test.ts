@@ -156,8 +156,17 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
       if (new URL(url).pathname.endsWith('/tasks')) await state.tasksGate;
       return answer;
     }
-    if (url.endsWith('/ja')) return refused(init) ? json(403, state.apiError) : json(200, { sub: ME, cdcUrl: state.cdcUrl, firmy: state.firmy.map((f) => ({ ...(state.noFileServer.has(f.firma) ? {} : { heartwood: hwOf(f.firma) }), ...f })) });
-    if (url.endsWith('/osoby')) return json(200, { osoby: [{ osoba: 'ania', sub: 'sub-ania' }, { osoba: 'michal', sub: ME }] });
+    if (url === `${DEFAULT_CONFIG.identityUrl}/me`) {
+      return refused(init) ? json(403, state.apiError) : json(200, {
+        sub: ME, email: 'm@x.pl',
+        orgs: state.firmy.map((f) => ({ org: f.firma, name: f.firma, status: f.tryb === 'cdc' ? 'active' : 'suspended', role: 'member', licences: {}, instances: [], endpoints: { cdc: state.cdcUrl } })),
+      });
+    }
+    const people = /\/orgs\/([^/]+)\/people$/.exec(url);
+    if (people) {
+      const mine = state.firmy.find((f) => f.firma === people[1]);
+      return json(200, { items: [{ sub: 'sub-ania', name: 'ania', email: 'a@x.pl', status: 'active' }, { sub: ME, name: mine?.osoba, email: 'm@x.pl', status: 'active' }] });
+    }
     return json(404, { kod: 'NIE_ZNALEZIONO' });
   });
   const views: InboxView[] = [];
@@ -261,16 +270,13 @@ describe('Controller', () => {
     expect(v.tasksNote).toBe('Serwer CDC jeszcze nie na v2.');
   });
 
-  it('tryb_stare_shows_switching_and_calls_no_cdc; the switch to cdc shows up at the next poll', async () => {
+  it('tryb_przerwa_shows_the_pause_and_calls_no_cdc; the switch to cdc shows up at the next poll', async () => {
     const { c, ports, state } = setup({ tasks: [task(1)] });
-    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'stare' }];
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'przerwa' }];
     state.notes = [note(1)];
     const v = await c.start();
-    expect(v).toMatchObject({ taskMode: 'stare', tasks: [], unread: 0, tasksNote: expect.stringMatching(/^Przełączanie zadań/) });
+    expect(v).toMatchObject({ taskMode: 'przerwa', tasks: [], unread: 0, tasksNote: komunikat({ kod: 'PRZERWA' }) });
     expect(cdcReads(ports)).toEqual([]);
-    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZADANIA_POZA_CDC' });
-    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'przerwa' }];
-    expect(await c.poll()).toMatchObject({ taskMode: 'przerwa', tasksNote: komunikat({ kod: 'PRZERWA' }) });
     await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'PRZERWA' });
     expect(cdcReads(ports)).toEqual([]);
     state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }];
@@ -316,15 +322,15 @@ describe('Controller', () => {
     expect(ports.showScreen).toHaveBeenLastCalledWith('login');
   });
 
-  it('a rollback cdc -> stare between two polls stops every CDC call at the next poll', async () => {
+  it('a pause of the company between two polls stops every CDC call at the next poll', async () => {
     const { c, ports, state } = setup({ tasks: [task(1)] });
     expect((await c.start()).tasks).toHaveLength(1);
     const before = cdcReads(ports).length;
-    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'stare' }];
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'przerwa' }];
     const v = await c.poll();
     expect(cdcReads(ports).length).toBe(before);
-    expect(v).toMatchObject({ taskMode: 'stare', tasks: [], tasksNote: expect.stringMatching(/^Przełączanie zadań/) });
-    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZADANIA_POZA_CDC' });
+    expect(v).toMatchObject({ taskMode: 'przerwa', tasks: [], tasksNote: komunikat({ kod: 'PRZERWA' }) });
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'PRZERWA' });
     expect(cdcReads(ports).length).toBe(before);
   });
 
@@ -361,11 +367,11 @@ describe('Controller', () => {
     const gate = new Promise<void>((r) => { open = r; });
     const base = vi.mocked(ports.fetch).getMockImplementation()!;
     vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith('/ja')) await gate;
+      if (String(url).endsWith('/me')) await gate;
       return base(url, init);
     });
     const poll = c.poll();
-    await vi.waitFor(() => expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).endsWith('/ja')).length).toBe(2));
+    await vi.waitFor(() => expect(vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).endsWith('/me')).length).toBe(2));
     await c.logout();
     open();
     await poll;
@@ -381,7 +387,7 @@ describe('Controller', () => {
     let held = true;
     const base = vi.mocked(ports.fetch).getMockImplementation()!;
     vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith('/ja') && held) {
+      if (String(url).endsWith('/me') && held) {
         held = false;
         const old = await base(url, init); // answered for the old person
         await gate;
@@ -408,7 +414,7 @@ describe('Controller', () => {
     await c.start();
     const base = vi.mocked(ports.fetch).getMockImplementation()!;
     vi.mocked(ports.fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith('/ja')) throw new TypeError('offline');
+      if (String(url).endsWith('/me')) throw new TypeError('offline');
       return base(url, init);
     });
     const v = await c.poll();
@@ -638,19 +644,18 @@ describe('Controller', () => {
     expect(c.current().osoba).toBe('m.roszkowski');
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
-      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', heartwood: hwOf('acme') }],
-      files: [{ firma: 'acme', server: 'acme.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/acme', custom: false }],
+      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC }],
+      files: [{ firma: 'acme', server: null, folder: '~/Heartwood/acme', custom: false }],
     });
   });
 
-  it('account.get tells every company its file server and its own local folder', async () => {
+  it('account.get tells every company its own local folder (Platforma gives no file server)', async () => {
     const { c, state } = setup({ tasks: [], workFolder: '/Users/m/Praca' });
     state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
-    state.noFileServer.add('acme');
     await c.start();
     expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([
       { firma: 'acme', server: null, folder: '~/Heartwood/acme', custom: false },
-      { firma: 'pilot', server: 'pilot.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/pilot', custom: false },
+      { firma: 'pilot', server: null, folder: '~/Heartwood/pilot', custom: false },
     ]);
   });
 
@@ -679,7 +684,7 @@ describe('Controller', () => {
       const { c, ports, state } = fresh();
       state.firmy = [{ firma: 'acme', osoba: 'mr', tryb: 'cdc' }, { firma: 'beta', osoba: 'mb', tryb: 'cdc' }];
       await c.start();
-      const ja = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).endsWith('/ja'))!;
+      const ja = vi.mocked(ports.fetch).mock.calls.find(([u]) => String(u).endsWith('/me'))!;
       expect(ja[1].headers as Record<string, string>).not.toHaveProperty('X-Cognifly-Firma');
     });
   });
@@ -1507,8 +1512,8 @@ describe('Controller', () => {
       const calls = vi.mocked(ports.fetch).mock.calls;
       expect(String(calls[0]![0])).toBe(`${DEFAULT_CONFIG.identityUrl}/access?product=cognifly&org=pilot`);
       expect((calls[0]![1].headers as Record<string, string>).Authorization).toBe('Bearer A');
-      expect(paths(ports)[1]).toBe('/ja');
-      expect(new Set(paths(ports).slice(2))).toEqual(new Set(['/orgs/pilot/tasks', '/orgs/pilot/notifications', '/orgs/pilot/me/context']));
+      expect(paths(ports)[1]).toBe('/me');
+      expect(new Set(paths(ports).slice(2))).toEqual(new Set(['/orgs/pilot/people', '/orgs/pilot/tasks', '/orgs/pilot/notifications', '/orgs/pilot/me/context']));
       expect(c.current().blocked).toBeNull();
     });
 
@@ -1755,7 +1760,7 @@ describe('Controller', () => {
 describe('Controller: company status', () => {
   const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
   const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
-  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'przerwa' };
   const status = (c: Controller, force?: boolean) => c.handlers()['company.status']!(force === undefined ? {} : { force });
   /** Orgs asked in `GET /access`, in order. */
   const accessOrgs = (ports: Ports) => vi.mocked(ports.fetch).mock.calls.map(([u]) => new URL(String(u)))
@@ -1942,7 +1947,7 @@ describe('Controller: refresh races', () => {
 describe('Controller: company choice and refusals', () => {
   const pilot = { firma: 'pilot', osoba: 'michal', tryb: 'cdc' };
   const acme = { firma: 'acme', osoba: 'mr', tryb: 'cdc' };
-  const beta = { firma: 'beta', osoba: 'mb', tryb: 'stare' };
+  const beta = { firma: 'beta', osoba: 'mb', tryb: 'przerwa' };
 
   it('a_company_not_in_cdc_chosen_on_purpose_stays_the_company', async () => {
     const { c, state, ports } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)], company: 'beta' });
@@ -1950,7 +1955,7 @@ describe('Controller: company choice and refusals', () => {
     expect(await c.start()).toMatchObject({ chooseCompany: true, company: 'beta' });
     await c.handlers()['config.setCompany']!({ company: 'beta', yes: true });
     const v = await c.poll();
-    expect(v).toMatchObject({ chooseCompany: false, company: 'beta', taskMode: 'stare' });
+    expect(v).toMatchObject({ chooseCompany: false, company: 'beta', taskMode: 'przerwa' });
     expect((await c.poll()).chooseCompany).toBe(false);
     expect(ports.heartwood.info).toHaveBeenLastCalledWith('beta', '');
   });

@@ -80,7 +80,7 @@ export class ApiClient {
    * Throws: `ApiError`, session errors.
    */
   async people(): Promise<Person[]> {
-    return this.peopleOf(this.config.company);
+    return (await this.peopleOf(this.config.company)).map(({ osoba, sub }) => ({ osoba, sub }));
   }
 
   /**
