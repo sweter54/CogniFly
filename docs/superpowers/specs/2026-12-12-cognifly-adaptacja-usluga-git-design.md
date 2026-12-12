@@ -55,7 +55,8 @@ R5. Usunięte: `serwer/`, trasy GitHub, stos serwera w `infra/`, dokumenty o web
 **P1 zrobione** (gałąź `claude/adaptacja-p1`, na bazie PR #28):
 - `ApiClient` woła `identityUrl` + `/me` i `/orgs/{org}/people`; token dostępu, bez nagłówka `X-Cognifly-Firma`; stare `/ja` i `/osoby` nie są wołane.
 - `osoba` = `name` z listy osób po własnym `sub`, inaczej e-mail. `tryb` = `cdc` dla `status: active`, inaczej `przerwa`; tryb `stare` nie powstaje. `cdcUrl` jest per firma (`endpoints.cdc`).
-- Wybór kandydatów zostaje (osoby z Platformy, aktywne). Zawężenie do członków przestrzeni i wybór recenzenta z `acceptors` **zostawiam na później** (nie wynika z celów P1).
+- Wybór kandydatów zostaje (osoby z Platformy, aktywne).
+- **P1b zrobione:** RPC `people.allowed`. Dla „Oddaj do akceptacji” lista to `GET /tasks/{id}/acceptors` (CDC), dla „Przekaż” i „Zmień kandydatów” to członkowie przestrzeni zadania (`spaceId`, `GET /spaces/{id}/members`). Gdy CDC nie zawęża (zadanie bez przestrzeni, pusta lista, odmowa, brak odpowiedzi), okno pokazuje całą listę firmy, a decyzję i tak podejmuje CDC przy wysłaniu.
 - Pole `heartwood` z `/ja` znika: Platforma nie daje adresu WebSocket, a po #28 aplikacja korzysta z usługi Heartwood. Kolumna „serwer plików” w ustawieniach jest pusta do osobnej zmiany.
 - `apiUrl` w konfiguracji jest już nieużywane; usunięcie w P2 razem z `serwer/`.
 - Zakładam, że `/me` jest na tym samym adresie co `/access` (`identityUrl`). Nie sprawdzone na żywo.

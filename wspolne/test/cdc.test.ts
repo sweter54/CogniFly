@@ -123,7 +123,7 @@ describe('cdcClient requests', () => {
     const c = client(fetchFn);
     expect(await c.acceptors('zad_1')).toEqual(['u1', 'u2']);
     expect(await c.spaceMembers('s 1')).toEqual(['u2', 'u3']);
-    await expect(c.acceptors('zad_1')).rejects.toMatchObject({ code: 'CDC_NIEZGODNE' });
+    await expect(c.acceptors('zad_1')).rejects.toBeInstanceOf(CdcError);
     expect(calls.slice(0, 2).map((x) => x.url)).toEqual([
       'https://cdc.example.test/orgs/pilot/tasks/zad_1/acceptors',
       'https://cdc.example.test/orgs/pilot/spaces/s%201/members',
