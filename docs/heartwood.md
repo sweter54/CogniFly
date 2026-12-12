@@ -193,26 +193,15 @@ dubluje trwającego żądania) oraz po każdej akcji.
   akceptujący `do_akceptacji`, pliki działają na tym komputerze) steruje tylko
   listą zadań w przeglądarce: „Zablokuj do zadania…”.
 
-### Przeglądarka przestrzeni
+### Przeglądarka przestrzeni (usunięta 2026-12-05)
 
-W zakładce „Pliki” (`windows/screens/files-tree.ts`): jeden poziom folderu
-wybranej przestrzeni z polecenia `files` (`files.tree`), z okruszkami, wyborem
-przestrzeni (wybrane na tym komputerze, „Inna przestrzeń…”) i filtrem
-„Tylko zablokowane” (pokazuje też foldery).
-
-- **Stany wpisu**: `free` „wolny”, `writable` „moje zadanie”, `locked`
-  „zablokowany — <piszący>” (albo „nikt nie pisze”), `local_changed` „czeka na
-  wysłanie”, `conflict` „konflikt”. Blokada z `workId` `cognifly:<id>` dostaje
-  link „Zadanie: <opis>” (przejście do zadania, `task.focus`).
-- **Akcje**: „Zablokuj do zadania…” (wolny wpis, wybór spośród zadań
-  spełniających `canLockFiles`; folder blokowany jako folder; niedostępne w
-  przestrzeniach prywatnych `user:`), „Poproś o zwolnienie” (cudza blokada),
-  „Historia” (pliki), „Otwórz w Finderze” (foldery lokalne).
-- **Finder**: `files.reveal` bierze lokalny folder przestrzeni ze świeżego
-  `status` (nie z okna), sprawdza, że ścieżka leży pod `root`, i woła
-  `revealItemInDir`. Tylko pokazuje element w Finderze, niczego nie uruchamia
-  (`openPath` uruchomiłby zsynchronizowane `X.app`). Błędy: `NOT_LOCAL`,
-  `OUTSIDE`, `OPEN_FAILED`.
+Ekran „Pliki” nie ma już przeglądarki serwera, historii wersji ani akcji „Zablokuj do
+zadania…” i „Poproś o zwolnienie” z drzewa (Michał: ekran ma być prosty; pełną zawartość
+folderu firmy widać w Finderze). Z aplikacji zniknęły wywołania `files.tree`,
+`files.lockFor`, `files.requestRelease`, `files.history`, `files.restore`, `files.reveal`
+i `files.pickPath`, a z listy poleceń przepuszczanych do demona (`socket::ALLOWED`)
+komendy `request-release`, `history` i `restore`. Blokowanie plików do zadania zostaje w
+karcie zadania („Zablokuj pliki…”), a „Pobierz” działa z drzewa plików zadania.
 
 ### Nieśledzone i „Przenieś do zadania…”
 

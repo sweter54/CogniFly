@@ -46,6 +46,28 @@ export function shortPath(path: string, maxChars: number): string {
 /** Most characters of a file or folder name shown in lists (the full name is the tooltip). */
 export const NAME_CHARS = 50;
 
+/**
+ * A time as people say it.
+ *
+ * Call: `whenShort(record.at)`; tests pass `now`.
+ * Expects: an ISO time, or any text (shown as it is when unreadable).
+ * Output: `dziś 11:00`, `wczoraj 23:59`, `3.12 00:05` for an older day of
+ * this year, `5.12.2025 11:00` for another year; days are calendar days in
+ * the computer's time zone. A time later than `now` is shown as a date.
+ */
+export function whenShort(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const clock = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const ago = Math.round((day(now) - day(at)) / 86_400_000);
+  if (ago === 0) return `dziś ${clock}`;
+  if (ago === 1) return `wczoraj ${clock}`;
+  const date = `${at.getDate()}.${at.getMonth() + 1}`;
+  return at.getFullYear() === now.getFullYear() ? `${date} ${clock}` : `${date}.${at.getFullYear()} ${clock}`;
+}
+
 /** Longest extension (with its dot) that `shortName` keeps whole. */
 const MAX_EXTENSION = 8;
 

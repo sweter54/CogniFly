@@ -10,7 +10,7 @@ import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/tas
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
-import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, el, flasher, icon, messageFor, setStatus, type Call } from '../ui.js';
 import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
 
@@ -351,15 +351,6 @@ export function mountInbox(call: Call): InboxScreen {
     call('inbox.refresh', {}).then(render).catch((e) => setStatus(messageFor(e), 'error'));
   }
 
-  /**
-   * Finds the card of a task in the detail pane.
-   * Call: `taskElement(id)`. Expects: a task id.
-   * Output: the element or undefined when the task is not shown.
-   */
-  function taskElement(taskId: string): HTMLElement | undefined {
-    return Array.from(document.querySelectorAll<HTMLElement>('.task')).find((el) => el.dataset.id === taskId);
-  }
-
   /** The list row of a task (the flash goes there). */
   const rowElement = (taskId: string): HTMLElement | undefined =>
     Array.from(document.querySelectorAll<HTMLElement>('.row-task')).find((el) => el.dataset.id === taskId);
@@ -393,6 +384,7 @@ export function mountInbox(call: Call): InboxScreen {
     if (view) render(view);
   }
 
+  byId('refresh').append(icon('odswiez'));
   byId('refresh').addEventListener('click', refresh);
   byId('rows').addEventListener('keydown', (e) => {
     const key = (e as KeyboardEvent).key;
