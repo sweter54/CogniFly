@@ -37,7 +37,11 @@ export function renderCompanyList(root: HTMLElement, rows: CompanyRow[], pick: (
     if (own) {
       const line = el('span', '', 'company-folder');
       if (own.exists) line.append(pathEl('code', own.folder));
-      else line.append(el('span', `brak folderu — utwórz: heartwood init --org ${row.firma}`, 'muted'));
+      else {
+        const none = el('span', 'Brak folderu plików. Poproś administratora firmy o jego założenie.', 'muted');
+        none.title = `Dla administratora: heartwood init --org ${row.firma}`;
+        line.append(none);
+      }
       item.append(line);
     }
     const actions = el('span', '', 'company-actions');

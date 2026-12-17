@@ -72,19 +72,19 @@ export function taskMeta(task: Task, nameOf: (sub: string) => string = (s) => s,
 /**
  * Short marker that tells apart tasks with the same title.
  *
- * Call: `taskMark(task, who?, now?)`.
+ * Call: `taskMark(task, who?, now?, withId?)`; `withId` false leaves the `#id` out (the list shows only who and when).
  * Expects: a task (`id` like `zad_0123456789ab`, `createdAt` an ISO time);
  * `who` the name of the person doing it (when the task has one).
  * Output: `[<who> · ]#<last 4 characters of the id> · <dd.mm>` of the
  * creation day (with the year when it is not the current one); only the
  * id part when the date cannot be read.
  */
-export function taskMark(task: Task, who?: string, now: Date = new Date()): string {
-  const tag = `#${task.id.slice(-4)}`;
+export function taskMark(task: Task, who?: string, now: Date = new Date(), withId = true): string {
+  const tag = withId ? `#${task.id.slice(-4)}` : '';
   const prefix = who ? `${who} · ` : '';
   const created = new Date(task.createdAt);
-  if (Number.isNaN(created.getTime())) return prefix + tag;
+  if (Number.isNaN(created.getTime())) return (prefix + tag).replace(/ · $/, '');
   const two = (n: number): string => String(n).padStart(2, '0');
   const year = created.getFullYear() === now.getFullYear() ? '' : `.${created.getFullYear()}`;
-  return `${prefix}${tag} · ${two(created.getDate())}.${two(created.getMonth() + 1)}${year}`;
+  return `${prefix}${tag ? `${tag} · ` : ''}${two(created.getDate())}.${two(created.getMonth() + 1)}${year}`;
 }

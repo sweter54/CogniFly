@@ -209,7 +209,7 @@ export function mountInbox(call: Call): InboxScreen {
       return { text: '', kind: 'ok' };
     }));
     li.append(el('span', n.title));
-    if (task) li.append(el('span', isFinished(task) ? 'Już zakończone ✓' : `Teraz: ${STATE_BADGES[task.state]}`, 'muted')); // an old event must not contradict the task's state
+    if (task) li.append(el('span', isFinished(task) ? 'Już zakończone ✓' : `Stan: ${STATE_BADGES[task.state]}`, 'muted')); // an old event must not contradict the task's state
     li.append(read);
     if (n.taskId) {
       const show = button('Pokaż zadanie', 'secondary');
@@ -234,14 +234,15 @@ export function mountInbox(call: Call): InboxScreen {
     const main = document.createElement('button');
     main.type = 'button';
     main.className = 'row-main';
-    main.title = task.title;
+    main.title = `${task.title}\n#${task.id.slice(-4)}`;
     const badge = el('span', STATE_BADGES[task.state], 'badge');
     badge.dataset.state = task.state;
     const hasThread = v.threads[task.id] !== undefined;
     const session = el('span', hasThread ? '● Sesja Claude' : '', 'session');
     session.dataset.has = String(hasThread);
     const line = el('span', '', 'line');
-    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task, task.ownerSub ? (task.ownerSub === v.sub ? 'Ty' : nameOf(task.ownerSub)) : undefined), 'mark'));
+    const fresh = v.notifications.some((n) => n.taskId === task.id) ? [el('span', '● nowe', 'fresh')] : [];
+    line.append(badge, ...fresh, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task, task.ownerSub ? (task.ownerSub === v.sub ? 'Ty' : nameOf(task.ownerSub)) : undefined, new Date(), false), 'mark'));
     main.append(el('span', task.title, 'title'), line);
     main.addEventListener('click', () => {
       selectedId = task.id;
@@ -316,11 +317,11 @@ export function mountInbox(call: Call): InboxScreen {
       } else note.textContent = 'Wybierz zadanie z listy.';
     }
     panes.dataset.detail = String(task !== undefined || lostId !== null);
-    renderTiles(next, task === undefined && lostId === null && section === 'moje');
+    renderTiles(next, task === undefined && lostId === null);
   }
 
   /**
-   * Draws the four summary tiles shown in "Moje" while no task is open:
+   * Draws the four summary tiles shown in every section while no task is open:
    * what to do, what waits for acceptance, alarms, and the files state.
    * Call: `renderTiles(view, show)`. Output: none; hidden when `show` is false.
    */
@@ -344,7 +345,7 @@ export function mountInbox(call: Call): InboxScreen {
       tile(String(counts.moje), 'Moje do zrobienia', counts.moje > 0 ? 'info' : 'ok', () => select('moje')),
       tile(String(counts.do_akceptacji), 'Czeka na akceptację', counts.do_akceptacji > 0 ? 'info' : 'ok', () => select('do_akceptacji')),
       tile(String(counts.alarmy), 'Alarmy', counts.alarmy > 0 ? 'alarm' : 'ok', () => select('alarmy')),
-      tile(sum.state === 'ok' ? '✓' : sum.state === 'busy' ? '↑' : '!', sum.text, sum.state, () => document.querySelector<HTMLElement>('#sidebar [data-go="files"]')?.click()),
+      tile(sum.state === 'busy' && next.files.counts.unsent > 0 ? String(next.files.counts.unsent) : sum.state === 'ok' ? '✓' : sum.state === 'busy' ? '↑' : '!', sum.state === 'busy' && next.files.counts.unsent > 0 ? 'Plików do wysłania' : sum.text, sum.state, () => document.querySelector<HTMLElement>('#sidebar [data-go="files"]')?.click()),
     );
   }
 
@@ -369,12 +370,13 @@ export function mountInbox(call: Call): InboxScreen {
     reveal(next);
     const visible = sectionTasks(section, next.tasks, next.sub);
     const shown = visible.filter((t) => matchesQuery(t, query, nameOf, next.sub)); // the search narrows the list, not the selection
-    renderSidebar(sectionCounts(next.tasks, next.sub), next.notifications.length);
+    const loose = next.notifications.filter((n) => !next.tasks.some((t) => t.id === n.taskId && sectionFor(t, next.sub) === 'nowe')); // a notification about a free task is its "nowe" mark, counted once
+    renderSidebar(sectionCounts(next.tasks, next.sub), loose.length);
     byId('section-title').textContent = SECTION_TITLES[section];
     const showNotes = section === 'nowe' && next.notifications.length > 0;
     byId('notifications-head').hidden = !showNotes;
-    byId('notifications-more').textContent = showNotes && next.unread > next.notifications.length ? `Pokazano ${next.notifications.length} z ${next.unread}` : '';
-    byId('notifications').replaceChildren(...(showNotes ? next.notifications.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
+    byId('notifications-more').textContent = !showNotes ? '' : next.unread > next.notifications.length ? `Pokazano ${next.notifications.length} z ${next.unread} nieprzeczytanych` : `Nieprzeczytane: ${next.unread}`;
+    byId('notifications').replaceChildren(...(showNotes ? loose.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...shown.map(row));
     if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was

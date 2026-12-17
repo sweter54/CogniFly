@@ -55,6 +55,8 @@ describe('taskMark', () => {
   it('puts_the_person_first_and_adds_the_year_of_an_older_task', () => {
     expect(taskMark(base, 'Ty', new Date('2026-12-17T10:00:00'))).toBe('Ty · #89ab · 11.12');
     expect(taskMark(base, 'Ania', new Date('2027-01-02T10:00:00'))).toBe('Ania · #89ab · 11.12.2026');
+    expect(taskMark(base, 'Ty', new Date('2026-12-17T10:00:00'), false)).toBe('Ty · 11.12');
+    expect(taskMark(base, undefined, new Date('2026-12-17T10:00:00'), false)).toBe('11.12');
   });
   it('keeps_only_the_id_when_the_date_is_unreadable', () => {
     expect(taskMark({ ...base, createdAt: 'x' })).toBe('#89ab');
