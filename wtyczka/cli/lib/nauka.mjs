@@ -10,6 +10,7 @@ import { CLI_SESSION_PATTERN } from './threads.mjs';
 import { release } from './heartwood.mjs';
 import { join } from 'node:path';
 import { forgetNote } from './pamiec.mjs';
+import { pinWithSource } from './zrodlo.mjs';
 
 /** Subcommands of `nauka`; the first two only read. */
 export const SUBCOMMANDS = ['zasady', 'lista', 'zaproponuj', 'przyjmij', 'odrzuc', 'usun', 'cofnij'];
@@ -33,7 +34,7 @@ const bad = (komunikat) => new Stan('ZLE_PARAMETRY', { komunikat });
  *
  * Call: `const a = naukaArgs(poz, opcje)`.
  * Expects: the parsed command line (`poz[0]` is `nauka`).
- * Output: `{sub, ids?, id?, what?, name?, status?}`.
+ * Output: `{sub, ids?, id?, what?, name?, n?, status?}`.
  * Throws: `Stan('ZLE_PARAMETRY', {komunikat})`.
  */
 export function naukaArgs(poz, opcje) {
@@ -60,8 +61,10 @@ export function naukaArgs(poz, opcje) {
   }
   const [what, name] = rest;
   if (rest.length === 2 && what === 'regula' && NUMBER.test(name)) return { sub, what, id: Number(name) };
-  if (rest.length === 2 && (what === 'skill' || what === 'agent') && HANDLE.test(name)) return { sub, what, name: HANDLE.exec(name)[1] };
-  throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> (także agent <nazwa>).');
+  if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && (what === 'skill' || what === 'agent') && HANDLE.test(name)) {
+    return { sub, what, name: HANDLE.exec(name)[1], ...(rest[2] ? { n: Number(rest[2]) } : {}) };
+  }
+  throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
 }
 
 /** Polish texts of CDC refusals of the learning routes. */
@@ -250,17 +253,23 @@ async function decide(client, sub, id, byId, files, env) {
 }
 
 /**
- * Pins the release before the pinned one of a private skill or agent.
+ * Pins the release before the pinned one of a private skill or agent,
+ * or the release `n` when given (also a newer one: the way back).
  *
- * Call: `await undoItem(client, 'skill', 'sprawdz-fakture')`.
- * Output: `{stan: 'OK', uchwyt, n, poprzednio}`, `NIE_ZNALEZIONO` or
- * `NIE_MA_WCZESNIEJSZEJ`.
+ * Call: `await undoItem(client, 'skill', 'sprawdz-fakture', n?)`.
+ * Output: `{stan: 'OK', uchwyt, n, poprzednio}`, `NIE_ZNALEZIONO`,
+ * `NIE_MA_WCZESNIEJSZEJ` or `NIE_MA_WYDANIA`.
  */
-async function undoItem(client, kind, handle) {
+async function undoItem(client, kind, handle, n) {
   const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === 'osoba');
   if (!item) return { stan: 'NIE_ZNALEZIONO', komunikat: `Nie ma Twojego prywatnego ${kind === 'agent' ? 'agenta' : 'skilla'} „${handle}”.` };
   const releases = await client.itemReleases(kind, item.id);
   const pinned = releases.find((r) => r.pinned)?.n ?? item.n;
+  if (n !== undefined) {
+    if (!releases.some((r) => r.n === n)) return { stan: 'NIE_MA_WYDANIA', komunikat: `Nie ma wydania ${n} (są: ${releases.map((r) => r.n).sort((a, b) => a - b).join(', ')}).` };
+    await client.pinItemRelease(kind, item.id, n);
+    return { stan: 'OK', uchwyt: handle, n, poprzednio: pinned };
+  }
   const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
   if (!older) return { stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: 'Nie ma wcześniejszej wersji.' };
   await client.pinItemRelease(kind, item.id, older.n);
@@ -309,7 +318,10 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       await call(() => client.deleteWorkRule(a.id));
       return { stan: 'OK', firma, regula: a.id };
     default: {
-      if (a.what !== 'regula') return { firma, ...(await call(() => undoItem(client, a.what, a.name))) };
+      if (a.what !== 'regula') {
+        const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
+        return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin })) };
+      }
       const me = await call(() => client.meWorkRules());
       const rule = [...me.firma, ...me.osoba].find((r) => r.id === a.id);
       if (!rule) return { stan: 'NIE_ZNALEZIONO', firma, komunikat: TEXTS.NIE_ZNALEZIONO() };

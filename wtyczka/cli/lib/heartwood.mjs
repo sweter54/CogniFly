@@ -35,7 +35,7 @@ function binary(env) {
  * could not start (`missing` when there is no such program) or ran out
  * of time (`timedOut`).
  */
-function run(args, { cwd, env, timeoutMs }) {
+export function run(args, { cwd, env, timeoutMs }) {
   return new Promise((ok) => {
     try {
       execFile(binary(env), args, { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUT, killSignal: 'SIGKILL' }, (e, out, err) => {
