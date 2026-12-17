@@ -1962,7 +1962,7 @@ describe('skills and agents', () => {
     const { c, hw, state } = await running({
       stdout: LIST([{ name: 'ksiegowa', kind: 'agent', source: 'firma', installed: 1, released: 1, state: 'aktualny', id: 'agt_1', description: 'Księguje.', off: false, requiredBy: [] }]),
     });
-    state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'agent', id: 'agt_1', handle: 'ksiegowa', scope: 'firma', source: 'heartwood', n: 1, note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'] }] }];
+    state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'agent', id: 'agt_1', handle: 'ksiegowa', scope: 'firma', source: 'heartwood', n: 1, note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'], off: false }] }];
     const view = await c.handlers()['skills.list']!({}) as SkillsView;
     expect(view.ready).toBe(true);
     expect(view.items).toMatchObject([{
@@ -1993,9 +1993,10 @@ describe('skills and agents', () => {
   it('"U mnie" refusals are Polish and leave the disk alone', async () => {
     const { c, hw, state } = await running();
     const calls = hw.skillCalls.length;
-    state.cdcAnswer['/off'] = [[404, { code: 'NOT_FOUND' }], [400, { code: 'BAD_REQUEST', reason: 'OWN_ITEM' }]];
+    state.cdcAnswer['/off'] = [[404, { code: 'NOT_FOUND' }], [400, { code: 'BAD_REQUEST', reason: 'OWN_ITEM' }], [403, { code: 'FORBIDDEN', reason: 'PERSON_ONLY' }]];
     await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ code: 'ITEM_OFF', text: 'Nie dostajesz już tej pozycji. Odśwież listę.' });
     await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.' });
+    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.' });
     expect(hw.skillCalls.length).toBe(calls);
     for (const bad of [{ kind: 'x', id: 'a', name: 'a', off: true }, { kind: 'skill', id: 'a/b', name: 'a', off: true }, { kind: 'skill', id: 'a', name: '../a', off: true }, { kind: 'skill', id: 'a', name: 'a', off: 'tak' }]) {
       await expect(c.handlers()['skills.setOff']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });

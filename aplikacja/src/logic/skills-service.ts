@@ -448,13 +448,15 @@ export function parseItemText(v: unknown): ItemText | null {
  *
  * Call: `offError(e)` in a `catch`.
  * Output: the text for 404 (the person does not get the item), 400
- * `OWN_ITEM` and `REQUIRED`; any other failure as `skillsError`.
+ * `OWN_ITEM` and `REQUIRED`, 403 `PERSON_ONLY`; any other failure as
+ * `skillsError`.
  */
 export function offError(e: unknown): string {
   if (e instanceof CdcError) {
     if (e.status === 404) return 'Nie dostajesz już tej pozycji. Odśwież listę.';
     if (e.status === 400 && e.dane.reason === 'OWN_ITEM') return 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.';
     if (e.status === 400 && e.dane.reason === 'REQUIRED') return 'Firma wymaga tej pozycji, więc nie można jej wyłączyć.';
+    if (e.status === 403 && (e.dane.reason === 'PERSON_ONLY' || e.code === 'PERSON_ONLY')) return 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.';
   }
   return skillsError(e);
 }

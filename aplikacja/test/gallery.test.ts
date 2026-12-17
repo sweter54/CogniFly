@@ -56,6 +56,27 @@ describe('galleryItems', () => {
     ]);
   });
 
+  it('reads the rows of the final client contract (off: wyłączony u mnie, do usunięcia; required one installed)', () => {
+    const out = galleryItems(rows(
+      { name: 'raport', kind: 'skill', source: 'firma', installed: null, released: 1, state: 'nowy', id: 'skl_1', description: 'Raport miesięczny.', off: false, requiredBy: [], ref: 'raport' },
+      item('stary', { id: 'skl_2', off: true, installed: null, state: 'wyłączony u mnie', requiredBy: [], ref: 'stary' }),
+      item('wciaz', { id: 'skl_3', off: true, state: 'do usunięcia', requiredBy: [], ref: 'wciaz' }),
+      item('wzory', { id: 'skl_4', off: true, requiredBy: ['ksiegowa'], ref: 'wzory' }),
+    ), [], [], []);
+    expect(out.map((i) => [i.name, i.disk, i.pending, i.onDisk, i.toggle])).toEqual([
+      ['raport', 'do pobrania', true, false, { on: true, lockedBy: [] }],
+      ['stary', 'wyłączony', false, false, { on: false, lockedBy: [] }],
+      ['wciaz', 'do usunięcia', true, false, { on: false, lockedBy: [] }],
+      ['wzory', 'aktualny', false, true, { on: true, lockedBy: ['ksiegowa'] }],
+    ]);
+  });
+
+  it('shows no switch when CDC answers without off (an older CDC)', () => {
+    const r = rows(item('a', { id: 'skl_a', off: false }));
+    expect(galleryItems(r, [me({ id: 'skl_a', handle: 'a' })], [], [])[0]!.toggle).toBeNull();
+    expect(galleryItems(r, [me({ id: 'skl_a', handle: 'a', off: false })], [], [])[0]!.toggle).toEqual({ on: true, lockedBy: [] });
+  });
+
   it('names the state on disk', () => {
     const out = galleryItems(rows(
       item('a', { state: 'nowy', installed: null }), item('b', { state: 'do aktualizacji' }), item('c', { state: 'do usunięcia', released: null }),

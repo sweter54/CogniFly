@@ -104,7 +104,7 @@ function tabOf(r: Pick<SkillRow, 'source'>): GalleryTab {
  * `do pobrania` (new or newer version) or `do usunięcia`.
  */
 export function diskState(r: SkillRow): DiskState {
-  if (isOff(r)) return r.installed === null ? 'wyłączony' : 'do usunięcia';
+  if (isOff(r) || r.state === 'wyłączony u mnie') return r.installed === null ? 'wyłączony' : 'do usunięcia';
   if (r.state === 'aktualny') return 'aktualny';
   return r.state === 'do usunięcia' ? 'do usunięcia' : 'do pobrania';
 }
@@ -119,7 +119,9 @@ export function diskState(r: SkillRow): DiskState {
  * Output: one card per row, sorted by tab and name. CDC's item is found
  * by id (or, from an older client, by kind and name on disk) and fills
  * what the client does not give; a source is offered for release only
- * with the right to release it.
+ * with the right to release it. The "U mnie" switch needs an id and
+ * `off` from the client, and is left out when CDC's item has no `off`
+ * (an older CDC without the routes; the client then says `off: false`).
  */
 export function galleryItems(
   rows: readonly SkillRow[], me: readonly CdcMeItem[], agents: readonly CdcAgent[], sources: readonly ReleasableSource[],
@@ -144,7 +146,9 @@ export function galleryItems(
       disk: diskState(r),
       pending: needsPull(r),
       onDisk: r.installed !== null && !isOff(r),
-      toggle: tab !== 'moje' && r.id !== null && r.off !== null ? { on: !isOff(r), lockedBy: r.requiredBy } : null,
+      toggle: tab !== 'moje' && r.id !== null && r.off !== null && (m === undefined || m.off !== undefined)
+        ? { on: !isOff(r), lockedBy: r.requiredBy }
+        : null,
       skills: r.kind === 'agent' ? (m?.skills ?? []).filter((s) => SKILL_REF.test(s)).map(skillFolder) : [],
       release: source ? { kind: source.kind, scope: source.scope, handle: source.handle } : null,
       status: agent ? { id: agent.id, on: agent.status === 'aktywny', scope: agent.scope, canEdit: agent.canEdit !== false } : null,

@@ -10,9 +10,9 @@ import { readJson, writeJson, type KeyValueStore } from './storage.js';
 import { clip } from './text.js';
 
 /** State of one item on this computer, as the Heartwood client names it. */
-export type SkillState = 'aktualny' | 'do aktualizacji' | 'nowy' | 'do usunięcia';
+export type SkillState = 'aktualny' | 'do aktualizacji' | 'nowy' | 'do usunięcia' | 'wyłączony u mnie';
 
-const STATES: readonly string[] = ['aktualny', 'do aktualizacji', 'nowy', 'do usunięcia'];
+const STATES: readonly string[] = ['aktualny', 'do aktualizacji', 'nowy', 'do usunięcia', 'wyłączony u mnie'];
 const SOURCES: readonly string[] = ['firma', 'MCS', 'prywatny'];
 const ORIGINS: readonly string[] = ['lokalny', 'claude.ai', 'plugin'];
 
@@ -224,7 +224,8 @@ export function isOff(r: Pick<SkillRow, 'off' | 'requiredBy'>): boolean {
  * or `do usunięcia`.
  */
 export function needsPull(r: SkillRow): boolean {
-  return isOff(r) ? r.installed !== null : r.state !== 'aktualny';
+  if (isOff(r) || r.state === 'wyłączony u mnie') return r.installed !== null;
+  return r.state !== 'aktualny';
 }
 
 /**
