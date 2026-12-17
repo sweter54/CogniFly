@@ -19,7 +19,7 @@ Osoba wpisała `/cognifly:naucz-przyjmij $ARGUMENTS`: przyjmuje propozycje o num
    - `OK`: przyjęta; przy regule jej numer i tekst, przy skillu numer wydania (`wydanie`). Po przyjęciu skilla pokaż osobie, co zmieniłeś w źródle, i uruchom `heartwood skille aktualizuj`.
    - `WYDANO_BEZ_PRZYJECIA`: pokaż `komunikat` dosłownie (wydanie jest zrobione, przyjęcie trzeba powtórzyć tą samą komendą).
    - `NIE_WYDANO`, `ZRODLO_BEZ_ZMIAN` i inne: pokaż `komunikat` i `linie`; propozycja czeka dalej.
-4. **Sprzątanie pamięci**, tylko dla wyników `OK` (CDC potwierdziło przyjęcie): w katalogu pamięci tej sesji (w folderze firmy `<folder firmy>/.claude/memory/`) usuń plik tematu o nazwie `propozycja.notatka.plik` i jego linię w `MEMORY.md`.
+4. **Sprzątanie pamięci**, tylko dla wyników `OK` (CDC potwierdziło przyjęcie): w katalogu pamięci tej sesji (w folderze firmy `<folder firmy>/.claude/memory/`) usuń plik tematu o nazwie `propozycja.notatka.file` i jego linię w `MEMORY.md`.
    - Gdy pliku już nie ma, nic nie rób.
    - Nie usuwaj niczego innego: ani notatek innych propozycji, ani notatek wyników innych niż `OK`.
 

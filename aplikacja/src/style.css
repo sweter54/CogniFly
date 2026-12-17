@@ -515,3 +515,5 @@ details.market-extra > summary { padding-top: 10px; cursor: pointer; font-size: 
 .learn-list details { margin-top: 4px; font-size: 12px; }
 .learn-list details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .learn-list code.command { user-select: all; }
+.learn-list .learn-actions { display: flex; gap: 6px; margin-top: 6px; }
+#learn-lines p { margin: 6px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
