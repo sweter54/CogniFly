@@ -34,22 +34,26 @@ let folderSet: () => boolean = () => false;
  *
  * Call: `showStep('code')`.
  * Expects: main.html login markup (`data-pane`, `data-step`).
- * Output: none; the step's first input gets focus. Steps that will not
- * be shown are hidden and the others numbered again (1, 2, 3).
+ * Output: none; the track slides to the step (carousel), the dots mark
+ * progress and the step's first input gets focus. Steps that will not be
+ * shown are left out; steps off screen are inert (no Tab, no screen reader).
  */
 function showStep(step: LoginStep): void {
   const root = byId('screen-login');
   const order = stepsToShow(folderSet());
-  for (const pane of Array.from(root.querySelectorAll<HTMLElement>('[data-pane]'))) pane.hidden = pane.dataset.pane !== step;
+  root.querySelector<HTMLElement>('.login-track')?.style.setProperty('--i', String(Math.max(0, order.indexOf(step))));
+  for (const pane of Array.from(root.querySelectorAll<HTMLElement>('[data-pane]'))) {
+    const at = order.indexOf(pane.dataset.pane as LoginStep);
+    pane.hidden = at < 0;
+    pane.inert = pane.dataset.pane !== step;
+  }
   for (const li of Array.from(root.querySelectorAll<HTMLElement>('[data-step]'))) {
     const at = order.indexOf(li.dataset.step as LoginStep);
     li.hidden = at < 0;
     if (at < 0) continue;
-    li.dataset.label ??= (li.textContent ?? '').replace(/^\d+\.\s*/, '');
-    li.textContent = `${at + 1}. ${li.dataset.label}`;
     li.dataset.state = at < order.indexOf(step) ? 'done' : at === order.indexOf(step) ? 'current' : 'todo';
   }
-  root.querySelector<HTMLElement>(`[data-pane="${step}"] input, [data-pane="${step}"] button`)?.focus();
+  root.querySelector<HTMLElement>(`[data-pane="${step}"] input, [data-pane="${step}"] button`)?.focus({ preventScroll: true });
 }
 
 /**

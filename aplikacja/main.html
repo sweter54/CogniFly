@@ -48,13 +48,8 @@
       </section>
 
       <section id="screen-login" hidden>
-        <img class="logo login-logo" src="/logo.png" alt="" width="56" height="56" />
-        <ol class="steps" aria-label="Postęp logowania">
-          <li data-step="email">1. E-mail</li>
-          <li data-step="code">2. Kod z maila</li>
-          <li data-step="folder">3. Folder pracy</li>
-          <li data-step="done">4. Gotowe</li>
-        </ol>
+        <img class="logo login-logo" src="/logo.png" alt="" width="72" height="72" />
+        <div class="login-carousel"><div class="login-track">
 
         <div data-pane="email">
           <h1>Witaj w CogniFly</h1>
@@ -62,7 +57,7 @@
             Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
           <form id="email-form" novalidate>
             <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
-            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Wyślij kod</button></div>
+            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Dalej</button></div>
           </form>
         </div>
 
@@ -103,6 +98,13 @@
           </ul>
           <div class="actions"><button type="button" data-go="inbox">Przejdź do skrzynki</button></div>
         </div>
+        </div></div>
+        <ol class="dots" aria-label="Kroki logowania">
+          <li data-step="email" aria-label="Krok: e-mail"></li>
+          <li data-step="code" aria-label="Krok: kod z maila"></li>
+          <li data-step="folder" aria-label="Krok: folder pracy"></li>
+          <li data-step="done" aria-label="Krok: gotowe"></li>
+        </ol>
       </section>
 
       <section id="screen-inbox" hidden>
