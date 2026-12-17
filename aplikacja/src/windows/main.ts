@@ -7,7 +7,7 @@ import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
 import { mountLearning } from './screens/learning.js';
-import { mountLogin } from './screens/login.js';
+import { leavesLogin, mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { mountSkills } from './screens/skills.js';
@@ -25,12 +25,15 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'learning', 'set
  *
  * Call: `renderHeader(view)` on every view change.
  * Expects: main.html header markup.
- * Output: none; sidebar and logout show only when logged in; the
+ * Output: none; sidebar, logout and the active company chip show only when logged in; the
  * banner shows why work is stopped (logged in only).
  */
 function renderHeader(view: InboxView): void {
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
+  const chip = byId('company-chip');
+  chip.textContent = view.company;
+  chip.hidden = !view.loggedIn || view.company === '';
   const banner = byId('blocked');
   banner.textContent = view.loggedIn ? (view.blocked ?? '') : '';
   banner.hidden = !view.loggedIn || !view.blocked;
@@ -136,7 +139,7 @@ async function main(): Promise<void> {
    * Output: none.
    */
   function renderCompanies(rows: CompanyRow[]): void {
-    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
+    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma), view.email);
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
     byId<HTMLButtonElement>('company-refresh').disabled = checking;
     byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';
@@ -199,12 +202,15 @@ async function main(): Promise<void> {
    * logout reason is shown on the login screen.
    */
   function apply(next: InboxView): void {
+    const prev = view;
     const loggedOut = view.loggedIn && !next.loggedIn;
     const newReason = next.blocked !== view.blocked;
     const otherCompany = next.company !== view.company;
+    const restored = current === 'login' && leavesLogin(prev.loggedIn, next.loggedIn, next.workFolder !== '', login.step());
     view = next;
     renderHeader(view);
     if (loggedOut) go('login');
+    else if (restored) go('inbox');
     else if (current === 'login' && newReason) showLogoutReason(view);
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);

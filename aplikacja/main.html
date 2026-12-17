@@ -9,6 +9,7 @@
   <body>
     <header class="top">
       <strong class="brand">CogniFly</strong>
+      <button type="button" id="company-chip" class="chip" data-go="settings" title="Aktywna firma — kliknij, aby zmienić" hidden></button>
       <span class="spacer"></span>
       <span id="who" class="muted"></span>
       <button type="button" id="logout" class="link" hidden>Wyloguj</button>
@@ -25,7 +26,7 @@
         <button type="button" class="nav-item" data-section="do_akceptacji" title="Do akceptacji"><span class="icon" aria-hidden="true">✓</span><span class="label">Do akceptacji</span><span class="count"></span></button>
         <button type="button" class="nav-item" data-section="alarmy" title="Alarmy"><span class="icon" aria-hidden="true">⚠</span><span class="label">Alarmy</span><span class="count"></span></button>
         <button type="button" class="nav-item" data-section="zakonczone" title="Zakończone"><span class="icon" aria-hidden="true">✔</span><span class="label">Zakończone</span><span class="count"></span></button>
-        <button type="button" class="nav-item" data-section="wszystkie" title="Wszystkie"><span class="icon" aria-hidden="true">≡</span><span class="label">Wszystkie</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="wszystkie" title="Aktywne: wszystkie niezakończone zadania"><span class="icon" aria-hidden="true">≡</span><span class="label">Aktywne</span><span class="count"></span></button>
         <hr />
         <button type="button" class="nav-item" data-go="files" title="Pliki"><span class="icon" aria-hidden="true">▤</span><span class="label">Pliki</span></button>
         <button type="button" class="nav-item" data-go="skills" title="Skille i agenci"><span class="icon" aria-hidden="true">◈</span><span class="label">Skille i agenci</span></button>
@@ -141,6 +142,7 @@
           <li class="task">
             <span class="badge"></span>
             <p class="desc"></p>
+            <p class="meta"></p>
             <ul class="flags"></ul>
             <ul class="action-list"></ul>
             <p class="description"></p>
@@ -165,7 +167,6 @@
               </div>
             </section>
             <p class="saved"></p>
-            <p class="meta"></p>
           </li>
         </template>
       </section>
@@ -323,7 +324,7 @@
         <div class="bar section-bar"><h2>Konto</h2><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
         <dl class="facts">
           <dt>E-mail</dt><dd id="account-email"></dd>
-          <dt>Identyfikator</dt><dd id="account-id"></dd>
+          <dt id="account-id-label">Identyfikator</dt><dd id="account-id"></dd>
         </dl>
         <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <p class="hint">Wybrać można firmę gotową: z aktywną licencją i zadaniami już w CDC. Pozostałe są przygaszone, z powodem.</p>

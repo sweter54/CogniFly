@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { homeShort } from '../src/windows/ui.js';
+import { spaceName } from '../src/windows/screens/sync-spaces.js';
 import { clip, plural, shortName, shortPath } from '../src/logic/text.js';
 
 describe('plural', () => {
@@ -96,5 +98,18 @@ describe('shortName', () => {
   it('a_tiny_limit_still_gives_something_short', () => {
     expect(Array.from(shortName('abcdefghij.txt', 3)).length).toBeLessThanOrEqual(3);
     expect(shortName('abc', 0)).toBe('…');
+  });
+});
+
+describe('homeShort and spaceName', () => {
+  it('replaces the home folder with ~', () => {
+    expect(homeShort('/Users/ola/Heartwood/pilot')).toBe('~/Heartwood/pilot');
+    expect(homeShort('/Users/ola')).toBe('~');
+    expect(homeShort('/opt/x')).toBe('/opt/x');
+  });
+
+  it('names spaces without the technical prefix', () => {
+    expect(spaceName('user:333418b2-e0d1')).toBe('osobista');
+    expect(spaceName('ws:ksiegowosc')).toBe('ksiegowosc');
   });
 });

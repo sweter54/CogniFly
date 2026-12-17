@@ -24,11 +24,14 @@ export interface SettingsScreen {
  *
  * Call: `renderAccount(account)`.
  * Expects: settings markup (`#account-email`, `#account-id`).
- * Output: none; e-mail and id via `textContent`.
+ * Output: none; e-mail and id via `textContent` (the id row is hidden when it equals the e-mail).
  */
 function renderAccount(account: Account): void {
   byId('account-email').textContent = account.email ?? '—';
+  const same = account.osoba === null || account.osoba === account.email; // the id adds nothing when it is the e-mail
   byId('account-id').textContent = account.osoba ?? '…';
+  byId('account-id').hidden = same;
+  byId('account-id-label').hidden = same;
 }
 
 /** Text of a company's server line when it has none the app trusts. */

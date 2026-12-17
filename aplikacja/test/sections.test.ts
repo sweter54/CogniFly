@@ -89,7 +89,7 @@ describe('sectionFor', () => {
 describe('titles', () => {
   it('every_section_has_a_polish_title', () => {
     expect(SECTION_TITLES).toEqual({
-      moje: 'Moje', nowe: 'Nowe', do_akceptacji: 'Do akceptacji', alarmy: 'Alarmy', wszystkie: 'Wszystkie', zakonczone: 'Zakończone',
+      moje: 'Moje', nowe: 'Nowe', do_akceptacji: 'Do akceptacji', alarmy: 'Alarmy', wszystkie: 'Aktywne', zakonczone: 'Zakończone',
     });
   });
 });
