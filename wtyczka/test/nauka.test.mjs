@@ -99,7 +99,9 @@ describe('firma z folderu sesji (klient Heartwood)', () => {
     trasy[`GET ${ORG}/work-rule-proposals?status=nowa`] = () => ({ status: 200, body: [proposal()] });
     const r = await cli(['nauka', 'lista']);
     expect(r.json).toEqual({
-      stan: 'OK', firma: 'pilot', reguly: me(),
+      stan: 'OK', firma: 'pilot',
+      // the shared client keeps the fields the plugin and the app use
+      reguly: { firma: [], osoba: [{ id: 7, scope: 'osoba', n: 1, versions: 1, text: rule().text, updatedAt: 'x' }], limits: { workRulesPerPerson: 10 } },
       propozycje: [{ id: 8, poziom: 'osoba', tekst: proposal().text, stan: 'nowa', notatka: proposal().sourceNote }],
     });
     expect(hwLog()[0]).toEqual({ args: ['status', '--json'], cwd: expect.stringContaining('firma') });
