@@ -166,22 +166,24 @@ button.note-text .note-title { text-decoration: underline; text-decoration-color
 #divider-list { grid-column: 2; }
 .divider:hover, .divider:focus-visible, .divider[data-dragging="true"] { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; outline: none; }
 @media (max-width: 899px) {
-  :root { --side: 56px; --list-min: 220px; }
+  :root { --list-min: 220px; }
   main { padding: 12px; }
   .panes { grid-template-columns: minmax(var(--list-min), var(--list)) auto minmax(var(--detail-min), 1fr); }
   .divider { display: none; }
-  #sidebar { border-right: 1px solid var(--line); }
   #list-pane { border-right: 1px solid var(--line); }
-  #menu-toggle { display: flex; }
-  #sidebar[data-open="true"] { position: absolute; top: 0; bottom: 0; left: 0; width: 230px; z-index: 20; background: Canvas; box-shadow: 4px 0 16px rgb(0 0 0 / .35); }
-  #sidebar[data-open="true"] .nav-item { flex-direction: row; text-align: left; gap: 8px; padding: 6px 8px; }
-  #sidebar[data-open="true"] .label { display: block; }
-  #sidebar[data-open="true"] .count { text-align: right; font-size: .85rem; }
-  #sidebar { padding: 10px 4px; }
-  .nav-item { flex-direction: column; gap: 0; padding: 6px 2px; text-align: center; }
-  .nav-item .label { display: none; }
-  .nav-item .count { text-align: center; font-size: .75rem; }
 }
+/* Icon sidebar: `layout-controls.ts` sets data-compact on #app below COMPACT_SIDE_BELOW px (1100), so the panes get the room, not the labels. */
+#app[data-compact="true"] { --side: 56px; }
+#app[data-compact="true"] #divider-side { display: none; }
+#app[data-compact="true"] #menu-toggle { display: flex; }
+#app[data-compact="true"] #sidebar { border-right: 1px solid var(--line); padding: 10px 4px; }
+#app[data-compact="true"] .nav-item { flex-direction: column; gap: 0; padding: 6px 2px; text-align: center; }
+#app[data-compact="true"] .nav-item .label { display: none; }
+#app[data-compact="true"] .nav-item .count { text-align: center; font-size: .75rem; }
+#app[data-compact="true"] #sidebar[data-open="true"] { position: absolute; top: 0; bottom: 0; left: 0; width: 230px; z-index: 20; background: Canvas; box-shadow: 4px 0 16px rgb(0 0 0 / .35); }
+#app[data-compact="true"] #sidebar[data-open="true"] .nav-item { flex-direction: row; text-align: left; gap: 8px; padding: 6px 8px; }
+#app[data-compact="true"] #sidebar[data-open="true"] .label { display: block; }
+#app[data-compact="true"] #sidebar[data-open="true"] .count { text-align: right; font-size: .85rem; }
 @media (max-width: 639px) {
   main { padding: 12px; }
   .panes { grid-template-columns: minmax(0, 1fr); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHROME, clampPanes, DEFAULT_PANES, DETAIL_MIN, layoutMode, LIST_MIN, parseLayout, serializeLayout, SIDE_RANGE } from '../src/logic/layout.js';
+import { CHROME, clampPanes, DEFAULT_PANES, DETAIL_MIN, layoutMode, LIST_MIN, parseLayout, serializeLayout, SIDE_RANGE, sideCompact } from '../src/logic/layout.js';
 
 describe('layoutMode', () => {
   it('switches_at_900_and_640', () => {
@@ -61,5 +61,20 @@ describe('parseLayout', () => {
   it('round_trips_a_valid_layout', () => {
     expect(parseLayout(serializeLayout({ side: 230, list: 300 }))).toEqual({ side: 230, list: 300 });
     expect(serializeLayout({ side: 230, list: 300 })).toBe('{"side":230,"list":300}');
+  });
+});
+
+describe('sideCompact', () => {
+  it('uses the icon sidebar below 1100 px, including the default 900 px window', () => {
+    expect(sideCompact(900)).toBe(true);
+    expect(sideCompact(1099)).toBe(true);
+    expect(sideCompact(1100)).toBe(false);
+    expect(sideCompact(1440)).toBe(false);
+  });
+
+  it('treats a broken width as small (icons, never an overflowing sidebar)', () => {
+    expect(sideCompact(Number.NaN)).toBe(true);
+    expect(sideCompact(0)).toBe(true);
+    expect(sideCompact(-5)).toBe(true);
   });
 });
