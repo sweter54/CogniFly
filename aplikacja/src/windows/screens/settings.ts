@@ -3,7 +3,8 @@
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
-import { button, byId, confirmUnsent, el, messageFor, pathEl, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import { byId, confirmUnsent, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import type { FolderControls } from './company-list.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -55,45 +56,29 @@ async function saveFilesFolder(call: Call, company: string, path: string | null,
 }
 
 /**
- * Renders the files of every company: its server and its folder.
+ * Builds the folder controls of the company list.
  *
- * Call: `renderFiles(account.files, call, reload)`.
- * Expects: settings markup (`#files-companies`); `reload` draws the screen
- * again after a change.
- * Output: one row per company with the server host, the local folder (full
- * path in the tooltip), "Zmień folder…" and, for a chosen folder, "Domyślny";
- * all text via `textContent`.
+ * Call: `folderControls(account.files, call, reload)`.
+ * Expects: the rows of `account.get`; `reload` draws the screen again after a change.
+ * Output: the folders by company with "change" (OS picker, saved at once) and
+ * "reset" (back to the default folder); outcomes go to the status line.
  */
-function renderFiles(rows: Account['files'], call: Call, reload: () => Promise<void>): void {
-  const list = byId('files-companies');
-  list.replaceChildren(...rows.map((r) => {
-    const li = el('li', '');
-    li.append(el('strong', r.firma, 'company-name'));
-    const server = el('span', '', 'files-line');
-    if (r.server) server.append('Serwer: ', el('code', r.server));
-    server.hidden = r.server === null;
-    const folder = el('span', '', 'files-line');
-    folder.append('Folder: ', pathEl('code', r.folder));
-    if (r.custom) folder.append(el('span', ' · wybrany przez Ciebie', 'muted'));
-    const actions = el('span', '', 'files-row-actions');
-    const change = button('Zmień folder…', 'secondary');
-    change.addEventListener('click', () => void (async () => {
-      try {
-        const path = await pickFolder(call, r.custom ? r.folder : '');
-        if (path !== null) await saveFilesFolder(call, r.firma, path, reload);
-      } catch (e) {
-        setStatus(messageFor(e), 'error');
-      }
-    })());
-    actions.append(change);
-    if (r.custom) {
-      const reset = button('Domyślny', 'secondary');
-      reset.addEventListener('click', () => void saveFilesFolder(call, r.firma, null, reload));
-      actions.append(reset);
-    }
-    li.append(server, folder, actions);
-    return li;
-  }));
+function folderControls(rows: Account['files'], call: Call, reload: () => Promise<void>): FolderControls {
+  const byFirma = new Map(rows.map((r) => [r.firma, r]));
+  return {
+    rows: new Map(rows.map((r) => [r.firma, { folder: r.folder, custom: r.custom, exists: r.exists }])),
+    change(firma) {
+      void (async () => {
+        try {
+          const path = await pickFolder(call, byFirma.get(firma)?.custom ? byFirma.get(firma)!.folder : '');
+          if (path !== null) await saveFilesFolder(call, firma, path, reload);
+        } catch (e) {
+          setStatus(messageFor(e), 'error');
+        }
+      })();
+    },
+    reset: (firma) => void saveFilesFolder(call, firma, null, reload),
+  };
 }
 
 /**
@@ -121,21 +106,22 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
 /**
  * Wires the settings screen.
  *
- * Call: `mountSettings(call, changeAccount)` once; `changeAccount` opens
+ * Call: `mountSettings(call, changeAccount, showFolders)` once; `changeAccount` opens
  * the login for another account (the current one stays until the new
  * login is confirmed). The screen has no "done" button: every change is
  * saved at once and the sidebar leads away.
+ * `showFolders` receives the folders of the companies, which the company list draws.
  * Expects: main.html settings markup.
  * Output: a handle to load the data and show the folder.
  */
-export function mountSettings(call: Call, changeAccount: () => void): SettingsScreen {
+export function mountSettings(call: Call, changeAccount: () => void, showFolders: (folders: FolderControls) => void): SettingsScreen {
   const folder = byId('work-folder');
   const spaces = mountSyncSpaces(call);
   const screen: SettingsScreen = {
     async load() {
       const account = await call('account.get', {});
       renderAccount(account);
-      renderFiles(account.files, call, () => screen.load());
+      showFolders(folderControls(account.files, call, () => screen.load()));
     },
     showFolder(path) {
       setPath(folder, path);

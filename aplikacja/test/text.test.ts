@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { homeShort } from '../src/windows/ui.js';
-import { spaceName } from '../src/windows/screens/sync-spaces.js';
+import { spaceFolderName, spaceName } from '../src/windows/screens/sync-spaces.js';
 import { clip, plural, shortName, shortPath } from '../src/logic/text.js';
 
 describe('plural', () => {
@@ -111,5 +111,10 @@ describe('homeShort and spaceName', () => {
   it('names spaces without the technical prefix', () => {
     expect(spaceName('user:333418b2-e0d1')).toBe('osobista');
     expect(spaceName('ws:ksiegowosc')).toBe('ksiegowosc');
+  });
+
+  it('takes the last part of a space folder', () => {
+    expect(spaceFolderName('/Users/ola/pilot/Prywatne')).toBe('Prywatne');
+    expect(spaceFolderName('/Users/ola/pilot/ksiegowosc/')).toBe('ksiegowosc');
   });
 });

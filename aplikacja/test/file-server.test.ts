@@ -45,8 +45,8 @@ describe('fileRows', () => {
 
   it('lists_every_company_with_its_server_host_and_its_own_local_folder_sorted_by_name', () => {
     expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1', {})).toEqual([
-      { firma: 'alfa', server: null, folder: '~/Heartwood/alfa', custom: false },
-      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/zeta', custom: false },
+      { firma: 'alfa', server: null, folder: '~/Heartwood/alfa', custom: false, exists: true },
+      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/zeta', custom: false, exists: true },
     ]);
   });
 

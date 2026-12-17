@@ -36,15 +36,16 @@ export function displayOrder(tasks: readonly Task[]): Task[] {
 /**
  * Secondary line of a task: who works on it, who accepts it, progress.
  *
- * Call: `taskMeta(task, nameOf)`.
- * Expects: a task; `nameOf` turns a `sub` into a person's name.
+ * Call: `taskMeta(task, nameOf, mySub)`.
+ * Expects: a task; `nameOf` turns a `sub` into a person's name; `mySub` is the
+ * signed-in person (their own tasks say "Ty", not their e-mail again).
  * Output: Polish parts joined by ` · ` (progress is the owner's text:
  * one line); `''` when none applies.
  */
-export function taskMeta(task: Task, nameOf: (sub: string) => string = (s) => s): string {
+export function taskMeta(task: Task, nameOf: (sub: string) => string = (s) => s, mySub: string | null = null): string {
   const parts: string[] = [];
   if (task.processingBy) parts.push(`pracuje: ${oneLine(task.processingBy.label)}`);
-  else if (task.ownerSub) parts.push(`osoba: ${nameOf(task.ownerSub)}`);
+  else if (task.ownerSub) parts.push(`osoba: ${task.ownerSub === mySub ? 'Ty' : nameOf(task.ownerSub)}`);
   if (task.state === 'do_akceptacji' && task.acceptorSub) parts.push(`akceptuje: ${nameOf(task.acceptorSub)}`);
   if (task.progress) parts.push(`postęp: ${oneLine(task.progress)}`);
   return parts.join(' · ');

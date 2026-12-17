@@ -670,7 +670,7 @@ describe('Controller', () => {
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
       email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC, rola: 'member' }],
-      files: [{ firma: 'acme', server: null, folder: '~/Heartwood/acme', custom: false }],
+      files: [{ firma: 'acme', server: null, folder: ROOT, custom: false, exists: true }],
     });
   });
 
@@ -679,9 +679,30 @@ describe('Controller', () => {
     state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'acme', osoba: 'mr', tryb: 'cdc' }];
     await c.start();
     expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([
-      { firma: 'acme', server: null, folder: '~/Heartwood/acme', custom: false },
-      { firma: 'pilot', server: null, folder: '~/Heartwood/pilot', custom: false },
+      { firma: 'acme', server: null, folder: ROOT, custom: false, exists: true },
+      { firma: 'pilot', server: null, folder: ROOT, custom: false, exists: true },
     ]);
+  });
+
+  it('account.get takes each company\'s folder from the daemon and says when a company has none', async () => {
+    const { c, ports, state } = setup({ tasks: [], workFolder: '/Users/m/Praca' });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }, { firma: 'bearly', osoba: 'mr', tryb: 'cdc' }];
+    await c.start();
+    vi.mocked(ports.heartwood.info).mockImplementation(async (company: string, folder: string) => (
+      company === 'bearly'
+        ? { state: 'no_folder' as const, root: '/Users/m/Heartwood/bearly', custom: false, company }
+        : { state: 'running' as const, root: '/Users/m/pilotDawid', custom: folder !== '', company }
+    ));
+    expect((await c.handlers()['account.get']!({}) as { files: { firma: string; folder: string; exists: boolean }[] }).files.map((r) => [r.firma, r.folder, r.exists]))
+      .toEqual([['bearly', '/Users/m/Heartwood/bearly', false], ['pilot', '/Users/m/pilotDawid', true]]);
+  });
+
+  it('account.get keeps the guessed folder when the daemon lookup fails', async () => {
+    const { c, ports, state } = setup({ tasks: [], workFolder: '/Users/m/Praca' });
+    state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }];
+    await c.start();
+    vi.mocked(ports.heartwood.info).mockRejectedValue(new Error('NOT_RUNNING'));
+    expect((await c.handlers()['account.get']!({}) as { files: unknown }).files).toEqual([{ firma: 'pilot', server: null, folder: '~/Heartwood/pilot', custom: false, exists: true }]);
   });
 
   describe('a fresh install knows no company', () => {
@@ -940,7 +961,7 @@ describe('Controller', () => {
       expect(c.current().files.info).toMatchObject({ root: '/Volumes/Dane/pilot', custom: true });
       const account = await c.handlers()['account.get']!({}) as { files: { firma: string; folder: string; custom: boolean }[] };
       expect(account.files.map((r) => [r.firma, r.folder, r.custom])).toEqual([
-        ['acme', '~/Heartwood/acme', false], ['pilot', '/Volumes/Dane/pilot', true],
+        ['acme', ROOT, false], ['pilot', '/Volumes/Dane/pilot', true],
       ]);
     });
 

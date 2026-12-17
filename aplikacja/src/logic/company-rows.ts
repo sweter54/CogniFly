@@ -34,7 +34,7 @@ export const NONE_READY_TEXT = 'Żadna firma nie jest gotowa.';
 
 /** Why a company whose tasks are not in CDC yet cannot be used. */
 const MODE_REASONS: Record<string, string> = {
-  stare: 'zadania tej firmy jeszcze nie przeszły do CDC',
+  stare: 'zadania tej firmy jeszcze nie działają w CogniFly',
   przerwa: 'przełączanie zadań w toku',
 };
 

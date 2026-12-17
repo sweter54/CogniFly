@@ -21,7 +21,7 @@ describe('companyRows', () => {
     );
     const reason = (f: string): string => rows.find((r) => r.firma === f)!.reason;
     expect(reason('a')).toBe('firma nie ma licencji na CogniFly.');
-    expect(reason('b')).toBe('zadania tej firmy jeszcze nie przeszły do CDC');
+    expect(reason('b')).toBe('zadania tej firmy jeszcze nie działają w CogniFly');
     expect(reason('c')).toBe('przełączanie zadań w toku');
     expect(reason('d')).toBe('');
   });
