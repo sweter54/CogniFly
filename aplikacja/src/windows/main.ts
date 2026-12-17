@@ -16,7 +16,7 @@ import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type C
 import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
-import { byId, confirmUnsent, connect, messageFor, setStatus } from './ui.js';
+import { byId, confirmUnsent, connect, markCurrent, messageFor, setStatus } from './ui.js';
 
 const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'learning', 'settings'];
 
@@ -75,10 +75,10 @@ function showOnly(screen: Screen): void {
   document.body.dataset.screen = screen; // the login screen has no sidebar, even for a logged-in person ("Zmień konto")
   for (const s of SCREENS) byId(`screen-${s}`).hidden = s !== screen;
   for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-go]'))) {
-    item.dataset.active = String(item.dataset.go === screen);
+    markCurrent(item, item.dataset.go === screen);
   }
   if (screen !== 'inbox') {
-    for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) item.dataset.active = 'false';
+    for (const item of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) markCurrent(item, false);
   }
   setStatus('');
 }
