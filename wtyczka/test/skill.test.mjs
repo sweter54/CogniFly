@@ -198,13 +198,15 @@ describe('komendy nauki z poprawek', () => {
   it('sprzątanie notatki tylko po potwierdzeniu z CDC; podsumowanie niczego nie usuwa i czeka na osobę', () => {
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
       const cmd = read('commands', `${name}.md`);
-      expect(cmd, name).toMatch(/tylko dla wyników `OK`/);
-      expect(cmd, name).toContain('propozycja.notatka.plik');
-      expect(cmd, name).toContain('MEMORY.md');
+      expect(cmd, name).toMatch(/Notatki pamięci sprząta samo CLI/);
+      expect(cmd, name).toContain('`pamiec`');
+      expect(cmd, name).toMatch(/Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci/);
+      expect(cmd, name).not.toContain('propozycja.notatka.plik');
     }
     const sum = read('commands', 'naucz-podsumuj.md');
     expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
     expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
+    expect(sum).toMatch(/nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę/);
     expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
   });
 

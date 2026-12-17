@@ -21,9 +21,7 @@ Gdy zamiast numerów są litery (A, B…) pozycji szkicu z `/cognifly:naucz-pods
    - `OK`: przyjęta; przy regule jej numer i tekst, przy skillu numer wydania (`wydanie`). Po przyjęciu skilla pokaż osobie, co zmieniłeś w źródle, i uruchom `heartwood skille aktualizuj`.
    - `WYDANO_BEZ_PRZYJECIA`: pokaż `komunikat` dosłownie (wydanie jest zrobione, przyjęcie trzeba powtórzyć tą samą komendą).
    - `NIE_WYDANO`, `ZRODLO_BEZ_ZMIAN` i inne: pokaż `komunikat` i `linie`; propozycja czeka dalej.
-4. **Sprzątanie pamięci**, tylko dla wyników `OK` (CDC potwierdziło przyjęcie): w katalogu pamięci tej sesji (w folderze firmy `<folder firmy>/.claude/memory/`) usuń plik tematu o nazwie `propozycja.notatka.plik` i jego linię w `MEMORY.md`.
-   - Gdy pliku już nie ma, nic nie rób.
-   - Nie usuwaj niczego innego: ani notatek innych propozycji, ani notatek wyników innych niż `OK`.
+4. **Notatki pamięci sprząta samo CLI**, tylko po decyzji potwierdzonej przez CDC: przy wyniku `OK` pole `pamiec` mówi, którą notatkę usunęło (`plik`, `usunieto`, `linia` w `MEMORY.md`); powiedz to osobie jednym zdaniem. Przy `pamiec.blad` powiedz, że decyzja jest zapisana w CDC, a notatki nie udało się usunąć. Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci, także gdy wcześniej w rozmowie była o tym mowa.
 
 Gdy `stan` całego polecenia to `HEARTWOOD_NIEDOSTEPNY`, `BLAD_SIECI` albo `CDC_NIEDOSTEPNE`, nic nie zmieniono: pokaż `komunikat` i poproś osobę, żeby wpisała komendę jeszcze raz (jedna wpisana komenda pozwala na jedno wywołanie).
 

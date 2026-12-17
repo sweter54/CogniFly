@@ -200,6 +200,29 @@ describe('przyjmij i odrzuc', () => {
     expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 8, stan: 'OK', propozycja: { stan: 'odrzucona', notatka: { file: 'nazewnictwo-plikow-faktur.md' } } }] });
   });
 
+  it('CLI usuwa notatkę i jej linię w MEMORY.md tylko po decyzji potwierdzonej przez CDC; reszty nie rusza', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    const index = '# Pamięć\n- [Faktury](nazewnictwo-plikow-faktur.md) — nazwy\n- [Pisma](pisma.md) — zwroty\n- [Inne](inne.md) — x\n';
+    writeFileSync(join(mem, 'MEMORY.md'), index);
+    for (const f of ['nazewnictwo-plikow-faktur.md', 'pisma.md', 'inne.md']) writeFileSync(join(mem, f), 'treść');
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [proposal(), proposal({ id: 9, sourceNote: { file: 'pisma.md', text: 't' } }), proposal({ id: 10, sourceNote: { file: '../MEMORY.md', text: 't' }, status: 'odrzucona' })] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/reject`] = () => ({ status: 200, body: proposal({ status: 'odrzucona' }) });
+    trasy[`POST ${ORG}/work-rule-proposals/9/reject`] = () => ({ status: 503, body: { code: 'UNAVAILABLE' } });
+    const r = await cli(['nauka', 'odrzuc', '8', '9', '10']);
+    const [a, b, c] = r.json.wyniki;
+    expect(a.pamiec).toEqual({ plik: 'nazewnictwo-plikow-faktur.md', usunieto: true, linia: true });
+    expect(b.stan).not.toBe('OK');
+    expect(b.pamiec).toBeUndefined();
+    expect(c).toMatchObject({ stan: 'OK', juz: true, pamiec: { plik: '../MEMORY.md', blad: 'ZLA_NAZWA' } });
+    expect(existsSync(join(mem, 'nazewnictwo-plikow-faktur.md'))).toBe(false);
+    expect(existsSync(join(mem, 'pisma.md'))).toBe(true);
+    expect(readFileSync(join(mem, 'MEMORY.md'), 'utf8')).toBe('# Pamięć\n- [Pisma](pisma.md) — zwroty\n- [Inne](inne.md) — x\n');
+    // repeating the decision: the note is gone already, nothing else changes
+    const again = await cli(['nauka', 'odrzuc', '8']);
+    expect(again.json.wyniki[0].pamiec).toEqual({ plik: 'nazewnictwo-plikow-faktur.md', usunieto: false, linia: false });
+  });
+
   it('złe numery: ZLE_PARAMETRY bez sieci', async () => {
     for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['nieznane']]) {
       expect((await cli(['nauka', ...a])).json.stan, a.join(' ')).toBe('ZLE_PARAMETRY');

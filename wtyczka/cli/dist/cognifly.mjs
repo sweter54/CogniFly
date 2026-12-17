@@ -2,7 +2,7 @@
 // Generated from cli/cognifly.mjs by `npm run build -w wtyczka`. Do not edit.
 
 // cli/lib/api.mjs
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // cli/lib/sesja.mjs
@@ -1305,6 +1305,57 @@ async function release(files, { handle, kind, note }, env) {
 }
 
 // cli/lib/nauka.mjs
+import { join as join6 } from "node:path";
+
+// cli/lib/pamiec.mjs
+import { lstatSync as lstatSync3, readFileSync as readFileSync2, renameSync as renameSync3, rmSync, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join5 } from "node:path";
+var MAX_NAME = 200;
+var INDEX = "MEMORY.md";
+function validFile(name) {
+  return typeof name === "string" && name !== "" && [...name].length <= MAX_NAME && name !== "." && name !== ".." && name !== INDEX && !/[/\\\u0000-\u001f\u007f]/.test(name);
+}
+function withoutLine(index, file) {
+  const link = `](${file})`;
+  const lines = index.split(/(?<=\n)/);
+  const kept = lines.filter((l) => !l.includes(link));
+  return { text: kept.join(""), removed: kept.length !== lines.length };
+}
+function isFile(path) {
+  try {
+    return lstatSync3(path).isFile();
+  } catch {
+    return false;
+  }
+}
+function forgetNote(dir, file) {
+  if (!validFile(file)) return { plik: String(file ?? ""), blad: "ZLA_NAZWA" };
+  try {
+    const path = join5(dir, file);
+    const usunieto = isFile(path);
+    if (usunieto) unlinkSync3(path);
+    const index = join5(dir, INDEX);
+    let linia = false;
+    if (isFile(index)) {
+      const { text, removed } = withoutLine(readFileSync2(index, "utf8"), file);
+      if (removed) {
+        const tmp = join5(dir, `.${INDEX}.cognifly-${process.pid}`);
+        try {
+          writeFileSync3(tmp, text);
+          renameSync3(tmp, index);
+        } finally {
+          rmSync(tmp, { force: true });
+        }
+      }
+      linia = removed;
+    }
+    return { plik: file, usunieto, linia };
+  } catch {
+    return { plik: file, blad: "ZAPIS" };
+  }
+}
+
+// cli/lib/nauka.mjs
 var SUBCOMMANDS = ["zasady", "lista", "zaproponuj", "przyjmij", "odrzuc", "usun", "cofnij"];
 var LEVELS = ["osoba", "skill", "firma"];
 var STATUSES = ["nowa", "przyjeta", "odrzucona"];
@@ -1420,6 +1471,10 @@ function view(p) {
     ...p.releaseN ? { wydanie: p.releaseN } : {}
   };
 }
+function withMemoryCleaned(w, files) {
+  const file = w?.stan === "OK" ? w.propozycja?.notatka?.file : void 0;
+  return file === void 0 ? w : { ...w, pamiec: forgetNote(join6(files, ".claude", "memory"), file) };
+}
 var overall = (results) => results.every((r) => r.stan === "OK") ? "OK" : "NIE_WSZYSTKO";
 async function acceptSkill(client, p, files, env) {
   const items = await client.meItems();
@@ -1516,7 +1571,7 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
           wyniki.push({ id, ...refusal(e) });
         }
       }
-      return { stan: overall(wyniki), firma, wyniki };
+      return { stan: overall(wyniki), firma, wyniki: wyniki.map((w) => withMemoryCleaned(w, folder.files)) };
     }
     case "usun":
       await call(() => client.deleteWorkRule(a.id));
@@ -1542,7 +1597,7 @@ var DOMYSLNA_KONF = fileURLToPath(new URL("../../konfiguracja.json", import.meta
 function wczytajKonfiguracje(env = process.env) {
   let k = {};
   try {
-    k = JSON.parse(readFileSync2(env.COGNIFLY_KONFIGURACJA || DOMYSLNA_KONF, "utf8"));
+    k = JSON.parse(readFileSync3(env.COGNIFLY_KONFIGURACJA || DOMYSLNA_KONF, "utf8"));
   } catch {
   }
   const pole = (v) => typeof v === "string" ? v.trim() : "";

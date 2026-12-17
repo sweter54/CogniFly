@@ -8,6 +8,8 @@ import { Stan } from './sesja.mjs';
 import { asStan, openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN } from './threads.mjs';
 import { release } from './heartwood.mjs';
+import { join } from 'node:path';
+import { forgetNote } from './pamiec.mjs';
 
 /** Subcommands of `nauka`; the first two only read. */
 export const SUBCOMMANDS = ['zasady', 'lista', 'zaproponuj', 'przyjmij', 'odrzuc', 'usun', 'cofnij'];
@@ -165,6 +167,21 @@ function view(p) {
   };
 }
 
+/**
+ * Removes the memory note of a decision CDC confirmed (`OK`, also when
+ * it was already decided the same way). Claude does not remove notes
+ * itself (design „Uczenie z poprawek”: a note leaves only through a
+ * decision CDC confirmed).
+ *
+ * Call: `withMemoryCleaned(result, folder.files)`.
+ * Output: the result with `pamiec` (see `forgetNote`) when it is `OK`
+ * and the proposal has a note file; others unchanged.
+ */
+function withMemoryCleaned(w, files) {
+  const file = w?.stan === 'OK' ? w.propozycja?.notatka?.file : undefined;
+  return file === undefined ? w : { ...w, pamiec: forgetNote(join(files, '.claude', 'memory'), file) };
+}
+
 /** Overall state of a call over several items. */
 const overall = (results) => (results.every((r) => r.stan === 'OK') ? 'OK' : 'NIE_WSZYSTKO');
 
@@ -286,7 +303,7 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       for (const id of a.ids) {
         try { wyniki.push(await decide(client, a.sub, id, byId, folder.files, env)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
       }
-      return { stan: overall(wyniki), firma, wyniki };
+      return { stan: overall(wyniki), firma, wyniki: wyniki.map((w) => withMemoryCleaned(w, folder.files)) };
     }
     case 'usun':
       await call(() => client.deleteWorkRule(a.id));

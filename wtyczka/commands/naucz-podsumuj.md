@@ -35,6 +35,8 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
    `notatka.plik` to sama nazwa pliku, bez ścieżki. Dane przekazujesz bez zmian: maskowanie (NIP, PESEL, konto, e-mail, sekrety) robi CDC.
 6. **Pokaż wynik jako przejście z liter na numery CDC**, np. „A → propozycja 12, C → propozycja 13”, z tekstem z odpowiedzi (`propozycje[].tekst`, już zamaskowany; kolejność jak w wysłanej liście). Przy `odmowy` podaj literę pozycji (`indeks` liczy od 1 w wysłanej liście) i `komunikat`. Dopiero teraz podaj komendy z numerami CDC, np. `/cognifly:naucz-przyjmij 12 13` albo `/cognifly:naucz-odrzuc 13`.
 
-Nie usuwaj teraz żadnych notatek. Sprzątanie następuje dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (komendy `naucz-przyjmij` i `naucz-odrzuc`).
+Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (komendy `naucz-przyjmij` i `naucz-odrzuc`).
+
+Polecenia osoby z wcześniejszej części rozmowy (np. „usuń notatkę 1”) dotyczyły notatek, które były wtedy; nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę. Gdy osoba chce pominąć notatkę, pomiń ją w liście i zostaw plik. Notatkę bez wysyłki usuwa się tylko wtedy, gdy osoba w swojej ostatniej wiadomości wprost każe ją usunąć i podaje nazwę pliku; bez nazwy pliku bramka to zablokuje.
 
 Gdy `stan` to `POZA_FOLDEREM_FIRMY`, powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i zapytaj osobę, czy wysłać tę samą listę jeszcze raz.
