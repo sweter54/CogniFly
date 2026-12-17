@@ -324,7 +324,7 @@ export class Controller {
       'learning.decide': (p) => this.guarded(() => decide(this.learningDeps(), decisionParam(p), numberParam(p, 'id'))),
       'learning.deleteRule': (p) => this.guarded(() => deleteRule(this.learningDeps(), numberParam(p, 'id'))),
       'learning.undoRule': (p) => this.guarded(() => undoRuleVersion(this.learningDeps(), numberParam(p, 'id'), field(p, 'n') === undefined ? undefined : numberParam(p, 'n'))),
-      'learning.undoItem': (p) => this.guarded(() => undoItemRelease(this.learningDeps(), itemKindParam(p), handleParam(p))),
+      'learning.undoItem': (p) => this.guarded(() => undoItemRelease(this.learningDeps(), itemKindParam(p), handleParam(p), field(p, 'n') === undefined ? undefined : numberParam(p, 'n'))),
       'learning.review': () => this.guarded(() => this.openInCompanyFolder(learnLink)),
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],

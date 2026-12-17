@@ -137,8 +137,8 @@ export interface Methods {
   'learning.deleteRule': { params: { id: number }; result: ActionResult };
   /** "Cofnij" a rule to its previous version, or pin version `n` (as `/cognifly:naucz-cofnij regula <id> [n]`). */
   'learning.undoRule': { params: { id: number; n?: number }; result: ActionResult };
-  /** "Cofnij" a private skill or agent to its previous release, then download it (as `/cognifly:naucz-cofnij skill`). */
-  'learning.undoItem': { params: { kind: 'skill' | 'agent'; handle: string }; result: ActionResult };
+  /** "Cofnij" a private skill or agent to its previous release, or pin release `n` ("Przywróć wydanie"), then download it (as `/cognifly:naucz-cofnij skill <name> [n]`). */
+  'learning.undoItem': { params: { kind: 'skill' | 'agent'; handle: string; n?: number }; result: ActionResult };
   /** "Przejrzyj w Claude": a new session in the company folder with `/cognifly:naucz` typed in. */
   'learning.review': { params: Record<string, never>; result: { ok: true } };
   /** "Zainstaluj dla firmy" (admin): CDC installs the catalog item, then `skille aktualizuj`. */

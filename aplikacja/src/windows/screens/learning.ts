@@ -2,13 +2,13 @@
 // (proposals waiting for them, the rules in force, their private skills
 // and agents), opens Claude with `/cognifly:naucz`, and lets the person
 // decide: accept or reject a proposal, delete or undo a rule, undo a
-// private skill. Every change waits for the person's confirmation in a
+// private skill or bring a newer release of it back. Every change waits for the person's confirmation in a
 // window that says what happens to which item; the background window
 // does it (`learning.*`) the same way the `/cognifly:naucz-…` commands
 // do. Every text written by people or by Claude goes into the page as
 // `textContent`.
 import {
-  confirmation, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
+  confirmation, itemButtons, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
 } from '../../logic/learning.js';
 import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
 
@@ -103,7 +103,7 @@ function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
  * Builds the row of a private skill or agent.
  *
  * Call: `itemRow(item, ask)`.
- * Output: the `<li>`: its name, kind and pinned release; "Cofnij" from release 2 up (or when CDC gave none).
+ * Output: the `<li>`: its name, kind and pinned release; the buttons of `itemButtons`.
  */
 function itemRow(i: ItemRow, ask: Ask): HTMLLIElement {
   const li = document.createElement('li');
@@ -111,7 +111,8 @@ function itemRow(i: ItemRow, ask: Ask): HTMLLIElement {
   meta.append(el('strong', i.handle), el('span', i.kind === 'agent' ? 'agent' : 'skill', 'badge'));
   if (i.n !== null) meta.append(el('span', `wydanie ${i.n}`));
   li.append(meta);
-  if (i.n === null || i.n > 1) li.append(actions([['Cofnij', () => ask({ kind: 'undoItem', item: i })]]));
+  const list = itemButtons(i);
+  if (list.length) li.append(actions(list.map(([label, action]) => [label, () => ask(action)])));
   return li;
 }
 
@@ -194,6 +195,8 @@ export function mountLearning(call: Call): LearningScreen {
             ? await call('learning.undoRule', { id: action.rule.id }, CHANGE_WAIT_MS)
             : action.kind === 'redoRule'
               ? await call('learning.undoRule', { id: action.rule.id, n: action.rule.n + 1 }, CHANGE_WAIT_MS)
+            : action.kind === 'redoItem'
+              ? await call('learning.undoItem', { kind: action.item.kind, handle: action.item.handle, n: action.n }, CHANGE_WAIT_MS)
             : await call('learning.undoItem', { kind: action.item.kind, handle: action.item.handle }, CHANGE_WAIT_MS);
       setStatus(out.text, out.ok ? 'ok' : 'error');
     } catch (e) {
