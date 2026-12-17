@@ -35,6 +35,10 @@ export interface FilesModel {
   conflicts: ConflictRow[];
   skipped: HwSkipped[];
   issues: HwIssue[];
+  /** Changes the daemon has not sent yet, with the reason each waits. */
+  waiting: WaitingRow[];
+  /** First download of the files while it runs, else `null`. */
+  download: { done: number; total: number } | null;
 }
 
 /** One untracked file of "Nieśledzone". */
@@ -47,6 +51,20 @@ export interface UntrackedRow {
   label: string;
   reasonText: string;
   space: string;
+}
+
+/** One change waiting to be sent ("Czeka na wysłanie"). */
+export interface WaitingRow {
+  space: string;
+  /** Path inside the space (what `files.send` takes). */
+  path: string;
+  /** File name and the folder it is in (`''` at the root of the space). */
+  name: string;
+  dir: string;
+  /** Why it waits, in Polish. */
+  reason: string;
+  /** The file is open in a program now. */
+  open: boolean;
 }
 
 /** One copy of a conflicting file. */
@@ -192,7 +210,35 @@ export function filesViewModel(files: FilesView): FilesModel {
     conflicts: conflictRows(s),
     skipped: s?.skipped ?? [],
     issues: s?.issues ?? [],
+    waiting: waitingRows(s),
+    download: s?.download?.active && s.download.filesTotal > 0 ? { done: s.download.filesDone, total: s.download.filesTotal } : null,
   };
+}
+
+/** What a change was, for the reason text. */
+const OP_TEXT: Record<string, string> = { put: 'zmieniony', delete: 'usunięty', move: 'przeniesiony' };
+
+/**
+ * Rows of "Czeka na wysłanie".
+ *
+ * Call: `waitingRows(status)`.
+ * Expects: the last status or `null`.
+ * Output: one row per file of the daemon's `unsent` list, files open
+ * in a program (`editing`) marked and first; the reason says whether
+ * the file is open now or was changed and not sent.
+ */
+export function waitingRows(s: HwStatus | null): WaitingRow[] {
+  if (!s) return [];
+  const isOpen = (u: { space: string; path: string }): boolean => s.editing.some((e) => e.path === u.path && (e.space === '' || e.space === u.space));
+  const out = s.unsent.map((u): WaitingRow => {
+    const open = isOpen(u);
+    const cut = u.path.lastIndexOf('/');
+    return {
+      space: u.space, path: u.path, name: cut < 0 ? u.path : u.path.slice(cut + 1), dir: cut < 0 ? '' : u.path.slice(0, cut), open,
+      reason: open ? 'otwarty w programie — Heartwood poczeka, aż go zapiszesz' : `${OP_TEXT[u.op] ?? 'zmieniony'}, jeszcze nie wysłany`,
+    };
+  });
+  return [...out.filter((r) => r.open), ...out.filter((r) => !r.open)];
 }
 
 /** State of the status strip of the "Pliki" screen. */
@@ -204,13 +250,14 @@ export interface SyncSummary { state: 'ok' | 'busy' | 'off'; text: string }
  * Call: `syncSummary(filesViewModel(files))`.
  * Expects: the model of the files screen.
  * Output: in order of priority: the reason files do not work (`off`),
- * "Uruchamianie plików…" while there is no status, "Do wysłania: N" (sum of
+ * "Uruchamianie plików…" while there is no status, "Pobieranie plików: X z Y" during the first download, "Do wysłania: N" (sum of
  * unsent changes of all spaces, also edits held back while a file is open), "Pobieranie zmian…" when a space is behind
  * the server, else "Połączono, wszystko zsynchronizowane" (`ok`).
  */
 export function syncSummary(m: FilesModel): SyncSummary {
   if (m.banner !== null) return { state: 'off', text: m.banner };
   if (!m.ready) return { state: 'busy', text: 'Uruchamianie plików…' };
+  if (m.download) return { state: 'busy', text: `Pobieranie plików: ${m.download.done} z ${m.download.total}` };
   const unsent = m.spaces.reduce((sum, s) => sum + s.unsent, 0);
   if (unsent > 0) return { state: 'busy', text: `Do wysłania: ${unsent}` };
   if (m.spaces.some((s) => !s.synced)) return { state: 'busy', text: 'Pobieranie zmian…' };

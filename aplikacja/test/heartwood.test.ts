@@ -62,8 +62,8 @@ describe('paths and ids', () => {
   it('an empty root accepts nothing', () => expect(isUnderRoot('/x/y', '')).toBe(false));
 
   it('groups paths by space folder', () => {
-    const root = '/R';
-    expect(groupBySpace(['/R/pilot/w1/a', '/R/pilot/w2/b', '/R/pilot/w1/c/d'], root)).toEqual([['/R/pilot/w1/a', '/R/pilot/w1/c/d'], ['/R/pilot/w2/b']]);
+    const root = '/R'; // the company's folder: spaces are its direct children
+    expect(groupBySpace(['/R/w1/a', '/R/w2/b', '/R/w1/c/d'], root)).toEqual([['/R/w1/a', '/R/w1/c/d'], ['/R/w2/b']]);
   });
 });
 
@@ -395,5 +395,16 @@ describe('parseStatus: tolerant rows', () => {
 
   it('still_refuses_a_list_that_is_not_a_list', () => {
     expect(parseStatus({ ...STATUS_REPLY, pending: 'x' })).toBeNull();
+  });
+});
+
+describe('checkReply and an older daemon', () => {
+  it('says the daemon is too old when it does not know the command', () => {
+    expect(() => checkReply({ ok: false, code: 'BAD_REQUEST', message: 'Nieprawidłowe żądanie: unknown variant `files`, expected one of `status`' })).toThrowError(expect.objectContaining({ code: 'DAEMON_OLD' }));
+    expect(hwMessage('DAEMON_OLD')).toMatch(/za stara/);
+  });
+
+  it('keeps other bad requests as they are', () => {
+    expect(() => checkReply({ ok: false, code: 'BAD_REQUEST', message: 'Podaj pliki albo użyj --all.' })).toThrowError(expect.objectContaining({ code: 'BAD_REQUEST', text: 'Podaj pliki albo użyj --all.' }));
   });
 });

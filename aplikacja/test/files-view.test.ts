@@ -440,7 +440,7 @@ describe('a paused sync', () => {
 
 describe('syncSummary', () => {
   const model = (over: Partial<ReturnType<typeof filesViewModel>>): ReturnType<typeof filesViewModel> => ({
-    banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over,
+    banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], waiting: [], download: null, ...over,
   });
   const sp = (over: Record<string, unknown> = {}) => ({ label: 'ws:w1', folder: 'wspolne', synced: true, unsent: 0, ...over });
 
@@ -471,5 +471,33 @@ describe('syncSummary', () => {
   it('everything_in_sync_is_ok_even_with_no_space_selected', () => {
     expect(syncSummary(model({ spaces: [sp()] }))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
     expect(syncSummary(model({}))).toEqual({ state: 'ok', text: 'Połączono, wszystko zsynchronizowane' });
+  });
+});
+
+describe('waiting changes and the first download', () => {
+  const files = (over: Record<string, unknown>) => ({
+    info: { root: '/R', state: 'running', company: 'k' }, counts: { conflicts: 0, unsent: 1 },
+    status: parseStatus({
+      ok: true, running: true, connected: true, spaces: [{ space: 'ws:k', folder: '/R/k', lastSeq: 1, serverSeq: 1, unsent: 0 }],
+      pending: [], conflicts: [], skipped: [], issues: [], untracked: [],
+      unsent: [{ space: 'ws:k', path: 'Arkusze/a.xlsx', op: 'put' }, { space: 'ws:k', path: 'b.docx', op: 'delete' }], ...over,
+    }),
+  }) as unknown as Parameters<typeof filesViewModel>[0];
+
+  it('names each waiting file and says why, open files first', () => {
+    const rows = filesViewModel(files({ editing: [{ space: 'ws:k', path: 'Arkusze/a.xlsx' }] })).waiting;
+    expect(rows.map((r) => [r.name, r.dir, r.open])).toEqual([['a.xlsx', 'Arkusze', true], ['b.docx', '', false]]);
+    expect(rows[0]!.reason).toMatch(/otwarty w programie/);
+    expect(rows[1]!.reason).toBe('usunięty, jeszcze nie wysłany');
+  });
+
+  it('takes a bare path of the daemon as open in any space', () => {
+    expect(filesViewModel(files({ editing: ['b.docx'] })).waiting.map((r) => [r.name, r.open])).toEqual([['b.docx', true], ['a.xlsx', false]]);
+  });
+
+  it('shows the first download as the status while it runs', () => {
+    const m = filesViewModel(files({ download: { active: true, bytesDone: 5, bytesTotal: 50, filesDone: 12, filesTotal: 40 } }));
+    expect(syncSummary(m)).toEqual({ state: 'busy', text: 'Pobieranie plików: 12 z 40' });
+    expect(syncSummary(filesViewModel(files({ download: { active: false, bytesDone: 5, bytesTotal: 5, filesDone: 1, filesTotal: 1 } }))).text).toBe('Do wysłania: 2');
   });
 });

@@ -37,14 +37,14 @@ stają się zadaniami i powiadomieniami. Aplikacja pokazuje zakładkę „Pliki�
   piszącego; `quota.near` → powiadomienie, `quota.exceeded` → zadanie. Kanały:
   `['email', 'discord']`.
 - **Identyfikatory** (D2, D3): `org` Heartwood = id firmy CogniFly (np. `pilot`),
-  `workId` = `cognifly:<id zadania>`, osoba Heartwood = `sub` z puli Platformy (rekord
+  `workId` = `cdc:<id zadania>`, osoba Heartwood = `sub` z puli Platformy (rekord
   `OSOBA#<osoba>` ma pole `sub`, wypełniane z Tożsamości).
 
 ## Decyzje
 
 | | |
 |---|---|
-| D2 | `org` = firma, `workId` = `cognifly:<id zadania>` |
+| D2 | `org` = firma, `workId` = `cdc:<id zadania>` |
 | D3 | osoba = `sub` z puli Platformy, zapisany w rekordzie osoby (z Tożsamości) |
 | D4 | stan pracy ze strumienia tabeli, nie z tras API; powrót do `nowe` czyści `writer` (kontrakt, rozdz. 7) |
 | D5 | wymiana i reguła zdarzeń tylko z kontekstem CDK `heartwood` |
@@ -179,7 +179,7 @@ Kod: `aplikacja/src-tauri/src/heartwood/`, logika UI: `aplikacja/src/logic/heart
 Sekcja pod zadaniem w skrzynce (`windows/screens/task-files.ts`, model w
 `logic/files-view.ts`, `taskFilesModel`). Dane pochodzą z serwera, nie z
 pamięci aplikacji: `task.files` woła polecenie `work-files` z `workId` =
-`cognifly:<id zadania>` (kontroler czyta kolejne strony, do `MAX_WORK_PAGES`)
+`cdc:<id zadania>` (kontroler czyta kolejne strony, do `MAX_WORK_PAGES`)
 i dokłada `sub` zalogowanej osoby. Otwarta sekcja odświeża się co 15 s (nie
 dubluje trwającego żądania) oraz po każdej akcji.
 
@@ -203,26 +203,19 @@ dubluje trwającego żądania) oraz po każdej akcji.
   akceptujący `do_akceptacji`, pliki działają na tym komputerze) steruje tylko
   listą zadań w przeglądarce: „Zablokuj do zadania…”.
 
-### Przeglądarka przestrzeni
+### Czeka na wysłanie
 
-W zakładce „Pliki” (`windows/screens/files-tree.ts`): jeden poziom folderu
-wybranej przestrzeni z polecenia `files` (`files.tree`), z okruszkami, wyborem
-przestrzeni (wybrane na tym komputerze, „Inna przestrzeń…”) i filtrem
-„Tylko zablokowane” (pokazuje też foldery).
-
-- **Stany wpisu**: `free` „wolny”, `writable` „moje zadanie”, `locked`
-  „zablokowany — <piszący>” (albo „nikt nie pisze”), `local_changed` „czeka na
-  wysłanie”, `conflict` „konflikt”. Blokada z `workId` `cognifly:<id>` dostaje
-  link „Zadanie: <opis>” (przejście do zadania, `task.focus`).
-- **Akcje**: „Zablokuj do zadania…” (wolny wpis, wybór spośród zadań
-  spełniających `canLockFiles`; folder blokowany jako folder; niedostępne w
-  przestrzeniach prywatnych `user:`), „Poproś o zwolnienie” (cudza blokada),
-  „Historia” (pliki), „Otwórz w Finderze” (foldery lokalne).
-- **Finder**: `files.reveal` bierze lokalny folder przestrzeni ze świeżego
-  `status` (nie z okna), sprawdza, że ścieżka leży pod `root`, i woła
-  `revealItemInDir`. Tylko pokazuje element w Finderze, niczego nie uruchamia
-  (`openPath` uruchomiłby zsynchronizowane `X.app`). Błędy: `NOT_LOCAL`,
-  `OUTSIDE`, `OPEN_FAILED`.
+W zakładce „Pliki” sekcja „Czeka na wysłanie (N)” (`windows/screens/files.ts`,
+dane z `waitingRows` w `files-view.ts`) wypisuje zmiany z listy `unsent` statusu
+demona, każdą z powodem: „otwarty w programie” (plik jest w `editing`, demon
+czeka na zapis) albo „zmieniony/usunięty/przeniesiony, jeszcze nie wysłany”.
+„Wyślij teraz” (jeden plik) i „Wyślij wszystko teraz” wołają `files.send`:
+kontroler czyta świeży `status`, grupuje zmiany po przestrzeniach i wysyła
+`send` z `keepLock: true` (blokady zostają). Podczas pierwszego pobierania
+pasek stanu pokazuje „Pobieranie plików: X z Y” (pole `download`). Nie ma
+„Cofnij zmiany” (`revert`) ani historii i przywracania wersji w interfejsie:
+RPC `files.history`/`files.download`/`files.restore` zostały, ekranu nie ma
+(usunięty razem z przeglądarką przestrzeni).
 
 ### Nieśledzone i „Przenieś do zadania…”
 
@@ -236,7 +229,7 @@ Wiersze przestrzeni spoza `spaces[]` są pomijane (nie da się ich stąd przenie
 użytkownik może blokować (`canLockFiles`), a ruszy dopiero po wyborze. Aplikacja
 niczego nie zgaduje. Kontroler sprawdza ścieżki (pod `root`, jedna przestrzeń
 `ws:`, do `MAX_ADOPT_PATHS`; przestrzeń prywatna `user:` odpada, bo nie ma w
-niej zadań) i woła `adopt` z `workId` = `cognifly:<id>` oraz `taskFolder`:
+niej zadań) i woła `adopt` z `workId` = `cdc:<id>` oraz `taskFolder`:
 
 - folder zadania to `Zadania/<opis> (zad_…)`; jeśli w `Zadania` jest już folder
   kończący się na `(<id>)`, używany jest ten (`existingTaskFolder`);
@@ -305,9 +298,10 @@ podpowiada; decyzje i ruchy plików zostają po stronie człowieka.
 
 ### Zależność od Heartwood
 
-„Pliki zadania” i przeglądarka wymagają klienta i serwera Heartwood z
-poleceniami `work-files` i `files` (Heartwood PR #2). Starszy klient odrzuca
-je jako nieznane polecenie. Instancja `heartwood-test` wymaga ponownego
+„Pliki zadania” wymagają klienta i serwera Heartwood z poleceniami `work-files`
+i `files` (Heartwood PR #2). Starszy klient odpowiada `BAD_REQUEST` z
+`unknown variant`; aplikacja pokazuje wtedy „Ta wersja Heartwood jest za
+stara” (kod `DAEMON_OLD`). Instancja `heartwood-test` wymaga ponownego
 wdrożenia z tym serwerem — jeszcze nie zrobione.
 
 ## Próba lokalna
@@ -325,7 +319,7 @@ minimum (org, osoba, przestrzeń, temat, prawo), pisze tymczasowy `config.toml`
 `live_status_roundtrip` (`aplikacja/src-tauri/src/heartwood/socket.rs`): start
 nadzorcy tą samą ścieżką co `heartwood_start`, oczekiwanie na `running`,
 `status` przez gniazdo (`ok: true`, `running: true`), `work-files` dla nieznanej
-pracy `cognifly:zad_000000000000` (`ok: true`, puste blokady i wersje — brak
+pracy `cdc:zad_000000000000` (`ok: true`, puste blokady i wersje — brak
 pracy nie jest błędem; wymaga klienta z `work-files`), zatrzymanie i brak
 procesu demona. Na końcu zawsze sprząta serwer, tabelę i katalogi tymczasowe.
 Ręcznie: ustaw `COGNIFLY_HEARTWOOD_CONFIG` i `COGNIFLY_HEARTWOOD_BIN`, potem

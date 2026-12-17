@@ -57,6 +57,7 @@ const MESSAGES: Record<string, string> = {
   BAD_COMPANY: 'Nie należysz do tej firmy.',
   NO_WORK_FOLDER: 'Najpierw wybierz folder pracy.',
   UNSENT_FILES: 'Masz niewysłane zmiany w plikach firmy. Po tej czynności zostaną w folderze i nie zostaną wysłane, dopóki Heartwood nie zsynchronizuje go znowu. Wyślij je na ekranie Pliki albo powtórz czynność w ciągu 15 s, by kontynuować mimo to.',
+  DAEMON_OLD: 'Ta wersja Heartwood jest za stara do tej czynności. Zainstaluj nowszą paczkę (.pkg) od administratora firmy.',
   BAD_FOLDER: 'Tego folderu nie można użyć. Wybierz folder na tym Macu (pełna ścieżka).',
   BLOCKED: 'Praca w CogniFly jest wstrzymana — zobacz komunikat na górze.',
   BRAK_LICENCJI: licenceMessage('BRAK_LICENCJI'),

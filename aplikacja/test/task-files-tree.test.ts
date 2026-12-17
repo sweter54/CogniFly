@@ -145,7 +145,7 @@ describe('nodeTitle', () => {
   });
 
   it('a_problem_adds_its_sentence_after_the_path', () => {
-    const t = issuesTree({ banner: null, ready: true, spaces: [], untracked: [], skipped: [], issues: [], conflicts: [{
+    const t = issuesTree({ banner: null, ready: true, spaces: [], untracked: [], skipped: [], issues: [], waiting: [], download: null, conflicts: [{
       label: 'w1/Umowy/a.docx', space: 'ws:w1', path: 'Umowy/a.docx', copyPath: '', message: '', when: '', count: 2, countText: '2 kopie', copies: [],
     }] });
     expect(nodeTitle(t[0]!.children[0]!)).toBe('Umowy/a.docx\nDwie osoby zmieniły ten plik · 2 kopie');
@@ -166,7 +166,7 @@ describe('issuesTree', () => {
     path: `/disk/${path}`, relPath: path, label: `w1/${path}`, reasonText: 'brak blokady — dołącz do zadania, żeby wysłać', space: 'ws:w1', ...over,
   });
   const rejected = (path: string, over: Record<string, unknown> = {}) => ({ space: 'ws:w1', path, reason: 'bad_name', reasonText: 'nazwa zawiera niedozwolone znaki', ...over });
-  const model = (over: Partial<FilesModel>): FilesModel => ({ banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], ...over });
+  const model = (over: Partial<FilesModel>): FilesModel => ({ banner: null, ready: true, spaces: [], untracked: [], conflicts: [], skipped: [], issues: [], waiting: [], download: null, ...over });
   const names = (nodes: ReturnType<typeof issuesTree>): unknown[] => nodes.map((n) => [n.kind, n.name, ...(n.children.length ? [names(n.children)] : [])]);
 
   it('nothing_to_decide_means_no_tree_and_no_count', () => {
