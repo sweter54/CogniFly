@@ -110,13 +110,22 @@ export interface DecideDeps {
   release(target: { handle: string; kind: 'skill' | 'agent'; note: string }): Promise<ReleaseResult>;
   /** Tells a failure `learningRefusal` cannot read (network, login, …). */
   refusal(e: unknown): Outcome;
+  /**
+   * Removes a note of Claude's memory in the company folder
+   * (`.claude/memory/<file>` and its `MEMORY.md` line); called only after
+   * CDC confirmed a decision. Throws a short code (e.g. `WRITE_FAILED`).
+   */
+  forget(file: string): Promise<{ file: boolean; line: boolean }>;
 }
+
+/** What removing the note of a decided proposal did. */
+export type MemoryCleanup = { plik: string; usunieto: boolean; linia: boolean } | { plik: string; blad: string };
 
 /** A decision about one proposal. */
 export type Decision = 'przyjmij' | 'odrzuc';
 
-/** Result of a decision about one proposal: `OK` (with the proposal) or a refusal. */
-export type DecisionResult = Outcome & { id: number; propozycja?: ProposalView };
+/** Result of a decision about one proposal: `OK` (with the proposal and what happened to its note) or a refusal. */
+export type DecisionResult = Outcome & { id: number; propozycja?: ProposalView; pamiec?: MemoryCleanup };
 
 /**
  * Any refusal: CDC's own reading, else the caller's.
@@ -166,18 +175,48 @@ async function acceptSkill(deps: DecideDeps, p: WorkRuleProposal & { skill: NonN
 }
 
 /**
- * Accepts or rejects one proposal.
+ * A short code of a failed `forget` (Tauri rejects with a string).
+ *
+ * Call: `codeOf(e)`.
+ */
+function codeOf(e: unknown): string {
+  const c = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+  return /^[A-Z_]{1,40}$/.test(c) ? c : 'NIE_USUNIETO';
+}
+
+/**
+ * Accepts or rejects one proposal, then removes the memory note it came
+ * from. The only place a note leaves Claude's memory after a decision
+ * (CLI and app): only for `OK` (CDC confirmed, also `juz: true`), only
+ * that proposal's note.
  *
  * Call: `await decideProposal(deps, 'przyjmij', id, byId)`.
  * Expects: the proposals the person sees by id (`workRuleProposals()`
  * without a status).
- * Output: one result; `OK` carries the proposal with its note file
- * (the memory file to clean up), also when CDC says it was already
- * decided the same way (`juz: true`).
+ * Output: one result; `OK` carries the proposal and, when it has a
+ * note, `pamiec`: `{plik, usunieto, linia}` or `{plik, blad}` (the
+ * decision stays done in CDC).
  * Throws: what neither `learningRefusal` nor a result covers (the
  * caller tells it with its own refusal).
  */
 export async function decideProposal(deps: DecideDeps, sub: Decision, id: number, byId: Map<number, WorkRuleProposal>): Promise<DecisionResult> {
+  const r = await decideOnly(deps, sub, id, byId);
+  const file = r.stan === 'OK' ? r.propozycja?.notatka?.file : undefined;
+  if (file === undefined) return r;
+  try {
+    const out = await deps.forget(file);
+    return { ...r, pamiec: { plik: file, usunieto: out.file, linia: out.line } };
+  } catch (e) {
+    return { ...r, pamiec: { plik: file, blad: codeOf(e) } };
+  }
+}
+
+/**
+ * The decision itself, without the note.
+ *
+ * Call: `await decideOnly(deps, 'przyjmij', id, byId)`.
+ */
+async function decideOnly(deps: DecideDeps, sub: Decision, id: number, byId: Map<number, WorkRuleProposal>): Promise<DecisionResult> {
   const { client } = deps;
   const p = byId.get(id);
   if (!p) return { id, ...refuse(deps, new CdcError(404)) };
@@ -197,19 +236,27 @@ export async function decideProposal(deps: DecideDeps, sub: Decision, id: number
 }
 
 /**
- * Pins the release before the pinned one of a private skill or agent.
+ * Pins the release before the pinned one of a private skill or agent,
+ * or release `n` when given (also a newer one: the way back after an undo).
  *
- * Call: `await undoItem(client, 'skill', 'sprawdz-fakture')`.
+ * Call: `await undoItem(client, 'skill', 'sprawdz-fakture', n?)`.
  * Expects: a handle without `moj-`.
- * Output: `{stan: 'OK', uchwyt, n, poprzednio}`, `NIE_ZNALEZIONO` or
- * `NIE_MA_WCZESNIEJSZEJ`.
+ * Output: `{stan: 'OK', uchwyt, n, poprzednio}`, `NIE_ZNALEZIONO`,
+ * `NIE_MA_WCZESNIEJSZEJ` or `NIE_MA_WYDANIA`.
  * Throws: CDC failures.
  */
-export async function undoItem(client: CdcClient, kind: 'skill' | 'agent', handle: string): Promise<Outcome> {
+export async function undoItem(client: CdcClient, kind: 'skill' | 'agent', handle: string, n?: number): Promise<Outcome> {
   const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === 'osoba');
   if (!item) return { stan: 'NIE_ZNALEZIONO', komunikat: `Nie ma Twojego prywatnego ${kind === 'agent' ? 'agenta' : 'skilla'} „${handle}”.` };
   const releases = await client.itemReleases(kind, item.id);
   const pinned = releases.find((r) => r.pinned)?.n ?? item.n ?? 0;
+  if (n !== undefined) {
+    if (!releases.some((r) => r.n === n)) {
+      return { stan: 'NIE_MA_WYDANIA', komunikat: `Nie ma wydania ${n} (są: ${releases.map((r) => r.n).sort((a, b) => a - b).join(', ')}).` };
+    }
+    await client.pinItemRelease(kind, item.id, n);
+    return { stan: 'OK', uchwyt: handle, n, poprzednio: pinned };
+  }
   const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
   if (!older) return { stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: NO_EARLIER };
   await client.pinItemRelease(kind, item.id, older.n);

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changeOf, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
+import { changeOf, memoryDeletion, memoryVerdict, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
 
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(KORZEN, 'hooks', 'bramka-naucz.mjs');
@@ -158,6 +158,36 @@ describe('transkrypcje sesji (model nie czyta i nie pisze)', () => {
   });
 });
 
+describe('notatki pamięci firmy (.claude/memory)', () => {
+  const MEM = '/x/firma/.claude/memory';
+  it('rozpoznaje usunięcie, przeniesienie i edycję w miejscu w folderze pamięci', () => {
+    expect(memoryDeletion('rm faktury-nazwa-z-nip.md notatki-dnia-format.md', MEM)).toEqual({ names: ['faktury-nazwa-z-nip.md', 'notatki-dnia-format.md'] });
+    expect(memoryDeletion('cd .claude/memory && rm a.md', '/x/firma')).toEqual({ names: ['a.md'] });
+    expect(memoryDeletion('sed -i "" "/](a.md)/d" .claude/memory/MEMORY.md', '/x/firma')).toEqual({ names: ['a.md'] });
+    expect(memoryDeletion('find .claude/memory -name "*.md" -delete', '/x/firma')).toEqual({ names: ['*.md'] });
+    expect(memoryDeletion('mv .claude/memory/a.md /tmp/', '/x/firma')).toEqual({ names: ['a.md'] });
+  });
+
+  it('nie dotyczy innych folderów, odczytu ani pamięci projektów Claude', () => {
+    expect(memoryDeletion('rm -rf build', '/x/firma')).toBeNull();
+    expect(memoryDeletion('ls .claude/memory && cat .claude/memory/a.md', '/x/firma')).toBeNull();
+    expect(memoryDeletion('rm notatka.md', '/x/firma')).toBeNull();
+    expect(memoryDeletion('rm /Users/a/.claude/projects/p/memory/a.md', '/x')).toBeNull();
+  });
+
+  it('przepuszcza tylko, gdy ostatnia wiadomość osoby nazywa każdy plik; wcześniejsze polecenie i komenda się nie liczą', () => {
+    expect(memoryVerdict([said('usuń notatkę faktury-nazwa-z-nip.md')], ['faktury-nazwa-z-nip.md'])).toBeNull();
+    expect(memoryVerdict([said('usuń notatkę faktury-nazwa-z-nip')], ['faktury-nazwa-z-nip.md'])).toBeNull();
+    // the case from the pilot: an order from the first round, then /cognifly:naucz-podsumuj again
+    const pilot = [said('wyślij 2 i 4, usuń notatki faktury-nazwa-z-nip.md i notatki-dnia-format.md'), typed('naucz-podsumuj'), expansion()];
+    expect(memoryVerdict(pilot, ['faktury-nazwa-z-nip.md'])).toMatch(/^CogniFly: notatkę pamięci firmy/);
+    expect(memoryVerdict([said('usuń notatki 1 i 3')], ['a.md', 'b.md'])).toMatch(/z nazwą pliku/);
+    expect(memoryVerdict([said('usuń a.md')], ['a.md', 'b.md'])).not.toBeNull();
+    expect(memoryVerdict([said('usuń wszystkie')], ['*.md'])).not.toBeNull();
+    expect(memoryVerdict([said('usuń a.md')], [])).not.toBeNull();
+  });
+});
+
 describe('hook jako proces', () => {
   let tmp;
   beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'cog-bramka-')); });
@@ -182,6 +212,19 @@ describe('hook jako proces', () => {
     const no = await gate([...afterList(), said('przyjmij')], 'Bash', { command: `${CLI} nauka przyjmij 7` });
     expect(no.code).toBe(2);
     expect(no.err).toMatch(/^CogniFly: /);
+  });
+
+  it('usunięcie notatki pamięci firmy: kod 2 bez polecenia osoby z nazwą pliku, kod 0 z nim; CLI nauki nie dotyczy', async () => {
+    const mem = join(tmp, 'firma', '.claude', 'memory');
+    const cmd = { command: 'rm faktury-nazwa-z-nip.md' };
+    // no transcript yet: fail closed
+    expect((await gate(null, 'Bash', cmd, { cwd: mem })).code).toBe(2);
+    const no = await gate([typed('naucz-podsumuj'), expansion()], 'Bash', cmd, { cwd: mem });
+    expect(no.code).toBe(2);
+    expect(no.err).toMatch(/usuwa samo CLI/);
+    expect(await gate([said('usuń faktury-nazwa-z-nip.md')], 'Bash', cmd, { cwd: mem })).toEqual({ code: 0, err: '' });
+    const t = [...afterList(), typed('naucz-odrzuc', '8')];
+    expect(await gate(t, 'Bash', { command: `${CLI} nauka odrzuc 8` }, { cwd: mem })).toEqual({ code: 0, err: '' });
   });
 
   it('nieczytelna transkrypcja blokuje zmianę (fail closed), a odczyt transkrypcji zawsze', async () => {

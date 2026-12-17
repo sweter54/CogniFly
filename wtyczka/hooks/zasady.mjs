@@ -41,10 +41,12 @@ function line(r) {
  * Expects: the parsed answer of `cognifly nauka zasady`, or null when
  * the CLI gave none in time.
  * Output: the blocks (at most `MAX_CHARS`, cut with a note); '' outside
- * a company folder; the "unavailable" line for any other failure.
+ * a company folder or without the Heartwood client; the "unavailable"
+ * line for any other failure (also Heartwood not answering in time).
  */
 export function text(j) {
-  if (j?.stan === 'POZA_FOLDEREM_FIRMY') return '';
+  // outside a company folder, or no Heartwood client on this computer: learning does nothing here
+  if (j?.stan === 'POZA_FOLDEREM_FIRMY' || (j?.stan === 'HEARTWOOD_NIEDOSTEPNY' && j.powod === 'BRAK')) return '';
   const firma = Array.isArray(j?.reguly?.firma) ? j.reguly.firma : null;
   const osoba = Array.isArray(j?.reguly?.osoba) ? j.reguly.osoba : null;
   if (j?.stan !== 'OK' || !firma || !osoba) {

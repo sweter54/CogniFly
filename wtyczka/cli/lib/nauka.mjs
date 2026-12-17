@@ -8,6 +8,9 @@ import { Stan } from './sesja.mjs';
 import { asStan, openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN } from './threads.mjs';
 import { release } from './heartwood.mjs';
+import { join } from 'node:path';
+import { forgetNote } from './pamiec.mjs';
+import { pinWithSource } from './zrodlo.mjs';
 
 /** Subcommands of `nauka`; the first two only read. */
 export const SUBCOMMANDS = ['zasady', 'lista', 'zaproponuj', 'przyjmij', 'odrzuc', 'usun', 'cofnij'];
@@ -31,7 +34,7 @@ const bad = (komunikat) => new Stan('ZLE_PARAMETRY', { komunikat });
  *
  * Call: `const a = naukaArgs(poz, opcje)`.
  * Expects: the parsed command line (`poz[0]` is `nauka`).
- * Output: `{sub, ids?, id?, what?, name?, status?}`.
+ * Output: `{sub, ids?, id?, what?, name?, n?, status?}`.
  * Throws: `Stan('ZLE_PARAMETRY', {komunikat})`.
  */
 export function naukaArgs(poz, opcje) {
@@ -58,8 +61,10 @@ export function naukaArgs(poz, opcje) {
   }
   const [what, name] = rest;
   if (rest.length === 2 && what === 'regula' && NUMBER.test(name)) return { sub, what, id: Number(name) };
-  if (rest.length === 2 && (what === 'skill' || what === 'agent') && HANDLE.test(name)) return { sub, what, name: HANDLE.exec(name)[1] };
-  throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> (także agent <nazwa>).');
+  if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && (what === 'skill' || what === 'agent') && HANDLE.test(name)) {
+    return { sub, what, name: HANDLE.exec(name)[1], ...(rest[2] ? { n: Number(rest[2]) } : {}) };
+  }
+  throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
 }
 
 /**
@@ -123,6 +128,22 @@ export function proposalsFrom(text, env) {
   });
 }
 
+/**
+ * The `forget` port of `decideProposal` for the CLI: removes a note in
+ * `<folder.files>/.claude/memory` (see `forgetNote`). Claude does not
+ * remove notes itself.
+ *
+ * Call: `forgetIn(folder.files)`.
+ * Output: `async (file) => ({file, line})`; throws the short code.
+ */
+function forgetIn(files) {
+  return async (file) => {
+    const r = forgetNote(join(files, '.claude', 'memory'), file);
+    if (r.blad) throw r.blad;
+    return { file: r.usunieto, line: r.linia };
+  };
+}
+
 /** Overall state of a call over several items. */
 const overall = (results) => (results.every((r) => r.stan === 'OK') ? 'OK' : 'NIE_WSZYSTKO');
 
@@ -158,7 +179,7 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
     case 'odrzuc': {
       const all = await call(() => client.workRuleProposals());
       const byId = new Map(all.map((p) => [p.id, p]));
-      const deps = { client, refusal, release: (target) => release(folder.files, target, env) };
+      const deps = { client, refusal, release: (target) => release(folder.files, target, env), forget: forgetIn(folder.files) };
       const wyniki = [];
       for (const id of a.ids) {
         try { wyniki.push(await decideProposal(deps, a.sub, id, byId)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
@@ -169,7 +190,10 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       await call(() => client.deleteWorkRule(a.id));
       return { stan: 'OK', firma, regula: a.id };
     default: {
-      if (a.what !== 'regula') return { firma, ...(await call(() => undoItem(client, a.what, a.name))) };
+      if (a.what !== 'regula') {
+        const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
+        return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin })) };
+      }
       return { firma, ...(await call(() => undoRule(client, a.id))) };
     }
   }

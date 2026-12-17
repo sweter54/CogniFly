@@ -289,9 +289,9 @@ function listOf(body) {
   if (Array.isArray(body) && body.every(isObject)) return body;
   throw local("CDC_NIEZGODNE");
 }
-async function orMissing(run, fallback) {
+async function orMissing(run2, fallback) {
   try {
-    return await run();
+    return await run2();
   } catch (e) {
     if (e instanceof CdcError && (e.status === 404 || e.status === 501)) return fallback;
     throw e;
@@ -786,9 +786,9 @@ function readThreads(kat) {
 
 // cli/lib/work.mjs
 var MAX_STDIN = 2e5;
-async function cdc(run) {
+async function cdc(run2) {
   try {
-    return await run();
+    return await run2();
   } catch (e) {
     throw asStan(e);
   }

@@ -17,7 +17,8 @@ function client(over: Partial<CdcClient>): CdcClient {
 /** Deps around a client; the release answers `rel`. */
 function deps(c: CdcClient, rel: Awaited<ReturnType<DecideDeps['release']>> = { ok: true, n: 3, id: 'skl_1', unchanged: false }) {
   const release = vi.fn(async () => rel);
-  return { client: c, release, refusal: (e: unknown) => ({ stan: 'INNE', e }) } satisfies DecideDeps;
+  const forget = vi.fn(async (_file: string) => ({ file: true, line: true }));
+  return { client: c, release, refusal: (e: unknown) => ({ stan: 'INNE', e }), forget } satisfies DecideDeps;
 }
 
 const byId = (...ps: WorkRuleProposal[]) => new Map(ps.map((p) => [p.id, p]));
@@ -42,6 +43,32 @@ describe('parseRelease', () => {
     expect(parseRelease(0, '{"unchanged":true}', '')).toEqual({ ok: true, n: null, id: null, unchanged: true });
     expect(parseRelease(1, 'x', 'Sprawdzenie: brak opisu\n\n')).toEqual({ ok: false, linie: ['Sprawdzenie: brak opisu'] });
     expect(parseRelease(null, '', '')).toEqual({ ok: false, linie: ['heartwood skille wydaj nie odpowiedział.'] });
+  });
+});
+
+describe('decideProposal: the note leaves memory only after a decision CDC confirmed', () => {
+  test('ok_removes_that_note_once_refusals_and_errors_remove_nothing', async () => {
+    const ok = deps(client({ rejectWorkRuleProposal: async () => ({ ...P, status: 'odrzucona' }) }));
+    expect(await decideProposal(ok, 'odrzuc', 8, byId(P))).toMatchObject({ stan: 'OK', pamiec: { plik: 'feedback_pisma.md', usunieto: true, linia: true } });
+    expect(ok.forget.mock.calls).toEqual([['feedback_pisma.md']]);
+    const already = deps(client({}));
+    expect(await decideProposal(already, 'przyjmij', 8, byId({ ...P, status: 'przyjeta' }))).toMatchObject({ stan: 'OK', juz: true, pamiec: { plik: 'feedback_pisma.md' } });
+    const refused = deps(client({ acceptWorkRuleProposal: async () => { throw new CdcError(403, { code: 'PLAN_LIMIT', dane: { limit: 3, kind: 'k' } }); } }));
+    expect(await decideProposal(refused, 'przyjmij', 8, byId(P))).not.toHaveProperty('pamiec');
+    expect(refused.forget).not.toHaveBeenCalled();
+    const other = deps(client({}));
+    expect(await decideProposal(other, 'przyjmij', 8, byId({ ...P, status: 'odrzucona' }))).toMatchObject({ stan: 'ROZSTRZYGNIETA' });
+    expect(other.forget).not.toHaveBeenCalled();
+    const noNote = deps(client({ rejectWorkRuleProposal: async () => ({ ...P, status: 'odrzucona', sourceNote: undefined }) }));
+    expect(await decideProposal(noNote, 'odrzuc', 8, byId({ ...P, sourceNote: undefined }))).not.toHaveProperty('pamiec');
+  });
+
+  test('a_failed_removal_keeps_the_decision_and_says_why', async () => {
+    const d = deps(client({ rejectWorkRuleProposal: async () => ({ ...P, status: 'odrzucona' }) }));
+    d.forget.mockRejectedValueOnce('WRITE_FAILED');
+    expect(await decideProposal(d, 'odrzuc', 8, byId(P))).toMatchObject({ stan: 'OK', pamiec: { plik: 'feedback_pisma.md', blad: 'WRITE_FAILED' } });
+    d.forget.mockRejectedValueOnce(new Error('coś dłuższego'));
+    expect((await decideProposal(d, 'odrzuc', 8, byId(P))).pamiec).toEqual({ plik: 'feedback_pisma.md', blad: 'NIE_USUNIETO' });
   });
 });
 
@@ -106,5 +133,14 @@ describe('undo', () => {
     expect(await undoItem(c, 'skill', 'pisma')).toEqual({ stan: 'OK', uchwyt: 'pisma', n: 1, poprzednio: 2 });
     expect(pin).toHaveBeenCalledWith('skill', 'skl_1', 1);
     expect(await undoItem(c, 'agent', 'pisma')).toMatchObject({ stan: 'NIE_ZNALEZIONO' });
+  });
+
+  test('a_given_release_is_pinned_also_a_newer_one_unknown_is_refused', async () => {
+    const pin = vi.fn(async () => undefined);
+    const c = client({ meItems: async () => [ITEM], itemReleases: async () => [{ n: 2, pinned: false }, { n: 1, pinned: true }], pinItemRelease: pin });
+    expect(await undoItem(c, 'skill', 'pisma', 2)).toEqual({ stan: 'OK', uchwyt: 'pisma', n: 2, poprzednio: 1 });
+    expect(pin).toHaveBeenCalledWith('skill', 'skl_1', 2);
+    expect(await undoItem(c, 'skill', 'pisma', 7)).toEqual({ stan: 'NIE_MA_WYDANIA', komunikat: 'Nie ma wydania 7 (są: 1, 2).' });
+    expect(pin).toHaveBeenCalledTimes(1);
   });
 });

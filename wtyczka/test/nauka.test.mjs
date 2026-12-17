@@ -45,10 +45,23 @@ beforeEach(async () => {
 const fs = require('fs');
 const spec = JSON.parse(fs.readFileSync(process.env.FAKE_HW, 'utf8'));
 fs.appendFileSync(process.env.FAKE_HW + '.log', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');
-const r = process.argv[2] === 'status' ? spec.status : spec.wydaj;
-if (r.out) process.stdout.write(r.out);
-if (r.err) process.stderr.write(r.err);
-process.exit(r.code);
+const a = process.argv.slice(2);
+let r;
+if (a[0] === 'status') r = spec.status;
+else if (a[0] === 'skille' && a[1] === '--json') {
+  // one answer per call, in order (the last one repeats)
+  const k = fs.readFileSync(process.env.FAKE_HW + '.log', 'utf8').trim().split('\\n').filter((l) => /"skille","--json"/.test(l)).length - 1;
+  const all = spec.lista ?? [{ code: 1, err: 'brak' }];
+  r = all[Math.min(k, all.length - 1)];
+} else if (a[0] === 'skille' && a[1] === 'aktualizuj') {
+  r = spec.aktualizuj ?? { code: 0 };
+  for (const [p, t] of Object.entries(r.pisz ?? {})) { fs.mkdirSync(require('path').dirname(p), { recursive: true }); fs.writeFileSync(p, t); }
+} else r = spec.wydaj;
+setTimeout(() => {
+  if (r.out) process.stdout.write(r.out);
+  if (r.err) process.stderr.write(r.err);
+  process.exit(r.code);
+}, r.sleep ?? 0);
 `);
   chmodSync(join(tmp, 'heartwood'), 0o755);
 });
@@ -88,10 +101,27 @@ describe('firma z folderu sesji (klient Heartwood)', () => {
     expect(cdc.log).toHaveLength(0);
   });
 
-  it('brak klienta Heartwood albo odpowiedź bez firmy: też poza folderem', async () => {
-    expect((await cli(['nauka', 'zasady'], undefined, { COGNIFLY_HEARTWOOD: join(tmp, 'nie-ma') })).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+  it('odpowiedź Heartwooda bez firmy: poza folderem', async () => {
     hw.status = { code: 0, out: '{"ok":true}' };
     expect((await cli(['nauka', 'zasady'])).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+  });
+
+  it('brak klienta, brak odpowiedzi w czasie albo nieczytelna odpowiedź: HEARTWOOD_NIEDOSTEPNY, nie „poza folderem”', async () => {
+    const brak = (await cli(['nauka', 'przyjmij', '3'], undefined, { COGNIFLY_HEARTWOOD: join(tmp, 'nie-ma') })).json;
+    expect(brak).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'BRAK' });
+    hw.status = { code: 0, out: 'nie json' };
+    expect((await cli(['nauka', 'lista'])).json).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'NIECZYTELNE' });
+    hw.status = { ...hw.status, out: JSON.stringify({ ok: true, folder: { path: firma, org: 'pilot', server: 'https://hw', files: firma } }), sleep: 1500 };
+    const czas = (await cli(['nauka', 'zasady'])).json;
+    expect(czas).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'CZAS', komunikat: 'Heartwood nie odpowiedział w czasie, spróbuj ponownie.' });
+    expect(cdc.log).toHaveLength(0);
+  });
+
+  it('polecenia inne niż zasady czekają na Heartwood dłużej niż hook (1,5 s pod obciążeniem przechodzi)', async () => {
+    hw.status = { ...hw.status, sleep: 1500 };
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    trasy[`GET ${ORG}/work-rule-proposals?status=nowa`] = () => ({ status: 200, body: [] });
+    expect((await cli(['nauka', 'lista'])).json.stan).toBe('OK');
   });
 
   it('lista: firma folderu (nie firmaDomyslna), reguły i propozycje „nowa”', async () => {
@@ -181,8 +211,31 @@ describe('przyjmij i odrzuc', () => {
     expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 8, stan: 'OK', propozycja: { stan: 'odrzucona', notatka: { file: 'nazewnictwo-plikow-faktur.md' } } }] });
   });
 
+  it('CLI usuwa notatkę i jej linię w MEMORY.md tylko po decyzji potwierdzonej przez CDC; reszty nie rusza', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    const index = '# Pamięć\n- [Faktury](nazewnictwo-plikow-faktur.md) — nazwy\n- [Pisma](pisma.md) — zwroty\n- [Inne](inne.md) — x\n';
+    writeFileSync(join(mem, 'MEMORY.md'), index);
+    for (const f of ['nazewnictwo-plikow-faktur.md', 'pisma.md', 'inne.md']) writeFileSync(join(mem, f), 'treść');
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [proposal(), proposal({ id: 9, sourceNote: { file: 'pisma.md', text: 't' } }), proposal({ id: 10, sourceNote: { file: '../MEMORY.md', text: 't' }, status: 'odrzucona' })] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/reject`] = () => ({ status: 200, body: proposal({ status: 'odrzucona' }) });
+    trasy[`POST ${ORG}/work-rule-proposals/9/reject`] = () => ({ status: 503, body: { code: 'UNAVAILABLE' } });
+    const r = await cli(['nauka', 'odrzuc', '8', '9', '10']);
+    const [a, b, c] = r.json.wyniki;
+    expect(a.pamiec).toEqual({ plik: 'nazewnictwo-plikow-faktur.md', usunieto: true, linia: true });
+    expect(b.stan).not.toBe('OK');
+    expect(b.pamiec).toBeUndefined();
+    expect(c).toMatchObject({ stan: 'OK', juz: true, pamiec: { plik: '../MEMORY.md', blad: 'ZLA_NAZWA' } });
+    expect(existsSync(join(mem, 'nazewnictwo-plikow-faktur.md'))).toBe(false);
+    expect(existsSync(join(mem, 'pisma.md'))).toBe(true);
+    expect(readFileSync(join(mem, 'MEMORY.md'), 'utf8')).toBe('# Pamięć\n- [Pisma](pisma.md) — zwroty\n- [Inne](inne.md) — x\n');
+    // repeating the decision: the note is gone already, nothing else changes
+    const again = await cli(['nauka', 'odrzuc', '8']);
+    expect(again.json.wyniki[0].pamiec).toEqual({ plik: 'nazewnictwo-plikow-faktur.md', usunieto: false, linia: false });
+  });
+
   it('złe numery: ZLE_PARAMETRY bez sieci', async () => {
-    for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['nieznane']]) {
+    for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['cofnij', 'skill', 'a', 'x'], ['cofnij', 'regula', '7', '2'], ['nieznane']]) {
       expect((await cli(['nauka', ...a])).json.stan, a.join(' ')).toBe('ZLE_PARAMETRY');
     }
     expect(cdc.log).toHaveLength(0);
@@ -276,10 +329,92 @@ describe('usun i cofnij', () => {
     trasy[`GET ${ORG}/me/items?all=1`] = () => ({ status: 200, body: [{ kind: 'skill', id: 'skl_1', handle: 'sprawdz-fakture', scope: 'osoba', source: 'heartwood', n: 3 }] });
     trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 4, pinned: false }, { n: 3, pinned: true }, { n: 1, pinned: false }] });
     trasy[`POST ${ORG}/skills/skl_1/pin`] = () => ({ status: 200, body: {} });
-    expect((await cli(['nauka', 'cofnij', 'skill', 'moj-sprawdz-fakture'])).json).toEqual({ stan: 'OK', firma: 'pilot', uchwyt: 'sprawdz-fakture', n: 1, poprzednio: 3 });
+    // the Heartwood client gives no item here: pinned in CDC, source left as it was
+    expect((await cli(['nauka', 'cofnij', 'skill', 'moj-sprawdz-fakture'])).json).toMatchObject({ stan: 'OK', firma: 'pilot', uchwyt: 'sprawdz-fakture', n: 1, poprzednio: 3, zrodlo: { stan: 'NIE_PRZYWROCONO' } });
     trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 1, pinned: true }] });
     expect((await cli(['nauka', 'cofnij', 'skill', 'sprawdz-fakture'])).json.stan).toBe('NIE_MA_WCZESNIEJSZEJ');
     expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 1 }]);
+  });
+});
+
+describe('cofnij skill: źródło wraca do przypiętego wydania (przypadek z pilota)', () => {
+  const head = (name) => `---\nname: ${name}\ndescription: Notatki dnia.\n---\n\nZbierz notatki z dzisiejszych zadań w krótką listę.\n`;
+  const ZDANIE = '\nZaczynaj każdą notatkę dnia nagłówkiem z datą.\n';
+  const R1 = head('notatki-dnia');
+  const R2 = head('notatki-dnia') + ZDANIE;
+  let src, inst;
+  const lista = (installed, released) => ({ code: 0, out: JSON.stringify({ firms: [{ org: 'pilot', items: [{ id: 'skl_1', kind: 'skill', name: 'moj-notatki-dnia', source: 'prywatny', installed, released, state: 'aktualny' }] }] }) });
+  const installs = (text) => ({ code: 0, pisz: { [inst]: text } });
+  beforeEach(() => {
+    src = join(firma, 'Prywatne', 'skille', 'notatki-dnia', 'SKILL.md');
+    inst = join(firma, '.claude', 'skills', 'moj-notatki-dnia', 'SKILL.md');
+    mkdirSync(dirname(src), { recursive: true });
+    mkdirSync(dirname(inst), { recursive: true });
+    trasy[`GET ${ORG}/me/items?all=1`] = () => ({ status: 200, body: [{ kind: 'skill', id: 'skl_1', handle: 'notatki-dnia', scope: 'osoba', source: 'heartwood', n: 2 }] });
+    trasy[`POST ${ORG}/skills/skl_1/pin`] = () => ({ status: 200, body: {} });
+  });
+  const releases = (pinned) => () => ({ status: 200, body: [{ n: 2, pinned: pinned === 2 }, { n: 1, pinned: pinned === 1 }] });
+
+  it('cofnięcie przypina 1 i przywraca źródło; powrót do wydania 2 przywraca je z powrotem', async () => {
+    writeFileSync(src, R2);
+    writeFileSync(inst, R2.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(2);
+    hw.lista = [lista(2, 2), lista(1, 1)];
+    hw.aktualizuj = installs(R1.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    const r = await cli(['nauka', 'cofnij', 'skill', 'moj-notatki-dnia']);
+    expect(r.json).toMatchObject({ stan: 'OK', n: 1, poprzednio: 2, zrodlo: { stan: 'PRZYWROCONE', sciezka: join('Prywatne', 'skille', 'notatki-dnia') } });
+    expect(readFileSync(src, 'utf8')).toBe(R1);
+    expect(hwLog().map((l) => l.args.join(' '))).toEqual(['status --json', 'skille --json', 'skille aktualizuj', 'skille --json']);
+
+    rmSync(join(tmp, 'hw.json.log'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(1);
+    hw.lista = [lista(1, 1), lista(2, 2)];
+    hw.aktualizuj = installs(R2.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    const back = await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia', '2']);
+    expect(back.json).toMatchObject({ stan: 'OK', n: 2, poprzednio: 1, zrodlo: { stan: 'PRZYWROCONE' } });
+    expect(readFileSync(src, 'utf8')).toBe(R2);
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  it('źródło z własnymi zmianami osoby zostaje; komunikat mówi, że następne wydanie by je zawierało', async () => {
+    writeFileSync(src, R2 + 'moja zmiana\n');
+    writeFileSync(inst, R2.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(2);
+    hw.lista = [lista(2, 2), lista(1, 1)];
+    hw.aktualizuj = installs(R1.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    const r = await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia']);
+    expect(r.json.zrodlo).toMatchObject({ stan: 'NIE_PRZYWROCONO', komunikat: expect.stringMatching(/ma zmiany spoza wydania 2.*Następne wydanie zawierałoby je/) });
+    expect(readFileSync(src, 'utf8')).toBe(R2 + 'moja zmiana\n');
+  });
+
+  it('stan po pilocie (przypięte 1, źródło z wydania 2): powrót do 2 mówi ZGODNE i nic nie pisze', async () => {
+    writeFileSync(src, R2);
+    writeFileSync(inst, R1.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(1);
+    hw.lista = [lista(1, 1), lista(2, 2)];
+    hw.aktualizuj = installs(R2.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    expect((await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia', '2'])).json.zrodlo).toEqual({ stan: 'ZGODNE', sciezka: join('Prywatne', 'skille', 'notatki-dnia') });
+    expect(readFileSync(src, 'utf8')).toBe(R2);
+  });
+
+  it('wydanie nie dotarło na komputer: źródło bez zmian i komenda do powtórzenia z numerem; nieznane wydanie: odmowa bez zmian', async () => {
+    writeFileSync(src, R2);
+    writeFileSync(inst, R2.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(2);
+    hw.lista = [lista(2, 2), lista(2, 1)];
+    hw.aktualizuj = { code: 1, err: 'brak sieci' };
+    const r = await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia']);
+    expect(r.json.zrodlo).toMatchObject({ stan: 'NIE_PRZYWROCONO', komunikat: expect.stringContaining('Powtórz /cognifly:naucz-cofnij skill notatki-dnia 1.') });
+    expect(readFileSync(src, 'utf8')).toBe(R2);
+    // the repeat it names works: the pin is already in CDC, the source still holds the installed release
+    hw.lista = [lista(2, 1), lista(1, 1)];
+    hw.aktualizuj = installs(R1.replace('name: notatki-dnia', 'name: moj-notatki-dnia'));
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = releases(1);
+    expect((await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia', '1'])).json.zrodlo.stan).toBe('PRZYWROCONE');
+    expect(readFileSync(src, 'utf8')).toBe(R1);
+    const none = await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia', '7']);
+    expect(none.json).toMatchObject({ stan: 'NIE_MA_WYDANIA', komunikat: 'Nie ma wydania 7 (są: 1, 2).' });
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 1 }, { n: 1 }]);
   });
 });
 
@@ -306,7 +441,8 @@ describe('hook SessionStart zasady.mjs', () => {
 
   it('tekst: poza folderem nic; bez odpowiedzi CDC linia „reguły niedostępne”; za długi przycięty', () => {
     expect(text({ stan: 'POZA_FOLDEREM_FIRMY' })).toBe('');
-    for (const j of [null, { stan: 'BLAD_SIECI' }, { stan: 'CDC_NIEDOSTEPNE', komunikat: 'CDC nie odpowiada.' }, { stan: 'OK', reguly: {} }]) {
+    expect(text({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'BRAK' })).toBe('');
+    for (const j of [null, { stan: 'BLAD_SIECI' }, { stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'CZAS', komunikat: 'Heartwood nie odpowiedział w czasie, spróbuj ponownie.' }, { stan: 'CDC_NIEDOSTEPNE', komunikat: 'CDC nie odpowiada.' }, { stan: 'OK', reguly: {} }]) {
       expect(text(j)).toMatch(/^CogniFly: reguły niedostępne \(.+\)\. Sesja działa bez reguł firmy i osoby\.\nGdy notatek/);
     }
     const many = Array.from({ length: 200 }, (_, i) => rule({ id: i + 1, text: 'x'.repeat(100) }));

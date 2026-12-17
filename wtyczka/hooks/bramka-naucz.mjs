@@ -13,10 +13,14 @@
 //   new session with the command gets nothing);
 // - `zaproponuj --zrodlo auto_memory`: the human typed
 //   `/cognifly:naucz-podsumuj` earlier in this session.
+// A note of Claude's memory in the company folder (`.claude/memory`) leaves
+// only through a decision CDC confirmed (the CLI removes it) or when the
+// person's latest message names its file: a Bash call that deletes, moves
+// or edits in place a note there is blocked otherwise.
 // The gate reads the session transcript, so the model may neither read
 // nor write transcripts (it could forge a human message). Exit 2 blocks
 // (stderr goes to the model); exit 0 allows. Unreadable transcript blocks.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -147,6 +151,52 @@ function onlyMemory(text) {
   if (/(?:^|[\s/'"=])\.\.(?=$|[\s/'";&|)])/.test(text)) return false;
   const paths = text.match(/\.claude\/projects\b[^\s'";&|)]*/g) ?? [];
   return paths.every((p) => /^\.claude\/projects\/[^/*?[\]]+\/memory(?:\/|$)/.test(p));
+}
+
+/** A shell call that deletes or moves files, or edits one in place. */
+const DELETES = /(?:^|[\s;&|(`])(?:rm|unlink|shred|trash|truncate|mv)(?=\s)|\s-delete\b|(?:^|[\s;&|(`])(?:sed|perl)\b[^\n;&|]*\s-[A-Za-z]*i/;
+
+/**
+ * The memory notes a Bash command deletes, moves or edits in place in
+ * the company memory folder.
+ *
+ * Call: `memoryDeletion(command, cwd)`.
+ * Expects: the command and the shell's folder from the hook input.
+ * Output: null when it does none of that there; else `{names}`: the
+ * `*.md` names it mentions (`MEMORY.md` left out; may be empty, e.g.
+ * for `rm *`). "There" means: the command names `.claude/memory`, the
+ * shell works inside such a folder, or a named file lies in
+ * `<cwd>/.claude/memory/`.
+ */
+export function memoryDeletion(command, cwd) {
+  const c = withoutWrittenText(String(command ?? ''));
+  if (!DELETES.test(c)) return null;
+  const names = [...new Set((c.match(/[^\s'"`;&|<>()=/]+\.md\b/g) ?? []).filter((n) => n !== 'MEMORY.md'))];
+  const here = typeof cwd === 'string' && cwd !== '';
+  const inMemory = /\.claude\/memory\b/.test(c)
+    || (here && /\/\.claude\/memory(?:\/|$)/.test(cwd))
+    || (here && names.some((n) => existsSync(join(cwd, '.claude', 'memory', n))));
+  return inMemory ? { names } : null;
+}
+
+/**
+ * Decides a deletion in the company memory folder from the transcript.
+ *
+ * Call: `memoryVerdict(entries, names)`.
+ * Output: null when the latest human message is plain text (not a
+ * command) naming every file (with or without `.md`); else the reason
+ * (Polish) to block. Earlier messages do not count.
+ */
+export function memoryVerdict(entries, names) {
+  let said = '';
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const t = humanText(entries[i]);
+    if (t !== null) { said = typedCommand(t) ? '' : t; break; }
+  }
+  if (names.length && names.every((n) => said.includes(n) || said.includes(n.replace(/\.md$/, '')))) return null;
+  return 'CogniFly: notatkę pamięci firmy (.claude/memory) usuwa samo CLI po decyzji potwierdzonej przez CDC '
+    + '(/cognifly:naucz-przyjmij albo naucz-odrzuc). Inaczej tylko na wyraźne polecenie osoby w jej ostatniej wiadomości, '
+    + 'z nazwą pliku (np. „usuń notatkę faktury-nazwa.md”). Polecenia z wcześniejszej części rozmowy się nie liczą; zapytaj osobę.';
 }
 
 /**
@@ -292,10 +342,12 @@ function main() {
   if (input?.tool_name !== 'Bash') process.exit(0);
   const command = input?.tool_input?.command;
   const change = changeOf(command);
-  if (!change) process.exit(0);
+  const deletion = change ? null : memoryDeletion(command, input?.cwd);
+  if (!change && !deletion) process.exit(0);
   let reason;
   try {
-    reason = verdict(entriesOf(input.transcript_path), plainCall(command), change, input.tool_use_id);
+    const entries = entriesOf(input.transcript_path);
+    reason = change ? verdict(entries, plainCall(command), change, input.tool_use_id) : memoryVerdict(entries, deletion.names);
   } catch {
     reason = 'CogniFly: nie da się sprawdzić zgody osoby (transkrypcja sesji nieczytelna); zmiana zablokowana.';
   }

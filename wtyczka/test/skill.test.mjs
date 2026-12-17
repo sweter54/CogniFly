@@ -198,14 +198,29 @@ describe('komendy nauki z poprawek', () => {
   it('sprzątanie notatki tylko po potwierdzeniu z CDC; podsumowanie niczego nie usuwa i czeka na osobę', () => {
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
       const cmd = read('commands', `${name}.md`);
-      expect(cmd, name).toMatch(/tylko dla wyników `OK`/);
-      expect(cmd, name).toContain('propozycja.notatka.file');
-      expect(cmd, name).toContain('MEMORY.md');
+      expect(cmd, name).toMatch(/Notatki pamięci sprząta samo CLI/);
+      expect(cmd, name).toContain('`pamiec`');
+      expect(cmd, name).toMatch(/Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci/);
+      expect(cmd, name).not.toContain('propozycja.notatka.plik');
     }
     const sum = read('commands', 'naucz-podsumuj.md');
     expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
     expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
+    expect(sum).toMatch(/nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę/);
     expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
+  });
+
+  it('szkic podsumowania oznacza pozycje literami; numery do przyjęcia nadaje CDC po wysłaniu', () => {
+    const sum = read('commands', 'naucz-podsumuj.md');
+    expect(sum).toMatch(/literami A, B, C…, nigdy liczbami/);
+    expect(sum).toMatch(/Numery do przyjęcia i odrzucenia nada CDC po wysłaniu/);
+    expect(sum).toMatch(/A → propozycja 12/);
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
+      expect(read('commands', `${name}.md`), name).toMatch(/zamiast numerów są litery \(A, B…\)[^\n]*niczego nie wywołuj/);
+    }
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc', 'naucz-usun', 'naucz-cofnij']) {
+      expect(read('commands', `${name}.md`), name).toContain('`HEARTWOOD_NIEDOSTEPNY`');
+    }
   });
 
   it('zasada 2 skilla cognifly mówi, że zmianę nauki robi tylko komenda osoby', () => {

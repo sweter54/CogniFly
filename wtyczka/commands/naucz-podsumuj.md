@@ -13,13 +13,13 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
    ```
 
    Przy skillach przyda się też `heartwood skille --json` (pola `kind`, `id`, `name`, `source`).
-3. **Ułóż ponumerowaną listę propozycji:**
+3. **Ułóż szkic listy propozycji, oznaczając pozycje literami A, B, C…, nigdy liczbami.** Numery (te, które wpisuje się w `/cognifly:naucz-przyjmij` i `/cognifly:naucz-odrzuc`) nadaje dopiero CDC po wysłaniu, a liczby są już zajęte przez obowiązujące reguły i wcześniejsze propozycje. Nad szkicem napisz wprost: „To szkic: litery oznaczają pozycje do omówienia. Numery do przyjęcia i odrzucenia nada CDC po wysłaniu”. Na każdej pozycji:
    - połącz powtórzenia, także z regułami, które już obowiązują: wtedy propozycja ma `zastepuje: <numer reguły>`;
    - pomiń to, co jest tylko stanem chwili (np. „plik X jest otwarty”, „zadanie Y czeka”) i to, co już jest regułą albo czekającą propozycją;
    - tekst to jedno zdanie w trybie polecenia, a dane klientów zastąp symbolami (`<klient>`, `<NIP>`, `<kwota>`, `<e-mail>`, `<konto>`);
    - poziom: `skill`, gdy poprawka dotyczy prywatnego skilla albo agenta osoby (`source: prywatny` w `heartwood skille --json`); `osoba` dla pozostałych reguł pracy tej osoby (przy skillu firmy także z polem `skill`); `firma`, gdy to zasada całej firmy (przyjmuje ją admin);
    - przy każdej propozycji pokaż notatkę źródłową: nazwę pliku tematu i jego pełną treść, żeby osoba widziała, z czego powstała.
-4. **Poczekaj na osobę.** Pokaż listę i zapytaj, co poprawić, połączyć albo pominąć. Poprawiaj listę w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania.
+4. **Poczekaj na osobę.** Pokaż szkic i zapytaj, co poprawić, połączyć albo pominąć (po literach, np. „połącz A i C, pomiń B”). Poprawiaj szkic w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania. Gdy osoba wpisze teraz `/cognifly:naucz-przyjmij` albo `naucz-odrzuc` z numerem, wyjaśnij jednym zdaniem, że szkic nie jest jeszcze w CDC, i zapytaj, czy wysłać.
 5. **Wyślij** całą zatwierdzoną listę jednym poleceniem, dokładnie w tej postaci (lista JSON w heredoc z `'EOF'`):
 
    ```
@@ -33,8 +33,10 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
    ```
 
    `notatka.plik` to sama nazwa pliku, bez ścieżki. Dane przekazujesz bez zmian: maskowanie (NIP, PESEL, konto, e-mail, sekrety) robi CDC.
-6. **Pokaż wynik:** numery nadane przez CDC i tekst z odpowiedzi (`propozycje[].tekst`, już zamaskowany), a przy `odmowy` ich `komunikat`. Podaj komendę przyjęcia, np. `/cognifly:naucz-przyjmij 12 13` albo odrzucenia `/cognifly:naucz-odrzuc 14`.
+6. **Pokaż wynik jako przejście z liter na numery CDC**, np. „A → propozycja 12, C → propozycja 13”, z tekstem z odpowiedzi (`propozycje[].tekst`, już zamaskowany; kolejność jak w wysłanej liście). Przy `odmowy` podaj literę pozycji (`indeks` liczy od 1 w wysłanej liście) i `komunikat`. Dopiero teraz podaj komendy z numerami CDC, np. `/cognifly:naucz-przyjmij 12 13` albo `/cognifly:naucz-odrzuc 13`.
 
-Nie usuwaj teraz żadnych notatek. Sprzątanie następuje dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (komendy `naucz-przyjmij` i `naucz-odrzuc`).
+Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (komendy `naucz-przyjmij` i `naucz-odrzuc`).
 
-Gdy `stan` to `POZA_FOLDEREM_FIRMY`, powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj.
+Polecenia osoby z wcześniejszej części rozmowy (np. „usuń notatkę 1”) dotyczyły notatek, które były wtedy; nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę. Gdy osoba chce pominąć notatkę, pomiń ją w liście i zostaw plik. Notatkę bez wysyłki usuwa się tylko wtedy, gdy osoba w swojej ostatniej wiadomości wprost każe ją usunąć i podaje nazwę pliku; bez nazwy pliku bramka to zablokuje.
+
+Gdy `stan` to `POZA_FOLDEREM_FIRMY`, powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i zapytaj osobę, czy wysłać tę samą listę jeszcze raz.

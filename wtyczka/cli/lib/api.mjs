@@ -199,7 +199,10 @@ const CZAS_PODSUMOWANIA = 1200;
 
 /** Time budget of `nauka zasady`, Heartwood answer included (its own hook gives it 2,5 s), and of that answer. */
 const CZAS_ZASAD = 2000;
-const CZAS_FOLDERU = 700;
+const CZAS_FOLDERU_ZASAD = 1000;
+
+/** Time for the Heartwood answer of the other `nauka` commands (it takes ~0,3 s, longer under load). */
+const CZAS_FOLDERU = 10_000;
 
 /**
  * Time budget of a command.
@@ -272,7 +275,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
 
     const start = Date.now();
     // Learning works only for the company of the session folder, as the Heartwood client names it.
-    const folder = polecenie === 'nauka' ? await companyFolder(process.cwd(), env, CZAS_FOLDERU) : null;
+    const folder = polecenie === 'nauka' ? await companyFolder(process.cwd(), env, a.sub === 'zasady' ? CZAS_FOLDERU_ZASAD : CZAS_FOLDERU) : null;
     const ctx = kontekst(env, folder ? { ...opcje, firma: folder.org } : opcje, AbortSignal.timeout(Math.max(1, start + budzet(polecenie, a.sub) - Date.now())));
     if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
     const deps = sessionDeps(ctx);

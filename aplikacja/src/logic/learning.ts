@@ -10,7 +10,7 @@
 // folder; the app reads no other memory file.
 import { CdcError, type CdcClient, type CdcMeItem, type MeWorkRules, type WorkRule, type WorkRuleProposal } from '@cognifly/wspolne/cdc';
 import {
-  decideProposal, learningRefusal, parseRelease, undoItem, undoRule, type Decision, type DecisionResult, type Outcome, type ReleaseResult,
+  decideProposal, learningRefusal, parseRelease, undoItem, undoRule, type Decision, type DecisionResult, type MemoryCleanup, type Outcome, type ReleaseResult,
 } from '@cognifly/wspolne/nauka';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { shortDate } from './actions.js';
@@ -278,21 +278,41 @@ async function download(deps: DecisionDeps, kind: 'skill' | 'agent'): Promise<st
   return `Nie udało się pobrać ${what} na dysk; kliknij „Pobierz” na ekranie Skille i agenci.`;
 }
 
+/** `blad` of the cleanup when the company folder does not work. */
+const NO_FOLDER = 'BRAK_FOLDERU';
+
 /**
- * Removes the note a decided proposal came from.
+ * The `forget` port of `decideProposal`: removes the note a decided
+ * proposal came from (`decideProposal` calls it only after CDC confirmed).
  *
- * Call: `await cleanUp(deps, folder, 'feedback_pisma.md')`.
- * Output: a sentence for the result (removed, already gone, or why not).
+ * Call: `forgetIn(deps, folder)`.
+ * Output: `async (file) => ({file, line})`; throws a short code.
  */
-async function cleanUp(deps: DecisionDeps, folder: string, file: string): Promise<string> {
-  if (!folder) return `Folder firmy nie działa: notatki ${file} nie usunięto z pamięci Claude.`;
-  try {
-    const out = await deps.forget(folder, file);
-    return out.file || out.line ? `Usunięto notatkę ${file} z pamięci Claude.` : `Notatki ${file} nie było już w pamięci Claude.`;
-  } catch (e) {
-    deps.log?.(`learning forget: ${errorCode(e)}`);
-    return `Nie udało się usunąć notatki ${file} z pamięci Claude; usuń ją w Claude.`;
+function forgetIn(deps: DecisionDeps, folder: string): (file: string) => Promise<{ file: boolean; line: boolean }> {
+  return async (file) => {
+    if (!folder) throw NO_FOLDER;
+    try {
+      return await deps.forget(folder, file);
+    } catch (e) {
+      deps.log?.(`learning forget: ${errorCode(e)}`);
+      throw e;
+    }
+  };
+}
+
+/**
+ * Sentence about the note of a decided proposal.
+ *
+ * Call: `cleanUpText(r.pamiec)`.
+ * Output: removed, already gone, or why not.
+ */
+function cleanUpText(m: MemoryCleanup): string {
+  if ('blad' in m) {
+    return m.blad === NO_FOLDER
+      ? `Folder firmy nie działa: notatki ${m.plik} nie usunięto z pamięci Claude.`
+      : `Nie udało się usunąć notatki ${m.plik} z pamięci Claude; usuń ją w Claude.`;
   }
+  return m.usunieto || m.linia ? `Usunięto notatkę ${m.plik} z pamięci Claude.` : `Notatki ${m.plik} nie było już w pamięci Claude.`;
 }
 
 /**
@@ -351,7 +371,7 @@ export async function decide(deps: DecisionDeps, decision: Decision, id: number)
   };
   let r: DecisionResult;
   try {
-    r = await decideProposal({ client, release, refusal: appRefusal }, decision, id, new Map(all.map((p) => [p.id, p])));
+    r = await decideProposal({ client, release, refusal: appRefusal, forget: forgetIn(deps, folder) }, decision, id, new Map(all.map((p) => [p.id, p])));
   } catch (e) {
     return { ok: false, text: failText(e) };
   }
@@ -364,8 +384,7 @@ export async function decide(deps: DecisionDeps, decision: Decision, id: number)
     const kind = r.propozycja?.skill?.kind === 'agent' ? 'agent' : 'skill';
     parts.push(`Wydano wersję ${r.wydanie} (${r.uchwyt}).`, await download(deps, kind));
   }
-  const file = r.propozycja?.notatka?.file;
-  if (file) parts.push(await cleanUp(deps, folder, file));
+  if (r.pamiec) parts.push(cleanUpText(r.pamiec));
   return { ok: true, text: parts.join(' ') };
 }
 
