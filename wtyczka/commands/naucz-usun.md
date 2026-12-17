@@ -14,4 +14,6 @@ Osoba wpisała `/cognifly:naucz-usun $ARGUMENTS`: usuwa regułę numer `$ARGUMEN
 
 2. Przy `OK` potwierdź usunięcie (działa od następnej sesji). Przy odmowie pokaż `komunikat`.
 
+Gdy `stan` całego polecenia to `HEARTWOOD_NIEDOSTEPNY`, `BLAD_SIECI` albo `CDC_NIEDOSTEPNE`, nic nie zmieniono: pokaż `komunikat` i poproś osobę, żeby wpisała komendę jeszcze raz (jedna wpisana komenda pozwala na jedno wywołanie).
+
 Gdy bramka zgody zablokuje wywołanie, przekaż osobie jej powód i nie próbuj obejść bramki.

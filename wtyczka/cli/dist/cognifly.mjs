@@ -1258,22 +1258,28 @@ function run(args, { cwd, env, timeoutMs }) {
     try {
       execFile(binary(env), args, { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUT, killSignal: "SIGKILL" }, (e, out, err) => {
         const code = e ? typeof e.code === "number" ? e.code : null : 0;
-        ok({ code, out: String(out ?? ""), err: String(err ?? "") });
+        ok({ code, out: String(out ?? ""), err: String(err ?? ""), timedOut: code === null && e?.killed === true, missing: e?.code === "ENOENT" });
       });
     } catch {
-      ok({ code: null, out: "", err: "" });
+      ok({ code: null, out: "", err: "", timedOut: false, missing: false });
     }
   });
 }
 var ORG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 async function companyFolder(cwd, env, timeoutMs) {
   const r = await run(["status", "--json"], { cwd, env, timeoutMs });
-  let folder;
-  try {
-    folder = JSON.parse(r.out).folder;
-  } catch {
-    folder = void 0;
+  const unavailable = (powod, komunikat2) => new Stan("HEARTWOOD_NIEDOSTEPNY", { powod, komunikat: komunikat2 });
+  if (r.missing) throw unavailable("BRAK", "Nie znaleziono klienta Heartwood (polecenie heartwood); nauka z poprawek dzia\u0142a tylko z nim.");
+  if (r.code === null) throw unavailable("CZAS", "Heartwood nie odpowiedzia\u0142 w czasie, spr\xF3buj ponownie.");
+  let status;
+  if (r.code === 0) {
+    try {
+      status = JSON.parse(r.out);
+    } catch {
+      throw unavailable("NIECZYTELNE", "Heartwood da\u0142 nieczyteln\u0105 odpowied\u017A, spr\xF3buj ponownie.");
+    }
   }
+  const folder = status?.folder;
   if (r.code !== 0 || typeof folder?.org !== "string" || !ORG.test(folder.org) || typeof folder.files !== "string" || !folder.files) {
     throw new Stan("POZA_FOLDEREM_FIRMY", { komunikat: "Ta sesja nie dzia\u0142a w folderze firmy Heartwood: nauka z poprawek nic tu nie robi." });
   }
@@ -1653,7 +1659,8 @@ var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
 var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
 var CZAS_PODSUMOWANIA = 1200;
 var CZAS_ZASAD = 2e3;
-var CZAS_FOLDERU = 700;
+var CZAS_FOLDERU_ZASAD = 1e3;
+var CZAS_FOLDERU = 1e4;
 function budzet(polecenie, sub) {
   if (polecenie === "podsumowanie") return CZAS_PODSUMOWANIA;
   if (polecenie === "nauka") return sub === "zasady" ? CZAS_ZASAD : 12e4;
@@ -1690,7 +1697,7 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
     const tekst = czytajStdin ? await readStdin(stdin ?? process.stdin) : void 0;
     if (polecenie === "nauka" && a.sub === "zaproponuj") a.bodies = proposalsFrom(tekst, env);
     const start = Date.now();
-    const folder = polecenie === "nauka" ? await companyFolder(process.cwd(), env, CZAS_FOLDERU) : null;
+    const folder = polecenie === "nauka" ? await companyFolder(process.cwd(), env, a.sub === "zasady" ? CZAS_FOLDERU_ZASAD : CZAS_FOLDERU) : null;
     const ctx = kontekst(env, folder ? { ...opcje, firma: folder.org } : opcje, AbortSignal.timeout(Math.max(1, start + budzet(polecenie, a.sub) - Date.now())));
     if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
     const deps = sessionDeps(ctx);

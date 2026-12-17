@@ -208,6 +208,19 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
   });
 
+  it('szkic podsumowania oznacza pozycje literami; numery do przyjęcia nadaje CDC po wysłaniu', () => {
+    const sum = read('commands', 'naucz-podsumuj.md');
+    expect(sum).toMatch(/literami A, B, C…, nigdy liczbami/);
+    expect(sum).toMatch(/Numery do przyjęcia i odrzucenia nada CDC po wysłaniu/);
+    expect(sum).toMatch(/A → propozycja 12/);
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
+      expect(read('commands', `${name}.md`), name).toMatch(/zamiast numerów są litery \(A, B…\)[^\n]*niczego nie wywołuj/);
+    }
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc', 'naucz-usun', 'naucz-cofnij']) {
+      expect(read('commands', `${name}.md`), name).toContain('`HEARTWOOD_NIEDOSTEPNY`');
+    }
+  });
+
   it('zasada 2 skilla cognifly mówi, że zmianę nauki robi tylko komenda osoby', () => {
     const rule2 = SKILL.match(/^2\. .*$/m)?.[0] ?? '';
     expect(rule2).toContain('/cognifly:naucz-podsumuj');

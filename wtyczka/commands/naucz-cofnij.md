@@ -19,4 +19,6 @@ Osoba wpisała `/cognifly:naucz-cofnij $ARGUMENTS`:
    - `OK` przy skillu: przypięte wydanie `n` (poprzednio `poprzednio`); uruchom potem `heartwood skille aktualizuj`, żeby ten komputer dostał cofniętą wersję;
    - `NIE_MA_WCZESNIEJSZEJ` i inne odmowy: `komunikat`.
 
+Gdy `stan` całego polecenia to `HEARTWOOD_NIEDOSTEPNY`, `BLAD_SIECI` albo `CDC_NIEDOSTEPNE`, nic nie zmieniono: pokaż `komunikat` i poproś osobę, żeby wpisała komendę jeszcze raz (jedna wpisana komenda pozwala na jedno wywołanie).
+
 Gdy bramka zgody zablokuje wywołanie, przekaż osobie jej powód i nie próbuj obejść bramki.

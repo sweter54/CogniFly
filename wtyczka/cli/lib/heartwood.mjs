@@ -31,17 +31,18 @@ function binary(env) {
  * Runs the Heartwood client.
  *
  * Call: `await run(['status', '--json'], { cwd, env, timeoutMs })`.
- * Output: `{code, out, err}`; `code` is null when it could not start
- * or ran out of time.
+ * Output: `{code, out, err, timedOut, missing}`; `code` is null when it
+ * could not start (`missing` when there is no such program) or ran out
+ * of time (`timedOut`).
  */
 function run(args, { cwd, env, timeoutMs }) {
   return new Promise((ok) => {
     try {
       execFile(binary(env), args, { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUT, killSignal: 'SIGKILL' }, (e, out, err) => {
         const code = e ? (typeof e.code === 'number' ? e.code : null) : 0;
-        ok({ code, out: String(out ?? ''), err: String(err ?? '') });
+        ok({ code, out: String(out ?? ''), err: String(err ?? ''), timedOut: code === null && e?.killed === true, missing: e?.code === 'ENOENT' });
       });
-    } catch { ok({ code: null, out: '', err: '' }); }
+    } catch { ok({ code: null, out: '', err: '', timedOut: false, missing: false }); }
   });
 }
 
@@ -55,14 +56,22 @@ const ORG = /^[a-z0-9][a-z0-9-]{0,62}$/;
  * Expects: the folder the session works in; a time limit.
  * Output: `{org, files}` from `heartwood status --json` (`folder.org`,
  * `folder.files`: the folder holding the company's `.claude/`).
- * Throws: `Stan('POZA_FOLDEREM_FIRMY')` when the client names no
- * company for this folder (not a Heartwood folder, client missing,
- * not answering in time or an unreadable answer).
+ * Throws: `Stan('POZA_FOLDEREM_FIRMY')` only when the client answered
+ * and names no company for this folder (it refuses the folder, or its
+ * JSON has no `folder.org`); `Stan('HEARTWOOD_NIEDOSTEPNY', {powod,
+ * komunikat})` when it gave no usable answer: `CZAS` (not in time),
+ * `BRAK` (no `heartwood` program), `NIECZYTELNE` (exit 0, not JSON).
  */
 export async function companyFolder(cwd, env, timeoutMs) {
   const r = await run(['status', '--json'], { cwd, env, timeoutMs });
-  let folder;
-  try { folder = JSON.parse(r.out).folder; } catch { folder = undefined; }
+  const unavailable = (powod, komunikat) => new Stan('HEARTWOOD_NIEDOSTEPNY', { powod, komunikat });
+  if (r.missing) throw unavailable('BRAK', 'Nie znaleziono klienta Heartwood (polecenie heartwood); nauka z poprawek działa tylko z nim.');
+  if (r.code === null) throw unavailable('CZAS', 'Heartwood nie odpowiedział w czasie, spróbuj ponownie.');
+  let status;
+  if (r.code === 0) {
+    try { status = JSON.parse(r.out); } catch { throw unavailable('NIECZYTELNE', 'Heartwood dał nieczytelną odpowiedź, spróbuj ponownie.'); }
+  }
+  const folder = status?.folder;
   if (r.code !== 0 || typeof folder?.org !== 'string' || !ORG.test(folder.org) || typeof folder.files !== 'string' || !folder.files) {
     throw new Stan('POZA_FOLDEREM_FIRMY', { komunikat: 'Ta sesja nie działa w folderze firmy Heartwood: nauka z poprawek nic tu nie robi.' });
   }

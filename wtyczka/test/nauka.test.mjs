@@ -46,9 +46,11 @@ const fs = require('fs');
 const spec = JSON.parse(fs.readFileSync(process.env.FAKE_HW, 'utf8'));
 fs.appendFileSync(process.env.FAKE_HW + '.log', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');
 const r = process.argv[2] === 'status' ? spec.status : spec.wydaj;
-if (r.out) process.stdout.write(r.out);
-if (r.err) process.stderr.write(r.err);
-process.exit(r.code);
+setTimeout(() => {
+  if (r.out) process.stdout.write(r.out);
+  if (r.err) process.stderr.write(r.err);
+  process.exit(r.code);
+}, r.sleep ?? 0);
 `);
   chmodSync(join(tmp, 'heartwood'), 0o755);
 });
@@ -88,10 +90,27 @@ describe('firma z folderu sesji (klient Heartwood)', () => {
     expect(cdc.log).toHaveLength(0);
   });
 
-  it('brak klienta Heartwood albo odpowiedź bez firmy: też poza folderem', async () => {
-    expect((await cli(['nauka', 'zasady'], undefined, { COGNIFLY_HEARTWOOD: join(tmp, 'nie-ma') })).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+  it('odpowiedź Heartwooda bez firmy: poza folderem', async () => {
     hw.status = { code: 0, out: '{"ok":true}' };
     expect((await cli(['nauka', 'zasady'])).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+  });
+
+  it('brak klienta, brak odpowiedzi w czasie albo nieczytelna odpowiedź: HEARTWOOD_NIEDOSTEPNY, nie „poza folderem”', async () => {
+    const brak = (await cli(['nauka', 'przyjmij', '3'], undefined, { COGNIFLY_HEARTWOOD: join(tmp, 'nie-ma') })).json;
+    expect(brak).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'BRAK' });
+    hw.status = { code: 0, out: 'nie json' };
+    expect((await cli(['nauka', 'lista'])).json).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'NIECZYTELNE' });
+    hw.status = { ...hw.status, out: JSON.stringify({ ok: true, folder: { path: firma, org: 'pilot', server: 'https://hw', files: firma } }), sleep: 1500 };
+    const czas = (await cli(['nauka', 'zasady'])).json;
+    expect(czas).toMatchObject({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'CZAS', komunikat: 'Heartwood nie odpowiedział w czasie, spróbuj ponownie.' });
+    expect(cdc.log).toHaveLength(0);
+  });
+
+  it('polecenia inne niż zasady czekają na Heartwood dłużej niż hook (1,5 s pod obciążeniem przechodzi)', async () => {
+    hw.status = { ...hw.status, sleep: 1500 };
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    trasy[`GET ${ORG}/work-rule-proposals?status=nowa`] = () => ({ status: 200, body: [] });
+    expect((await cli(['nauka', 'lista'])).json.stan).toBe('OK');
   });
 
   it('lista: firma folderu (nie firmaDomyslna), reguły i propozycje „nowa”', async () => {
@@ -306,7 +325,8 @@ describe('hook SessionStart zasady.mjs', () => {
 
   it('tekst: poza folderem nic; bez odpowiedzi CDC linia „reguły niedostępne”; za długi przycięty', () => {
     expect(text({ stan: 'POZA_FOLDEREM_FIRMY' })).toBe('');
-    for (const j of [null, { stan: 'BLAD_SIECI' }, { stan: 'CDC_NIEDOSTEPNE', komunikat: 'CDC nie odpowiada.' }, { stan: 'OK', reguly: {} }]) {
+    expect(text({ stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'BRAK' })).toBe('');
+    for (const j of [null, { stan: 'BLAD_SIECI' }, { stan: 'HEARTWOOD_NIEDOSTEPNY', powod: 'CZAS', komunikat: 'Heartwood nie odpowiedział w czasie, spróbuj ponownie.' }, { stan: 'CDC_NIEDOSTEPNE', komunikat: 'CDC nie odpowiada.' }, { stan: 'OK', reguly: {} }]) {
       expect(text(j)).toMatch(/^CogniFly: reguły niedostępne \(.+\)\. Sesja działa bez reguł firmy i osoby\.\nGdy notatek/);
     }
     const many = Array.from({ length: 200 }, (_, i) => rule({ id: i + 1, text: 'x'.repeat(100) }));
