@@ -60,15 +60,15 @@ describe('ApiClient', () => {
 
   it('me: sub, name from the people list (else e-mail), mode from the status and cdcUrl', async () => {
     const { api } = setup([
-      { status: 200, body: { ...ME, orgs: [org('pilot'), org('acme', { status: 'suspended', endpoints: {} })] } },
+      { status: 200, body: { ...ME, orgs: [org('pilot'), org('acme', { status: 'suspended', endpoints: {}, role: 'admin' })] } },
       { status: 200, body: PEOPLE },
       { status: 500, raw: 'x' },
     ]);
     expect(await api.me()).toEqual({
       sub: 'sub-me',
       companies: [
-        { firma: 'pilot', osoba: 'michal', tryb: 'cdc', cdcUrl: 'https://cdc.example.test' },
-        { firma: 'acme', osoba: 'm@x.pl', tryb: 'przerwa', cdcUrl: '' },
+        { firma: 'pilot', osoba: 'michal', tryb: 'cdc', cdcUrl: 'https://cdc.example.test', rola: 'member' },
+        { firma: 'acme', osoba: 'm@x.pl', tryb: 'przerwa', cdcUrl: '', rola: 'admin' },
       ],
     });
   });
@@ -80,6 +80,31 @@ describe('ApiClient', () => {
     ]);
     expect((await api.me()).companies.map((m) => m.firma)).toEqual(['ok-1']);
     expect(await setup([{ status: 200, body: {} }]).api.me()).toEqual({ sub: '', companies: [] });
+  });
+
+  it('me: reads the role of the person and ignores a strange one', async () => {
+    const { api } = setup([
+      { status: 200, body: { ...ME, orgs: [org('pilot', { role: 'admin' }), org('acme', { role: 7 }), org('beta', { role: '<b>' })] } },
+      { status: 200, body: PEOPLE }, { status: 200, body: PEOPLE }, { status: 200, body: PEOPLE },
+    ]);
+    expect((await api.me()).companies.map((m) => [m.firma, m.rola])).toEqual([['pilot', 'admin'], ['acme', undefined], ['beta', undefined]]);
+  });
+
+  it('catalog: asks for the CDC catalog of the company, every page, with the person token', async () => {
+    const item = { key: 'ext-pdf', kind: 'skill', handle: 'pdf', title: 'PDF', description: '', version: 1, availableTo: 'on-request' };
+    const { api, calls } = setup([
+      { status: 200, body: { items: [item, { key: 'k', kind: 'connector' }], cursor: 'c 1' } },
+      { status: 200, body: { items: [{ ...item, key: 'vat', handle: 'vat', availableTo: 'yes' }] } },
+    ]);
+    expect((await api.catalog('pilot')).map((e) => [e.key, e.availableTo])).toEqual([['ext-pdf', 'on-request'], ['vat', 'yes']]);
+    expect(calls.map((c) => c.url)).toEqual([`${ID_URL}/catalog?product=cdc&org=pilot`, `${ID_URL}/catalog?product=cdc&org=pilot&cursor=c%201`]);
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer A1');
+  });
+
+  it('catalog: a refusal or an answer without a list is an ApiError', async () => {
+    const { api } = setup([{ status: 403, body: { code: 'FORBIDDEN', reason: 'NO_LICENCE' } }, { status: 200, body: { nope: 1 } }]);
+    await expect(api.catalog('pilot')).rejects.toEqual(new ApiError(403, 'HTTP_403'));
+    await expect(api.catalog('pilot')).rejects.toEqual(new ApiError(200, 'CATALOG_INVALID'));
   });
 
   it('people: reads every page, keeps active people with a sub, named by name or e-mail', async () => {

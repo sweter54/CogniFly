@@ -492,6 +492,39 @@ describe('agents and releases', () => {
     expect([e.status, e.dane.reason]).toEqual([400, 'OWN_ITEM']);
   });
 
+  test('me_items_and_lists_carry_the_catalog_key_and_version', async () => {
+    const mcs = { kind: 'skill', id: 'skl_9', handle: 'pdf', scope: 'firma', source: 'katalog', catalogKey: 'ext-pdf', n: 2 };
+    expect((await client(fake(reply(200, { items: [mcs] })).fetchFn).meItems())[0]).toMatchObject({ catalogKey: 'ext-pdf' });
+    const [a] = await client(fake(reply(200, [{ ...agent, source: 'katalog', catalogKey: 'ksiegowa', catalogVersion: 3 }])).fetchFn).agents();
+    expect(a).toMatchObject({ catalogKey: 'ksiegowa', catalogVersion: 3 });
+    const [b] = await client(fake(reply(200, [{ ...agent, catalogKey: 7, catalogVersion: 1.5 }])).fetchFn).skills();
+    expect(b!.catalogKey).toBeUndefined();
+    expect(b!.catalogVersion).toBeUndefined();
+  });
+
+  test('install_from_catalog_posts_the_key_to_the_kind_route', async () => {
+    const { fetchFn, calls } = fake(reply(201, { id: 'skl_5', handle: 'pdf', title: 'PDF', catalogVersion: 2, body: 'x' }), reply(201, { id: 'agt_5', handle: 'k' }));
+    expect(await client(fetchFn).installFromCatalog('skill', 'ext-pdf')).toEqual({ id: 'skl_5', handle: 'pdf', title: 'PDF', catalogVersion: 2 });
+    expect(await client(fetchFn).installFromCatalog('agent', 'ksiegowa')).toEqual({ id: 'agt_5', handle: 'k', title: 'k' });
+    expect(calls.map((c) => [c.init.method, c.url, JSON.parse(c.init.body as string)])).toEqual([
+      ['POST', 'https://cdc.example.test/orgs/pilot/skills/install', { catalogKey: 'ext-pdf' }],
+      ['POST', 'https://cdc.example.test/orgs/pilot/agents/install', { catalogKey: 'ksiegowa' }],
+    ]);
+  });
+
+  test('install_from_catalog_keeps_the_field_of_a_conflict_and_rejects_a_strange_answer', async () => {
+    const e = await client(fake(reply(409, { code: 'CONFLICT', field: 'handle' })).fetchFn).installFromCatalog('skill', 'ext-pdf').catch((x: unknown) => x) as CdcError;
+    expect([e.status, e.code, e.dane.field]).toEqual([409, 'CONFLICT', 'handle']);
+    const odd = await client(fake(reply(201, { ok: true })).fetchFn).installFromCatalog('skill', 'ext-pdf').catch((x: unknown) => x) as CdcError;
+    expect(refusalOf(odd).kod).toBe('CDC_NIEZGODNE');
+  });
+
+  test('upgrade_agent_posts_to_its_upgrade_route', async () => {
+    const { fetchFn, calls } = fake(reply(200, { ...agent, catalogVersion: 4 }));
+    expect(await client(fetchFn).upgradeAgent('agt/1')).toMatchObject({ id: 'agt_1', catalogVersion: 4 });
+    expect([calls[0]!.init.method, calls[0]!.url, calls[0]!.init.body]).toEqual(['POST', 'https://cdc.example.test/orgs/pilot/agents/agt%2F1/upgrade', '{}']);
+  });
+
   test('plan_limit_keeps_its_data', async () => {
     const { fetchFn } = fake(reply(403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }));
     const e = await client(fetchFn).setAgentStatus('agt_1', 'aktywny', 3).catch((x: unknown) => x) as CdcError;

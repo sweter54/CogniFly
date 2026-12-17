@@ -3,8 +3,11 @@
 // windows. The controller wires the dependencies; refusals become
 // `RefusalError` with a Polish text, nothing else reaches a window.
 import { CdcError, type CdcAgent, type CdcClient, type CdcMeItem, type ReleaseFile, type ReleasePreview, type ReleaseTarget } from '@cognifly/wspolne/cdc';
-import { AppError, RefusalError, errorCode } from './errors.js';
-import { disabledAgents, galleryItems, type DisabledAgent, type GalleryItem } from './gallery.js';
+import type { CatalogEntry } from './catalog.js';
+import { ApiError, AppError, RefusalError, errorCode } from './errors.js';
+import {
+  disabledAgents, firmItems, galleryItems, offers, type DisabledAgent, type FirmItem, type GalleryItem, type OfferItem,
+} from './gallery.js';
 import { hwError, type HwBrowse, type HwReply, type HwRequest, type HwStatus, parseBrowse } from './heartwood.js';
 import type { KeyValueStore } from './storage.js';
 import {
@@ -28,8 +31,14 @@ export interface SkillsView {
   /** Why something is missing (not ready, the client failed), or `null`. */
   note: string | null;
   list: SkillsList | null;
-  /** Cards of the gallery (from the client's list). */
+  /** Installed items (from the client's list). */
   items: GalleryItem[];
+  /** "Dostępne": the company's catalog without what the company (or, for a member, the person) already has. */
+  offers: OfferItem[];
+  /** Why "Dostępne" is empty or incomplete (no access to the catalog, the Platforma failed), or `null`. */
+  catalogNote: string | null;
+  /** The person is the company's admin (installs for the company). */
+  admin: boolean;
   /** Agents turned off for everyone that the person may turn on again. */
   disabled: DisabledAgent[];
   /** Why CDC's part is missing (notes, who released, switches for everyone), or `null`. */
@@ -50,6 +59,12 @@ export interface ItemText {
   /** There are more files than listed. */
   more: boolean;
 }
+
+/** A catalog item to install or upgrade for the company. */
+export interface CatalogTarget { kind: 'skill' | 'agent'; key: string }
+
+/** What the window hears after installing or upgrading for the company. */
+export interface FirmInstallResult { title: string; ok: boolean; report: string[] }
 
 /** An item to turn off or on for the person. */
 export interface OffTarget { kind: 'skill' | 'agent'; id: string; name: string }
@@ -74,6 +89,10 @@ export interface SkillsDeps {
   readItem(kind: 'skill' | 'agent', name: string): Promise<unknown>;
   /** CDC client of the company; throws a `RefusalError` when tasks are not in CDC. */
   cdc(): Promise<CdcClient>;
+  /** The company's catalog in the Platforma (`GET /catalog`); throws `ApiError`. */
+  catalog(): Promise<CatalogEntry[]>;
+  /** The person's role in the company from the Platforma's `GET /me`, `null` when it said none. */
+  platformRole(): string | null;
   log?(line: string): void;
 }
 
@@ -205,25 +224,132 @@ export class SkillsService {
    */
   async view(): Promise<SkillsView> {
     const company = this.deps.company();
-    const none = { list: null, items: [], disabled: [], cdcNote: null, sources: [], defaultAgent: null };
+    const none = { list: null, items: [], offers: [], catalogNote: null, admin: false, disabled: [], cdcNote: null, sources: [], defaultAgent: null };
     if (!(await this.ready())) return { ready: false, note: NOT_READY_NOTE, ...none };
-    const [{ list, note }, status] = await Promise.all([this.clientList(), this.deps.status()]);
+    const [{ list, note }, status, catalog, role] = await Promise.all([this.clientList(), this.deps.status(), this.catalog(), this.adminRole()]);
+    const admin = role === 'admin';
     let agents: CdcAgent[] = [];
     let me: CdcMeItem[] = [];
+    let firm: FirmItem[] = [];
     let cdcNote: string | null = null;
     try {
       const cdc = await this.deps.cdc();
-      [agents, me] = await Promise.all([cdc.agents(), cdc.meItems().catch(() => [])]);
+      const [a, m, skills] = await Promise.all([cdc.agents(), cdc.meItems().catch(() => []), admin ? cdc.skills() : Promise.resolve([])]);
+      [agents, me, firm] = [a, m, firmItems(skills, a)];
     } catch (e) {
       const why = e instanceof RefusalError ? (e.text ?? 'CDC nie odpowiada.') : skillsError(e);
       cdcNote = `Bez notatek do wydań i przełączników dla całej firmy: ${why}`;
     }
     const sources = await this.sources(status);
-    const items = galleryItems(list?.rows ?? [], me, agents, sources);
+    const items = galleryItems(list?.rows ?? [], me, agents, sources, catalog.entries);
+    // Without CDC's lists nothing tells what the company already has: "Dostępne" would offer it all again.
+    const offered = cdcNote === null ? offers(catalog.entries, { admin, firm, mine: me }) : [];
     return {
-      ready: true, note, list, items, disabled: disabledAgents(agents, items), cdcNote, sources,
+      ready: true, note, list, items, offers: offered,
+      catalogNote: catalog.note ?? (cdcNote === null ? null : 'Bez CDC nie wiadomo, co firma już ma. Odśwież, gdy CDC odpowie.'),
+      admin, disabled: disabledAgents(agents, items), cdcNote, sources,
       defaultAgent: this.usableDefault(list, company),
     };
+  }
+
+  /**
+   * Reads the company's catalog.
+   *
+   * Call: `await this.catalog()`.
+   * Output: the entries and `null` note; on a failure no entries and
+   * the note "Brak dostępu do katalogu" (403: no CDC licence) or "Nie
+   * udało się wczytać katalogu" (anything else). "Zainstalowane" does not
+   * depend on it.
+   */
+  private async catalog(): Promise<{ entries: CatalogEntry[]; note: string | null }> {
+    try {
+      return { entries: await this.deps.catalog(), note: null };
+    } catch (e) {
+      this.deps.log?.(`catalog: ${errorCode(e)}`);
+      return { entries: [], note: catalogNote(e) };
+    }
+  }
+
+  /**
+   * The person's role, for what "Dostępne" offers.
+   *
+   * Call: `await this.adminRole()`.
+   * Output: the role the Platforma gave in `GET /me`, else CDC's
+   * (`GET /orgs/{org}/me`), else `null` (then nothing is offered to
+   * install; CDC refuses a non-admin anyway).
+   */
+  private async adminRole(): Promise<string | null> {
+    return this.deps.platformRole() ?? await this.role();
+  }
+
+  /**
+   * Installs a catalog item for the whole company, then downloads.
+   *
+   * Call: rpc `skills.install` with `{ kind, key }`.
+   * Expects: a catalog key the screen listed (CDC checks again that the
+   * company may have it and that the person is its admin).
+   * Output: the item's title and the client's report of `skille
+   * aktualizuj` (empty when the company folder does not run).
+   * Throws: `RefusalError('INSTALL')` with CDC's refusal in Polish.
+   */
+  async installForFirm(target: CatalogTarget): Promise<FirmInstallResult> {
+    let title: string;
+    try {
+      title = (await (await this.deps.cdc()).installFromCatalog(target.kind, target.key)).title;
+    } catch (e) {
+      throw e instanceof RefusalError ? e : new RefusalError('INSTALL', installError(e));
+    }
+    return { title, ...await this.afterFirmChange() };
+  }
+
+  /**
+   * Moves a catalog item of the company to the catalog's latest version,
+   * then downloads.
+   *
+   * Call: rpc `skills.upgrade` with `{ kind, key }`.
+   * Expects: the key of an item the company has. An agent is moved with
+   * CDC's `upgrade` (its pinned skills follow); a skill has no upgrade in
+   * CDC, so its latest version is installed next to the old one (the
+   * person gets the newest; the old row stays for the admin to remove in
+   * the panel).
+   * Output: as `installForFirm`.
+   * Throws: `RefusalError('UPGRADE')` with CDC's refusal in Polish, also
+   * when the company has no such agent.
+   */
+  async upgradeForFirm(target: CatalogTarget): Promise<FirmInstallResult> {
+    let title: string;
+    try {
+      const cdc = await this.deps.cdc();
+      if (target.kind === 'skill') {
+        title = (await cdc.installFromCatalog('skill', target.key)).title;
+      } else {
+        const agent = (await cdc.agents())
+          .filter((a) => a.source === 'katalog' && a.scope === 'firma' && (a.catalogKey === target.key || a.catalogKey?.replace(/-v\d+$/, '') === target.key))
+          .sort((a, b) => (b.catalogVersion ?? 0) - (a.catalogVersion ?? 0))[0];
+        if (!agent) throw new RefusalError('UPGRADE', 'Firma nie ma tego agenta. Odśwież listę.');
+        title = (await cdc.upgradeAgent(agent.id)).title;
+      }
+    } catch (e) {
+      throw e instanceof RefusalError ? e : new RefusalError('UPGRADE', installError(e));
+    }
+    return { title, ...await this.afterFirmChange() };
+  }
+
+  /**
+   * Brings the disk in line after a change for the company.
+   *
+   * Call: `await this.afterFirmChange()`.
+   * Output: the client's report of `skille aktualizuj`; `ok: false` with
+   * a line when the folder does not run or the client fails (the change
+   * in CDC stays).
+   */
+  private async afterFirmChange(): Promise<{ ok: boolean; report: string[] }> {
+    if (!(await this.ready())) return { ok: false, report: [NOT_READY_NOTE] };
+    try {
+      return await this.update('');
+    } catch (e) {
+      return { ok: false, report: [e instanceof RefusalError && e.text ? e.text : 'Nie udało się pobrać zmian.'] };
+    }
   }
 
   /**
@@ -457,6 +583,44 @@ export function offError(e: unknown): string {
     if (e.status === 400 && e.dane.reason === 'OWN_ITEM') return 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.';
     if (e.status === 400 && e.dane.reason === 'REQUIRED') return 'Firma wymaga tej pozycji, więc nie można jej wyłączyć.';
     if (e.status === 403 && (e.dane.reason === 'PERSON_ONLY' || e.code === 'PERSON_ONLY')) return 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.';
+  }
+  return skillsError(e);
+}
+
+/**
+ * Polish text of a catalog that could not be read.
+ *
+ * Call: `catalogNote(e)`.
+ * Output: "Brak dostępu do katalogu…" for a 403 of the Platforma (no CDC
+ * licence, or no access to the company), "Nie udało się wczytać
+ * katalogu…" for anything else.
+ */
+export function catalogNote(e: unknown): string {
+  if (e instanceof ApiError && e.status === 403) return 'Brak dostępu do katalogu. Katalog MCS widzi osoba z licencją CDC w tej firmie.';
+  return 'Nie udało się wczytać katalogu. Zainstalowane działa dalej; spróbuj „Odśwież”.';
+}
+
+/**
+ * Polish text of a refused install or upgrade for the company.
+ *
+ * Call: `installError(e)` in a `catch`.
+ * Output: the text for CDC's refusals of `skills|agents/install` and
+ * `agents/{id}/upgrade`: 409 with the handle taken by a company skill or
+ * with the version already installed, 400 for an item not available to
+ * the company or withdrawn, 403 for a person without the admin role,
+ * 502 for a package that differs from the catalog; any other as
+ * `skillsError`.
+ */
+export function installError(e: unknown): string {
+  if (e instanceof CdcError) {
+    const field = e.dane.field;
+    if (e.status === 409 && field === 'handle') return 'Nazwa tej pozycji jest już zajęta w firmie (np. przez skill firmy o tej samej nazwie). Zmień nazwę skilla firmy albo poproś MCS o inną nazwę.';
+    if (e.status === 409 && field === 'catalogKey') return 'Ta wersja jest już zainstalowana w firmie. Odśwież listę.';
+    if (e.status === 400 && field === 'catalogKey') return 'Tej pozycji nie ma w katalogu albo firma nie ma do niej dostępu. Odśwież listę.';
+    if (e.status === 400 && field === 'tools') return 'Nowa wersja agenta nie ma żadnego z narzędzi, które firma mu zostawiła. Zmień narzędzia agenta w panelu firmy.';
+    if (e.status === 400 && field === 'source') return 'Ten agent nie pochodzi z katalogu MCS.';
+    if (e.status === 403 && (e.dane.reason === 'ADMIN_ONLY' || e.code === 'FORBIDDEN' || e.code === 'ADMIN_ONLY')) return 'Instalować dla firmy może tylko admin firmy.';
+    if (e.status === 502 && e.code === 'CATALOG_INVALID') return 'Paczka w katalogu nie zgadza się z opisem. Zgłoś to MCS.';
   }
   return skillsError(e);
 }

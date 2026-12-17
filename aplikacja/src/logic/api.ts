@@ -3,6 +3,7 @@
 // here: they live in CDC (`cdc-session.ts`). The CogniFly server (`/ja`, `/osoby`)
 // is no longer called.
 import { type FileServer, type Mode, type Person } from '@cognifly/wspolne/api';
+import { CATALOG_MAX_PAGES, parseCatalogPage, type CatalogEntry } from './catalog.js';
 import { isCompanyId, type AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
@@ -19,6 +20,8 @@ export interface Membership {
   cdcUrl?: string;
   /** File server of the company; the Platforma gives no WebSocket address, so `me()` never sets it. */
   heartwood?: FileServer;
+  /** The person's role in the company (`admin`, `member`), when `GET /me` gives one. */
+  rola?: string;
 }
 
 /** Who the person is (`GET /me`). */
@@ -66,9 +69,40 @@ export class ApiClient {
     const orgs = Array.isArray(json.orgs) ? json.orgs.filter(isOrg) : [];
     const companies = await Promise.all(orgs.map(async (o): Promise<Membership> => {
       const name = sub ? await this.ownName(o.org, sub) : undefined;
-      return { firma: o.org, osoba: name ?? (email || o.org), tryb: o.status === 'active' ? 'cdc' : 'przerwa', cdcUrl: o.endpoints?.cdc ?? '' };
+      return {
+        firma: o.org, osoba: name ?? (email || o.org), tryb: o.status === 'active' ? 'cdc' : 'przerwa', cdcUrl: o.endpoints?.cdc ?? '',
+        ...(typeof o.role === 'string' && /^[a-z_]{1,32}$/.test(o.role) ? { rola: o.role } : {}),
+      };
     }));
     return { sub, companies };
+  }
+
+  /**
+   * The CDC catalog the company may see (panel "Dostępne").
+   *
+   * Call: `await api.catalog('pilot')` (`GET /catalog?product=cdc&org=`,
+   * every page).
+   * Expects: a session and a company id; the person needs a CDC licence
+   * in that company.
+   * Output: the skills and agents, installable (`yes`) or on request,
+   * with their origin; malformed items are skipped.
+   * Throws: `ApiError` (403 without access, `CATALOG_INVALID` for an
+   * answer without a list), session errors.
+   */
+  async catalog(org: string): Promise<CatalogEntry[]> {
+    const out: CatalogEntry[] = [];
+    let cursor = '';
+    for (let page = 0; page < CATALOG_MAX_PAGES; page++) {
+      const q = `?product=cdc&org=${encodeURIComponent(org)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const r = await this.call('GET', `/catalog${q}`);
+      if (r.status !== 200) throw apiError(r);
+      const parsed = parseCatalogPage(r.json);
+      if (!parsed) throw new ApiError(r.status, 'CATALOG_INVALID');
+      out.push(...parsed.items);
+      if (parsed.cursor === null) break;
+      cursor = parsed.cursor;
+    }
+    return out;
   }
 
   /**
@@ -170,7 +204,7 @@ function apiError(r: JsonResponse): ApiError {
 }
 
 /** One company of `GET /me` as far as the app reads it. */
-interface OrgEntry { org: string; status: string; endpoints?: { cdc?: string } }
+interface OrgEntry { org: string; status: string; role?: unknown; endpoints?: { cdc?: string } }
 
 /**
  * Checks one `GET /me` company entry.

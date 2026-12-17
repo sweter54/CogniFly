@@ -4,7 +4,7 @@ import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
-import type { ChoicesView, ItemText, SkillsView } from '../logic/skills-service.js';
+import type { ChoicesView, FirmInstallResult, ItemText, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
@@ -130,6 +130,14 @@ export interface Methods {
   'skills.text': { params: { kind: 'skill' | 'agent'; name: string }; result: ItemText };
   /** "Pracuj w Claude z tym agentem": a new session in the company folder that starts with `@agent-<name>`. */
   'skills.openAgent': { params: { name: string }; result: { ok: true } };
+  /** "Zainstaluj dla firmy" (admin): CDC installs the catalog item, then `skille aktualizuj`. */
+  'skills.install': { params: { kind: 'skill' | 'agent'; key: string }; result: FirmInstallResult };
+  /** "Aktualizuj dla firmy" (admin): the catalog's latest version for the company, then `skille aktualizuj`. */
+  'skills.upgrade': { params: { kind: 'skill' | 'agent'; key: string }; result: FirmInstallResult };
+  /** "Poproś MCS o udostępnienie": opens the company's page in the Platforma panel. */
+  'skills.requestAccess': { params: { key: string }; result: { ok: true } };
+  /** "Otwórz w GitHubie": the origin of an external item (only a GitHub tree link of a commit). */
+  'skills.openOrigin': { params: { url: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */

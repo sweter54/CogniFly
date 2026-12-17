@@ -17,7 +17,8 @@ import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, 
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, threadLink } from './claude-link.js';
-import { NOT_READY_NOTE, SkillsService } from './skills-service.js';
+import { isOriginLink, requestPageUrl } from './catalog.js';
+import { NOT_READY_NOTE, SkillsService, type CatalogTarget } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
@@ -405,6 +406,18 @@ export class Controller {
       }),
       'skills.text': (p) => this.guarded(() => this.skills().text(itemKindParam(p), itemNameParam(p))),
       'skills.openAgent': (p) => this.guarded(() => this.openAgent(itemNameParam(p))),
+      'skills.install': (p) => this.guarded(() => this.skills().installForFirm(catalogTargetParam(p))),
+      'skills.upgrade': (p) => this.guarded(() => this.skills().upgradeForFirm(catalogTargetParam(p))),
+      'skills.requestAccess': (p) => this.guarded(() => {
+        const key = field(p, 'key');
+        if (typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
+        return this.openExternal(requestPageUrl(this.config.identityUrl, this.config.company, key));
+      }),
+      'skills.openOrigin': (p) => this.guarded(() => {
+        const url = field(p, 'url');
+        if (!isOriginLink(url)) throw new AppError('BAD_REQUEST');
+        return this.openExternal(url);
+      }),
     };
   }
 
@@ -1946,6 +1959,27 @@ export class Controller {
   }
 
   /**
+   * Opens a page in the person's browser.
+   *
+   * Call: rpc `skills.requestAccess`, `skills.openOrigin`.
+   * Expects: an address built or checked here (never one the window made
+   * up): the Platforma panel of the company, or an origin on GitHub.
+   * Output: `{ ok: true }` once the OS accepted it.
+   * Throws: `AppError('BAD_REQUEST')` for a company or an address that is
+   * not https; `AppError('OPEN_FAILED')` when the OS refuses.
+   */
+  private async openExternal(url: string): Promise<{ ok: true }> {
+    if (!this.config.company || !url.startsWith('https://')) throw new AppError('BAD_REQUEST');
+    try {
+      await this.ports.openUrl(url);
+    } catch (e) {
+      this.ports.log?.(`open url failed: ${String(e)}`);
+      throw new AppError('OPEN_FAILED');
+    }
+    return { ok: true };
+  }
+
+  /**
    * Opens Claude Code in the company folder with an agent.
    *
    * Call: rpc `skills.openAgent`.
@@ -2000,6 +2034,8 @@ export class Controller {
       runSkills: async (update) => this.ports.heartwood.skills((await this.hwInfo()).root, update),
       readItem: async (kind, name) => this.ports.heartwood.itemText((await this.hwInfo()).root, kind, name),
       cdc: () => this.cdcClient(),
+      catalog: () => this.api().catalog(this.config.company),
+      platformRole: () => this.me?.companies.find((m) => m.firma === this.config.company)?.rola ?? null,
       log: (line) => this.ports.log?.(line),
     });
   }
@@ -2206,6 +2242,24 @@ function itemNameParam(params: unknown): string {
   const name = field(params, 'name');
   if (typeof name === 'string' && AGENT_NAME_PATTERN.test(name)) return name;
   throw new AppError('BAD_REQUEST');
+}
+
+/** A catalog key as the rpc takes it (also with a `-vN` ending). */
+const CATALOG_KEY_RE = /^[a-z][a-z0-9-]{2,63}$/;
+
+/**
+ * Reads a catalog item from rpc params.
+ *
+ * Call: `catalogTargetParam(params)`.
+ * Expects: `{ kind, key }` with a catalog key.
+ * Output: the target.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function catalogTargetParam(params: unknown): CatalogTarget {
+  const kind = field(params, 'kind');
+  const key = field(params, 'key');
+  if ((kind !== 'skill' && kind !== 'agent') || typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
+  return { kind, key };
 }
 
 /**

@@ -124,6 +124,10 @@ export interface CdcClient {
   meItems(): Promise<CdcMeItem[]>;
   /** Turns a company or MCS item off (`off: true`, `PUT`) or back on (`DELETE`) for the person only. */
   setItemOff(kind: 'skill' | 'agent', id: string, off: boolean): Promise<void>;
+  /** Installs the latest version of a catalog item for the whole company (admin; `POST /skills|agents/install`). */
+  installFromCatalog(kind: 'skill' | 'agent', catalogKey: string): Promise<CdcInstalled>;
+  /** Moves a catalog agent of the company to the latest catalog version (admin; `POST /agents/{id}/upgrade`). */
+  upgradeAgent(id: string): Promise<CdcInstalled>;
   /** What releasing the source would do; changes nothing. */
   previewSource(target: ReleaseTarget): Promise<ReleasePreview>;
   /** Releases exactly the preview's files; returns the number of the new release. */
@@ -169,7 +173,13 @@ export interface CdcAgent {
   canRelease?: boolean;
   /** First refusal when a right is missing (`ADMIN_ONLY`, `PERSON_ONLY`, `NOT_FROM_HEARTWOOD`). */
   reason?: string;
+  /** Catalog item (`source: 'katalog'`): its key and the version the company has. */
+  catalogKey?: string;
+  catalogVersion?: number;
 }
+
+/** What CDC answers to an install or upgrade from the catalog (other fields ignored). */
+export interface CdcInstalled { id: string; handle: string; title: string; catalogVersion?: number }
 
 /**
  * One item of `GET /orgs/{org}/me/items?all=1`: what the person gets, or
@@ -197,6 +207,8 @@ export interface CdcMeItem {
   requiredBy?: string[];
   canEdit?: boolean;
   canRelease?: boolean;
+  /** MCS item: its catalog key (the Platforma catalog tells where it came from). */
+  catalogKey?: string;
 }
 
 /** One file of a release snapshot, exactly as the preview gives it. */
@@ -580,6 +592,14 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
     async setItemOff(kind, id, off) {
       await send({ method: off ? 'PUT' : 'DELETE', path: `${orgPath}/me/items/${kind}/${encodeURIComponent(id)}/off` });
     },
+    async installFromCatalog(kind, catalogKey) {
+      const { body } = await send({ method: 'POST', path: `${orgPath}/${kind === 'agent' ? 'agents' : 'skills'}/install`, body: { catalogKey } });
+      return toInstalled(body);
+    },
+    async upgradeAgent(id) {
+      const { body } = await send({ method: 'POST', path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });
+      return toInstalled(body);
+    },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: 'PATCH', path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local('CDC_NIEZGODNE');
@@ -618,7 +638,7 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
  * status or version.
  */
 function toAgent(v: Record<string, unknown>): CdcAgent {
-  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason, catalogKey, catalogVersion } = v;
   if (typeof id !== 'string' || typeof handle !== 'string' || typeof version !== 'number') throw local('CDC_NIEZGODNE');
   if (scope !== 'firma' && scope !== 'osoba') throw local('CDC_NIEZGODNE');
   if (status !== 'aktywny' && status !== 'wylaczony') throw local('CDC_NIEZGODNE');
@@ -630,6 +650,24 @@ function toAgent(v: Record<string, unknown>): CdcAgent {
     ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
     ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
     ...(typeof reason === 'string' ? { reason } : {}),
+    ...(typeof catalogKey === 'string' ? { catalogKey } : {}),
+    ...(typeof catalogVersion === 'number' && Number.isInteger(catalogVersion) ? { catalogVersion } : {}),
+  };
+}
+
+/**
+ * Reads CDC's answer to an install or upgrade from the catalog.
+ *
+ * Call: `toInstalled(body)`.
+ * Expects: the item as CDC returns it (skill or agent).
+ * Output: its id, handle, title (the handle when missing) and catalog version.
+ * Throws: `CdcError` `CDC_NIEZGODNE` without an id or handle.
+ */
+function toInstalled(v: unknown): CdcInstalled {
+  if (!isObject(v) || typeof v.id !== 'string' || typeof v.handle !== 'string') throw local('CDC_NIEZGODNE');
+  return {
+    id: v.id, handle: v.handle, title: typeof v.title === 'string' ? v.title : v.handle,
+    ...(typeof v.catalogVersion === 'number' && Number.isInteger(v.catalogVersion) ? { catalogVersion: v.catalogVersion } : {}),
   };
 }
 
@@ -653,7 +691,7 @@ function strings(v: unknown): string[] | undefined {
  * when of the right type); `null` without a kind, id, handle or scope.
  */
 function toMeItem(v: Record<string, unknown>): CdcMeItem | null {
-  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease } = v;
+  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease, catalogKey } = v;
   if ((kind !== 'skill' && kind !== 'agent') || typeof id !== 'string' || typeof handle !== 'string') return null;
   if (scope !== 'firma' && scope !== 'osoba') return null;
   const skills = strings(v.skills);
@@ -670,6 +708,7 @@ function toMeItem(v: Record<string, unknown>): CdcMeItem | null {
     ...(requiredBy ? { requiredBy } : {}),
     ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
     ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
+    ...(typeof catalogKey === 'string' ? { catalogKey } : {}),
   };
 }
 
