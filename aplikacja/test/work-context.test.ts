@@ -29,11 +29,11 @@ describe('autosave indicator', () => {
 
   it('autozapis_indicator_follows_settings_and_state_file_incl_last_error', () => {
     expect(autosaveText(parseAutosave(JSON.stringify({ enabled: false, lastSuccess: at })))).toBeNull();
-    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true })))).toBe('Autozapis włączony');
-    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true, lastSuccess: at })))).toBe('Autozapis włączony, ostatni zapis: 5.12 09:07');
+    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true })))).toBe('Stan pracy zapisuje się sam');
+    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true, lastSuccess: at })))).toBe('Stan pracy zapisuje się sam, ostatni zapis: 5.12 09:07');
     expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true, lastSuccess: at, lastError: 'ZA_DUZO' }))))
-      .toBe('Autozapis włączony, ostatni zapis: 5.12 09:07, ostatni błąd: Masz zapisanych za dużo kontekstów. Usuń któryś i spróbuj ponownie.');
-    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true, lastError: '<b>403</b>\nx' })))).toBe('Autozapis włączony, ostatni błąd: <b>403</b> x');
+      .toBe('Stan pracy zapisuje się sam, ostatni zapis: 5.12 09:07, ostatni błąd: Masz zapisanych za dużo kontekstów. Usuń któryś i spróbuj ponownie.');
+    expect(autosaveText(parseAutosave(JSON.stringify({ enabled: true, lastError: '<b>403</b>\nx' })))).toBe('Stan pracy zapisuje się sam, ostatni błąd: <b>403</b> x');
   });
 
   it('a broken status file means autosave is off', () => {

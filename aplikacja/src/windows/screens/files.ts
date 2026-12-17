@@ -6,6 +6,7 @@ import {
   adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, type ConflictRow, type FilesModel, type TaskRef,
   type UntrackedRow, type WaitingRow,
 } from '../../logic/files-view.js';
+import { companyLabel } from '../../logic/company-rows.js';
 import type { FilesView, HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
 import { issueCount, issuesTree, nodeTitle, type FileNode, type IssueKind } from '../../logic/task-files-tree.js';
@@ -278,7 +279,7 @@ function fillList(listId: string, titleId: string | null, rows: HTMLLIElement[])
 }
 
 /** Shown when autosave is off: nothing is saved to the cloud. */
-const AUTOSAVE_OFF_TEXT = 'Autozapis wyłączony — praca nie jest zapisywana w chmurze.';
+const AUTOSAVE_OFF_TEXT = 'Automatyczny zapis stanu pracy jest wyłączony — praca nie jest zapisywana w chmurze.';
 
 /**
  * Draws "Praca w toku": the autosave state and the saved work of each task.
@@ -401,7 +402,7 @@ export function mountFiles(call: Call): FilesScreen {
       workDrawn = workKey;
       drawWork(call, next);
     }
-    byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
+    byId('files-title').textContent = next.company ? `Pliki firmy ${companyLabel(next.companies, next.company)}` : 'Pliki';
     renderFiles(next.files);
   }
 

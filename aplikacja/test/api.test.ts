@@ -67,10 +67,18 @@ describe('ApiClient', () => {
     expect(await api.me()).toEqual({
       sub: 'sub-me',
       companies: [
-        { firma: 'pilot', osoba: 'michal', tryb: 'cdc', cdcUrl: 'https://cdc.example.test', rola: 'member' },
-        { firma: 'acme', osoba: 'm@x.pl', tryb: 'przerwa', cdcUrl: '', rola: 'admin' },
+        { firma: 'pilot', osoba: 'michal', tryb: 'cdc', cdcUrl: 'https://cdc.example.test', rola: 'member', nazwa: 'pilot' },
+        { firma: 'acme', osoba: 'm@x.pl', tryb: 'przerwa', cdcUrl: '', rola: 'admin', nazwa: 'acme' },
       ],
     });
+  });
+
+  it('me: reads the display name of a company when it is there, cleaned and capped', async () => {
+    const { api } = setup([
+      { status: 200, body: { ...ME, orgs: [org('pilot', { name: ' Pilot\u200b  Księgowość ' }), org('acme', { name: undefined, nazwa: 'Acme' }), org('big', { name: 'x'.repeat(61) }), org('plain', { name: 5 })] } },
+      { status: 500, raw: 'x' }, { status: 500, raw: 'x' }, { status: 500, raw: 'x' }, { status: 500, raw: 'x' },
+    ]);
+    expect((await api.me()).companies.map((c) => c.nazwa)).toEqual(['Pilot Księgowość', 'Acme', undefined, undefined]);
   });
 
   it('me: drops malformed companies and ids the app could never store', async () => {

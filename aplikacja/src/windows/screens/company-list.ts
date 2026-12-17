@@ -32,7 +32,7 @@ export function renderCompanyList(root: HTMLElement, rows: CompanyRow[], pick: (
     item.dataset.active = String(row.active);
     item.dataset.ready = String(row.ready);
     if (!row.ready && !row.active) item.title = row.reason; // the reason is also the tooltip of a grayed-out row
-    item.append(el('strong', row.active ? `✓ ${row.firma}` : row.firma, 'company-name'), ...(row.osoba === accountEmail ? [] : [el('span', row.osoba, 'company-person')]), el('span', statusText(row), 'company-status'));
+    item.append(el('strong', row.active ? `✓ ${row.nazwa}` : row.nazwa, 'company-name'), ...(row.osoba === accountEmail ? [] : [el('span', row.osoba, 'company-person')]), el('span', statusText(row), 'company-status'));
     const own = folders?.get(row.firma);
     if (own) {
       const line = el('span', '', 'company-folder');

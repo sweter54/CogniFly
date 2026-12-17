@@ -13,7 +13,7 @@ import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { mountSkills } from './screens/skills.js';
 import { installErrorLog, reportError } from './diagnostics.js';
-import { companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
+import { companyLabel, companyRows, needsLicenceCheck, NONE_READY_TEXT, noCompanyReady, type CompanyRow } from '../logic/company-rows.js';
 import { linkState, linkStatus } from '../logic/link-state.js';
 import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
@@ -33,7 +33,8 @@ function renderHeader(view: InboxView): void {
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const chip = byId('company-chip');
-  chip.textContent = `${view.company} ▾`;
+  chip.textContent = `${companyLabel(view.companies, view.company)} ▾`;
+  chip.title = `Aktywna firma: ${view.company} — kliknij, aby zmienić`;
   chip.hidden = !view.loggedIn || view.company === '';
   const banner = byId('blocked');
   banner.textContent = view.loggedIn ? (view.blocked ?? '') : '';
@@ -226,7 +227,7 @@ async function main(): Promise<void> {
       const b = document.createElement('button');
       b.type = 'button';
       b.role = 'menuitem';
-      b.textContent = `${r.active ? '✓ ' : ''}${r.firma}`;
+      b.textContent = `${r.active ? '✓ ' : ''}${r.nazwa}`;
       b.disabled = !r.ready && !r.active;
       if (b.disabled) b.title = r.reason;
       b.addEventListener('click', () => {

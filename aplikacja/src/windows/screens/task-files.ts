@@ -5,7 +5,8 @@ import { fileErrorText, taskFilesModel, versionLine, type LockRow, type TaskFile
 import type { HwState } from '../../logic/heartwood.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import { displayTree, nodeTitle, startCollapsed, treeSummary, treeWriter, type FileNode } from '../../logic/task-files-tree.js';
-import { button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, treeToggle, type Call, type Said } from '../ui.js';
+import type { HwVersion } from '../../logic/heartwood.js';
+import { armed, button, DAEMON_WAIT_MS, el, PICKER_WAIT_MS, runFileAction, treeToggle, type Call, type Said } from '../ui.js';
 
 /** How often an open section reads the task's files again. */
 const REFRESH_MS = 15_000;
@@ -146,6 +147,65 @@ function downloadButton(call: Call, n: FileNode): HTMLButtonElement {
   return download;
 }
 
+/** Question asked before an older version replaces the file on this computer. */
+const RESTORE_QUESTION = 'Przywrócić tę wersję? Plik na tym komputerze zostanie nią zastąpiony. Kliknij jeszcze raz.';
+
+/**
+ * One line of a file's history: the version, "Pobierz kopię" and, for an older one, "Przywróć".
+ *
+ * Call: `historyLine(call, taskId, node, version, newest)`.
+ * Expects: a version of the file; `newest` marks the current one.
+ * Output: the `<li>`. "Przywróć" shows only for an older version with content, and only
+ * when this computer has the file; it asks for a second click.
+ */
+function historyLine(call: Call, taskId: string, n: FileNode, v: HwVersion, newest: boolean): HTMLLIElement {
+  const li = el('li', '', 'history-line');
+  li.append(el('span', `${versionLine(v)}${newest ? ' · obecna' : ''}`, 'history-text'));
+  const actions = el('span', '', 'row-actions');
+  const local = n.change?.versions.find((w) => w.localPath !== null)?.localPath ?? null;
+  if (v.kind !== 'delete') {
+    const copy = button('Pobierz kopię', 'secondary');
+    copy.addEventListener('click', () => void runFileAction(copy, async () => {
+      const { copy: where } = await call('files.download', { space: n.space, path: n.path, version: v.seq }, DAEMON_WAIT_MS);
+      return { text: `Zapisano kopię: ${where}`, kind: 'ok' };
+    }));
+    actions.append(copy);
+  }
+  if (!newest && v.kind !== 'delete' && local !== null) {
+    const restore = button('Przywróć', 'secondary danger');
+    armed(restore, RESTORE_QUESTION, () => runFileAction(restore, async () => {
+      await call('files.restore', { path: local, version: v.seq }, DAEMON_WAIT_MS);
+      reload(call, taskId);
+      return { text: `Przywrócono wersję ${v.seq}. Zmiana czeka na wysłanie.`, kind: 'ok' };
+    }));
+    actions.append(restore);
+  }
+  li.append(actions);
+  return li;
+}
+
+/**
+ * "Historia" of a changed file: opens or closes the list of all its versions.
+ *
+ * Call: `historyButton(call, taskId, node, panel)`.
+ * Expects: a node with a change; `panel` the list the lines go into.
+ * Output: the button; the first click reads `files.history`, the next one closes the list.
+ */
+function historyButton(call: Call, taskId: string, n: FileNode, panel: HTMLElement): HTMLButtonElement {
+  const b = button('Historia', 'secondary');
+  b.addEventListener('click', () => {
+    if (!panel.hidden) { panel.hidden = true; return; }
+    void runFileAction(b, async () => {
+      const { versions } = await call('files.history', { space: n.space, path: n.path }, DAEMON_WAIT_MS);
+      const sorted = [...versions].sort((a, c) => c.seq - a.seq);
+      panel.replaceChildren(...sorted.map((v, i) => historyLine(call, taskId, n, v, i === 0)));
+      panel.hidden = sorted.length === 0;
+      return { text: sorted.length === 0 ? 'Brak zapisanych wersji.' : '', kind: 'ok' };
+    });
+  });
+  return b;
+}
+
 /**
  * Marker of a node's state.
  * Call: `marker(node)`. Expects: a node.
@@ -198,10 +258,12 @@ function nodeItem(call: Call, taskId: string, n: FileNode, depth: number, canEdi
     } else {
       list.hidden = true;
     }
-    if (n.change) actions.append(downloadButton(call, n));
+    const history = el('ul', '', 'versions history');
+    history.hidden = true;
+    if (n.change) actions.append(historyButton(call, taskId, n, history), downloadButton(call, n));
     if (n.lock && canEdit) actions.append(releaseButton(call, taskId, n.lock));
     rowEl.append(actions);
-    li.append(rowEl, list);
+    li.append(rowEl, list, history);
     return li;
   }
   const set = closed.get(taskId) ?? new Set<string>();

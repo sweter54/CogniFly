@@ -22,6 +22,8 @@ export interface Membership {
   heartwood?: FileServer;
   /** The person's role in the company (`admin`, `member`), when `GET /me` gives one. */
   rola?: string;
+  /** Display name of the company, when `GET /me` gives one; the id is shown otherwise. */
+  nazwa?: string;
 }
 
 /** Who the person is (`GET /me`). */
@@ -72,6 +74,7 @@ export class ApiClient {
       return {
         firma: o.org, osoba: name ?? (email || o.org), tryb: o.status === 'active' ? 'cdc' : 'przerwa', cdcUrl: o.endpoints?.cdc ?? '',
         ...(typeof o.role === 'string' && /^[a-z_]{1,32}$/.test(o.role) ? { rola: o.role } : {}),
+        ...(orgName(o) !== undefined ? { nazwa: orgName(o)! } : {}),
       };
     }));
     return { sub, companies };
@@ -204,7 +207,20 @@ function apiError(r: JsonResponse): ApiError {
 }
 
 /** One company of `GET /me` as far as the app reads it. */
-interface OrgEntry { org: string; status: string; role?: unknown; endpoints?: { cdc?: string } }
+interface OrgEntry { org: string; status: string; role?: unknown; name?: unknown; nazwa?: unknown; endpoints?: { cdc?: string } }
+
+/**
+ * Reads the display name of a company from its `GET /me` entry.
+ *
+ * Call: `orgName(entry)`.
+ * Expects: a checked entry; the name may be in `name` or `nazwa`.
+ * Output: the name without invisible or control characters, 1 to 60 characters; `undefined` otherwise.
+ */
+export function orgName(o: { name?: unknown; nazwa?: unknown }): string | undefined {
+  const raw = typeof o.name === 'string' ? o.name : typeof o.nazwa === 'string' ? o.nazwa : '';
+  const clean = raw.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return clean.length >= 1 && clean.length <= 60 ? clean : undefined;
+}
 
 /**
  * Checks one `GET /me` company entry.

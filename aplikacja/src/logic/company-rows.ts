@@ -17,6 +17,8 @@ export type LinkStatus = 'sprawdzam' | 'ok' | 'brak' | 'odmowa' | '';
 /** One line of the company list. */
 export interface CompanyRow {
   firma: string;
+  /** What the person reads: the company's display name, else its id. */
+  nazwa: string;
   /** The person's id in this company (data, shown as text). */
   osoba: string;
   active: boolean;
@@ -73,7 +75,7 @@ export function companyRows(
       const licence = licences[m.firma] ?? { state: 'pending' as const };
       const reason = licence.state !== 'active' ? licenceReason(licence) : MODE_REASONS[m.tryb] ?? '';
       const isActive = m.firma === active;
-      return { firma: m.firma, osoba: m.osoba, active: isActive, ready: reason === '', reason, link: isActive ? link : '' };
+      return { firma: m.firma, nazwa: m.nazwa ?? m.firma, osoba: m.osoba, active: isActive, ready: reason === '', reason, link: isActive ? link : '' };
     });
 }
 
@@ -120,4 +122,15 @@ export function needsLicenceCheck(
  */
 export function noCompanyReady(rows: readonly CompanyRow[]): boolean {
   return rows.length > 0 && rows.every((r) => !r.ready && r.reason !== PENDING_REASON);
+}
+
+/**
+ * The name to show for a company id.
+ *
+ * Call: `companyLabel(view.companies, view.company)`.
+ * Expects: the person's companies and an id.
+ * Output: the display name when known, else the id.
+ */
+export function companyLabel(companies: readonly Membership[], firma: string): string {
+  return companies.find((m) => m.firma === firma)?.nazwa ?? firma;
 }

@@ -59,7 +59,7 @@ describe('companyRows', () => {
 });
 
 describe('statusText', () => {
-  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', osoba: 'o', active: false, ready: true, reason: '', link: '', ...over });
+  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', nazwa: 'a', osoba: 'o', active: false, ready: true, reason: '', link: '', ...over });
 
   it('an_active_ready_row_says_the_state_of_the_link', () => {
     expect(statusText(row({ active: true, link: 'ok' }))).toBe('aktywna · połączona');
@@ -98,7 +98,7 @@ describe('needsLicenceCheck', () => {
 });
 
 describe('noCompanyReady', () => {
-  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', osoba: 'o', active: false, ready: false, reason: 'x', link: '', ...over });
+  const row = (over: Partial<CompanyRow>): CompanyRow => ({ firma: 'a', nazwa: 'a', osoba: 'o', active: false, ready: false, reason: 'x', link: '', ...over });
 
   it('true_only_when_every_row_is_decided_and_none_is_ready', () => {
     expect(noCompanyReady([row({}), row({ firma: 'b' })])).toBe(true);
