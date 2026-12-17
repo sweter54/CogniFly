@@ -135,6 +135,10 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string; heartwood?: unknown; rola?: string }[],
     /** Answer of the Platforma `GET /catalog` (status, body); `null` = 404. */
     catalog: null as [number, unknown] | null, catalogCalls: [] as string[],
+    /** Answer of the Platforma `GET /catalog/findings`; `null` = 404 (a Platforma before the route). */
+    findings: null as [number, unknown] | null, findingsCalls: [] as string[],
+    /** Answers of `POST /catalog/requests` in order (201 when none is left) and what was sent. */
+    requests: [] as [number, unknown][], requestCalls: [] as { url: string; method: string; body: unknown }[],
     /** Companies without an address of their own get `hwOf(firma)`; `null` = none. */
     noFileServer: new Set<string>(),
     cdcUrl: CDC, contexts: null as unknown[] | null, cdcDown: false,
@@ -201,6 +205,15 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
         sub: ME, email: 'm@x.pl',
         orgs: state.firmy.map((f) => ({ org: f.firma, name: f.firma, status: f.tryb === 'cdc' ? 'active' : 'suspended', role: f.rola ?? 'member', licences: {}, instances: [], endpoints: { cdc: state.cdcUrl } })),
       });
+    }
+    if (url.startsWith(`${DEFAULT_CONFIG.identityUrl}/catalog/findings?`)) {
+      state.findingsCalls.push(url);
+      return state.findings ? json(state.findings[0], state.findings[1]) : json(404, { code: 'NOT_FOUND' });
+    }
+    if (url.startsWith(`${DEFAULT_CONFIG.identityUrl}/catalog/requests?`)) {
+      state.requestCalls.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : undefined });
+      const answer = state.requests.shift() ?? [201, { id: 'req_1', type: 'finding' }];
+      return json(answer[0], answer[1]);
     }
     if (url.startsWith(`${DEFAULT_CONFIG.identityUrl}/catalog?`)) {
       state.catalogCalls.push(url);
@@ -2199,6 +2212,86 @@ describe('skills and agents', () => {
     state.catalog = [500, {}];
     view = await c.handlers()['skills.list']!({}) as SkillsView;
     expect(view.catalogNote).toMatch(/^Nie udało się wczytać katalogu/);
+  });
+
+  describe('"Do zamówienia"', () => {
+    const SRC = '0123456789abcdef';
+    const finding = (path: string, over: Record<string, unknown> = {}) => ({
+      source: SRC, repo: 'anthropics/skills', path, name: path.split('/').at(-1), description: `O ${path}.`, licence: 'Apache-2.0', files: 3, scripts: 1,
+      url: `https://github.com/anthropics/skills/tree/${SHA}/${path}`, ...over,
+    });
+
+    it('reads the findings next to the catalog with the same token; admin asks, a sent request keeps its date', async () => {
+      const { c, state, ports } = await running({ stdout: MCS_LIST, rola: 'admin' });
+      state.cdcAnswer['/me/items'] = [200, { items: [] }];
+      state.cdcAnswer['/skills'] = [200, []];
+      state.catalog = [200, { items: [entry('vat')] }];
+      state.findings = [200, { findings: [finding('skills/xlsx'), finding('skills/docx', { requestedAt: '2026-12-17T10:00:00Z' })] }];
+      const view = await c.handlers()['skills.list']!({}) as SkillsView;
+      expect(state.findingsCalls.at(-1)).toBe(`${DEFAULT_CONFIG.identityUrl}/catalog/findings?product=cdc&org=pilot`);
+      expect(view.findings?.map((f) => [f.title, f.action, f.requestedAt])).toEqual([['docx', 'requested', '2026-12-17T10:00:00Z'], ['xlsx', 'request', null]]);
+      expect(view.offers.map((o) => o.catalogKey)).toEqual(['vat']);
+      const auth = (part: string) => vi.mocked(ports.fetch).mock.calls.filter(([u]) => String(u).includes(part)).map(([, init]) => (init.headers as Record<string, string>).Authorization).at(-1);
+      expect(auth('/catalog/findings?')).toBe(auth('/catalog?'));
+      expect(auth('/catalog/findings?')).toMatch(/^Bearer /);
+    });
+
+    it('a person who is not the admin is told to ask the admin', async () => {
+      const { c, state } = await running({ stdout: MCS_LIST });
+      state.findings = [200, { findings: [finding('skills/xlsx')] }];
+      const view = await c.handlers()['skills.list']!({}) as SkillsView;
+      expect([view.admin, view.findings?.map((f) => f.action)]).toEqual([false, ['admin-only']]);
+    });
+
+    it('a 404 or 400 of an older Platforma (or any other refusal) hides the filter and leaves the rest of the screen alone', async () => {
+      const { c, state } = await running({ stdout: MCS_LIST, rola: 'admin' });
+      state.cdcAnswer['/me/items'] = [200, { items: [] }];
+      state.cdcAnswer['/skills'] = [200, []];
+      state.cdcAnswer['/agents'] = [200, [AGENT]]; // read again for every answer below
+      state.catalog = [200, { items: [entry('vat'), entry('ext-pdf', { origin: ORIGIN })] }];
+      for (const answer of [null, [400, { code: 'BAD_REQUEST', field: 'key' }], [403, { code: 'FORBIDDEN' }], [500, {}], [200, { nope: [] }]] as ([number, unknown] | null)[]) {
+        state.findings = answer;
+        const view = await c.handlers()['skills.list']!({}) as SkillsView;
+        expect(view.findings, JSON.stringify(answer)).toBeNull();
+        expect(view.offers.map((o) => o.catalogKey)).toEqual(['ext-pdf', 'vat']);
+        expect(view.items.map((i) => i.name)).toEqual(['pdf']);
+        expect(view.catalogNote).toBeNull();
+      }
+    });
+
+    it('"Poproś MCS o przyjęcie" sends the finding to the Platforma with the person token', async () => {
+      const { c, state } = await running({ rola: 'admin' });
+      expect(await c.handlers()['skills.requestFinding']!({ source: SRC, path: 'skills/xlsx' })).toEqual({ ok: true });
+      expect(state.requestCalls).toEqual([{ url: `${DEFAULT_CONFIG.identityUrl}/catalog/requests?org=pilot`, method: 'POST', body: { type: 'finding', source: SRC, path: 'skills/xlsx' } }]);
+      await c.handlers()['skills.requestFinding']!({ source: SRC, path: '' });
+      expect(state.requestCalls.at(-1)!.body).toEqual({ type: 'finding', source: SRC, path: '' });
+    });
+
+    it('every refusal of the request is Polish', async () => {
+      const { c, state } = await running({ rola: 'admin' });
+      const cases: [[number, unknown], string][] = [
+        [[403, { code: 'FORBIDDEN' }], 'Prosić MCS może tylko admin firmy.'],
+        [[404, { code: 'NOT_FOUND' }], 'Tego skilla nie ma już w źródle. Odśwież listę.'],
+        [[409, { code: 'REQUEST_PENDING' }], 'Prośba już wysłana.'],
+        [[409, { code: 'ALREADY_AVAILABLE' }], 'MCS już przyjął ten skill. Odśwież listę.'],
+        [[409, { code: 'TOO_MANY_REQUESTS' }], 'Firma ma za dużo otwartych próśb do MCS.'],
+        [[409, { code: 'REQUEST_DECIDED' }], 'Nie udało się. Spróbuj ponownie.'],
+        [[400, { code: 'BAD_REQUEST', field: 'path' }], 'Nie udało się. Spróbuj ponownie.'],
+        [[500, {}], 'Nie udało się. Spróbuj ponownie.'],
+      ];
+      for (const [answer, text] of cases) {
+        state.requests.push(answer);
+        await expect(c.handlers()['skills.requestFinding']!({ source: SRC, path: 'skills/xlsx' }), text).rejects.toMatchObject({ code: 'REQUEST_FINDING', text });
+      }
+    });
+
+    it('refuses bad parameters before anything is sent', async () => {
+      const { c, state } = await running({ rola: 'admin' });
+      for (const bad of [{}, { source: SRC }, { path: 'x' }, { source: '../x', path: 'x' }, { source: SRC, path: '../x' }, { source: SRC, path: '/abs' }, { source: SRC, path: 'a\\b' }, { source: SRC, path: 7 }, { source: 'a'.repeat(65), path: 'x' }]) {
+        await expect(c.handlers()['skills.requestFinding']!(bad), JSON.stringify(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      }
+      expect(state.requestCalls).toEqual([]);
+    });
   });
 
   it('"Zainstaluj dla firmy": CDC first, then everything is downloaded', async () => {

@@ -2,10 +2,11 @@
 // item: "Zainstalowane" (what the person gets or turned off for
 // themselves, from the Heartwood client's list and CDC) and "Dostępne"
 // (the company's catalog in the Platforma, without what the company
-// already has). Pure functions; every text from people stays data (the
-// window shows it as plain text).
+// already has, and under the filter "Do zamówienia" the skills MCS found
+// in its sources but has not accepted yet). Pure functions; every text
+// from people stays data (the window shows it as plain text).
 import type { CdcAgent, CdcMeItem, ReleaseTarget } from '@cognifly/wspolne/cdc';
-import { entryOf, type CatalogEntry, type CatalogOrigin } from './catalog.js';
+import { entryOf, type CatalogEntry, type CatalogOrigin, type OrgFinding } from './catalog.js';
 import { DESCRIPTION_CHARS, SKILL_REF, diskName, isOff, needsPull, prose, type SkillRow } from './skills.js';
 import { clip } from './text.js';
 
@@ -15,30 +16,36 @@ export type Source = 'firma' | 'mcs' | 'zewnetrzne' | 'moje';
 /** The two panels of the screen. */
 export type Panel = 'zainstalowane' | 'dostepne';
 
-/** Filter of the source. */
-export type SourceFilter = 'wszystkie' | Source;
+/**
+ * Filter of the source. `do-zamowienia` is not a source: it shows only the
+ * findings MCS has not accepted yet, and no other filter shows them.
+ */
+export type SourceFilter = 'wszystkie' | Source | 'do-zamowienia';
 
 /** Order of the filters on the screen. */
-export const FILTERS: readonly SourceFilter[] = ['wszystkie', 'firma', 'mcs', 'zewnetrzne', 'moje'];
+export const FILTERS: readonly SourceFilter[] = ['wszystkie', 'firma', 'mcs', 'zewnetrzne', 'moje', 'do-zamowienia'];
 
 /**
- * Filters a panel shows: "Dostępne" holds only MCS and external items.
+ * Filters a panel shows: "Dostępne" holds only MCS and external items and,
+ * when the Platforma lists findings, "Do zamówienia"; "Zainstalowane" never
+ * has "Do zamówienia".
  *
- * Call: `panelFilters('dostepne')`.
+ * Call: `panelFilters('dostepne', view.findings !== null)`.
  * Output: the filters in screen order.
  */
-export function panelFilters(panel: Panel): readonly SourceFilter[] {
-  return panel === 'dostepne' ? FILTERS.filter((f) => f !== 'firma' && f !== 'moje') : FILTERS;
+export function panelFilters(panel: Panel, findings = false): readonly SourceFilter[] {
+  if (panel === 'zainstalowane') return FILTERS.filter((f) => f !== 'do-zamowienia');
+  return FILTERS.filter((f) => f !== 'firma' && f !== 'moje' && (f !== 'do-zamowienia' || findings));
 }
 
 /**
- * The filter to keep when the panel changes.
+ * The filter to keep when the panel changes (or the findings go away).
  *
- * Call: `filterFor('dostepne', 'firma')`.
+ * Call: `filterFor('dostepne', 'firma')`, `filterFor('dostepne', filter, view.findings !== null)`.
  * Output: the same filter when the panel has it, otherwise "wszystkie".
  */
-export function filterFor(panel: Panel, filter: SourceFilter): SourceFilter {
-  return panelFilters(panel).includes(filter) ? filter : 'wszystkie';
+export function filterFor(panel: Panel, filter: SourceFilter, findings = false): SourceFilter {
+  return panelFilters(panel, findings).includes(filter) ? filter : 'wszystkie';
 }
 
 /** What is on disk compared with what the person gets. */
@@ -123,6 +130,109 @@ export interface OfferItem {
   /** Version the company has (admin only; `null` when not installed or unknown). */
   firmVersion: number | null;
   action: OfferAction;
+}
+
+/** What the person can do with a finding of "Do zamówienia". */
+export type FindingAction =
+  /** Admin: ask MCS to accept it for the company. */
+  | 'request'
+  /** The company asked already (`requestedAt`). */
+  | 'requested'
+  /** Not an admin: only the company's admin asks. */
+  | 'admin-only';
+
+/** One skill MCS found and has not accepted yet ("Do zamówienia"): nothing to install, no key, no version. */
+export interface FindingItem {
+  /** `znalezisko:<source>:<path>`, unique on the screen. */
+  key: string;
+  /** Always a skill (sources hold skill folders). */
+  kind: 'skill';
+  /** Id of the MCS source (Platforma). */
+  sourceId: string;
+  /** Folder of the skill in the repository (`''` = root). */
+  path: string;
+  /** `owner/name` on github.com. */
+  repo: string;
+  /** The name from its `SKILL.md`. */
+  title: string;
+  description: string | null;
+  licence: string | null;
+  files: number;
+  scripts: number;
+  /** Checked GitHub tree link of the folder, `null` when there is none. */
+  url: string | null;
+  requestedAt: string | null;
+  action: FindingAction;
+}
+
+/** Badge of every finding: MCS has not checked it. */
+export const UNCHECKED_LABEL = 'Niesprawdzony przez MCS';
+
+/**
+ * Builds "Do zamówienia" from the Platforma's findings.
+ *
+ * Call: `findingItems(findings, view.admin)`.
+ * Expects: the findings (`listFindings`) and whether the person is the
+ * company's admin (as for "Zainstaluj dla firmy").
+ * Output: one item per finding, sorted by name: `requested` when the
+ * company asked already, else `request` for an admin and `admin-only`
+ * for anyone else.
+ */
+export function findingItems(findings: readonly OrgFinding[], admin: boolean): FindingItem[] {
+  return findings.map((f): FindingItem => ({
+    key: `znalezisko:${f.source}:${f.path}`, kind: 'skill', sourceId: f.source, path: f.path, repo: f.repo, title: f.name,
+    description: f.description, licence: f.licence, files: f.files, scripts: f.scripts, url: f.url, requestedAt: f.requestedAt,
+    action: f.requestedAt !== null ? 'requested' : admin ? 'request' : 'admin-only',
+  })).sort(byTitle);
+}
+
+/**
+ * Day and month of a request, for the screen.
+ *
+ * Call: `requestedDay('2026-12-17T10:00:00Z')` gives `17.12`.
+ * Output: `DD.MM` in local time; `''` for a value that is not a date.
+ */
+export function requestedDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * What a finding's request stands at, in words.
+ *
+ * Call: `requestedText(finding)`.
+ * Output: `Prośba wysłana DD.MM` once the company asked, else `null`.
+ */
+export function requestedText(f: Pick<FindingItem, 'requestedAt'>): string | null {
+  if (f.requestedAt === null) return null;
+  const day = requestedDay(f.requestedAt);
+  return day ? `Prośba wysłana ${day}` : 'Prośba wysłana';
+}
+
+/**
+ * State shown in a row of "Do zamówienia".
+ *
+ * Call: `findingState(finding)`.
+ * Output: `prośba wysłana` once the company asked, else `do zamówienia`.
+ */
+export function findingState(f: FindingItem): string {
+  return f.action === 'requested' ? 'prośba wysłana' : 'do zamówienia';
+}
+
+/**
+ * What the details of a finding say about getting it.
+ *
+ * Call: `findingNote(finding)`.
+ * Output: one sentence for the person's case: the date of the request,
+ * that the admin asks, or what asking does.
+ */
+export function findingNote(f: FindingItem): string {
+  switch (f.action) {
+    case 'requested': return `${requestedText(f)}. Gdy MCS go przyjmie, będzie w „Dostępne” do instalacji.`;
+    case 'admin-only': return 'Poproś admina firmy.';
+    case 'request': return 'MCS jeszcze nie sprawdził tego skilla. Po przyjęciu przez MCS zainstalujesz go dla firmy w „Dostępne”.';
+  }
 }
 
 /** A skill or agent of the company's lists in CDC (what an admin sees), with its kind. */
@@ -382,6 +492,17 @@ export function offerMatches(o: OfferItem, query: string): boolean {
 }
 
 /**
+ * Tells whether a finding matches the search.
+ *
+ * Call: `findingMatches(finding, 'xlsx')`.
+ * Output: true when every word is in the name, the description, the
+ * repository or the folder.
+ */
+export function findingMatches(f: FindingItem, query: string): boolean {
+  return textMatches([f.title, f.description ?? '', f.repo, f.path], query);
+}
+
+/**
  * Tells whether a source passes the filter.
  *
  * Call: `inFilter('mcs', 'wszystkie')`.
@@ -413,15 +534,31 @@ export function visibleOffers(list: readonly OfferItem[], filter: SourceFilter, 
 }
 
 /**
+ * Rows of "Do zamówienia".
+ *
+ * Call: `visibleFindings(findings, filter, query)`.
+ * Output: only under the filter "Do zamówienia": the findings that match
+ * the search, by name; none under any other filter.
+ */
+export function visibleFindings(list: readonly FindingItem[] | null, filter: SourceFilter, query: string): FindingItem[] {
+  if (filter !== 'do-zamowienia' || list === null) return [];
+  return list.filter((f) => findingMatches(f, query)).sort(byTitle);
+}
+
+/**
  * Counters of the panels.
  *
- * Call: `panelCounts(items, offers, filter, query)`.
+ * Call: `panelCounts(items, offers, filter, query, findings)`.
+ * Expects: the findings, `null` when the Platforma lists none (no filter).
  * Output: how many rows each panel shows with this search and the filter
  * it would have after switching to it (`filterFor`).
  */
-export function panelCounts(items: readonly GalleryItem[], list: readonly OfferItem[], filter: SourceFilter, query: string): Record<Panel, number> {
+export function panelCounts(
+  items: readonly GalleryItem[], list: readonly OfferItem[], filter: SourceFilter, query: string, findings: readonly FindingItem[] | null = null,
+): Record<Panel, number> {
   const g = installedGroups(items, filterFor('zainstalowane', filter), query);
-  return { zainstalowane: g.todo.length + g.rest.length, dostepne: visibleOffers(list, filterFor('dostepne', filter), query).length };
+  const f = filterFor('dostepne', filter, findings !== null);
+  return { zainstalowane: g.todo.length + g.rest.length, dostepne: visibleOffers(list, f, query).length + visibleFindings(findings, f, query).length };
 }
 
 /**
@@ -514,7 +651,7 @@ export function removeConfirmation(i: GalleryItem, items: readonly GalleryItem[]
 
 /** Words of the sources (badges and filters). */
 export const SOURCE_LABEL: Record<Source, string> = { firma: 'Firma', mcs: 'MCS', zewnetrzne: 'Zewnętrzny', moje: 'Moje' };
-export const FILTER_LABEL: Record<SourceFilter, string> = { wszystkie: 'Wszystkie', firma: 'Firma', mcs: 'MCS', zewnetrzne: 'Zewnętrzne', moje: 'Moje' };
+export const FILTER_LABEL: Record<SourceFilter, string> = { wszystkie: 'Wszystkie', firma: 'Firma', mcs: 'MCS', zewnetrzne: 'Zewnętrzne', moje: 'Moje', 'do-zamowienia': 'Do zamówienia' };
 
 /**
  * State shown in a row of "Dostępne".
@@ -556,6 +693,7 @@ export function offerNote(o: OfferItem): string {
 export function emptyText(panel: Panel, filter: SourceFilter, query: string): string {
   if (fold(query).trim() !== '') return 'Nic nie pasuje do wyszukiwania.';
   if (panel === 'dostepne') {
+    if (filter === 'do-zamowienia') return 'MCS nie ma teraz w źródłach skilli, o które firma mogłaby poprosić.';
     if (filter === 'firma' || filter === 'moje') return 'W Dostępnych są pozycje z katalogu MCS: od MCS i zewnętrzne.';
     if (filter === 'zewnetrzne') return 'MCS nie udostępnił firmie skilli z repozytoriów zewnętrznych, których firma jeszcze nie ma.';
     return 'Firma ma już wszystko, co MCS jej udostępnia.';

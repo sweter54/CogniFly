@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  REQUEST_ANCHOR, REQUEST_PAGE_PATH, entryOf, licencePath, isOriginLink, originLink, parseCatalogPage, parseEntry, parseOrigin, requestPageUrl,
+  REQUEST_ANCHOR, REQUEST_PAGE_PATH, entryOf, licencePath, isOriginLink, listFindings, originLink, parseCatalogPage, parseEntry, parseFinding, parseFindings,
+  parseOrigin, requestFinding, requestPageUrl, type PlatformaCall,
 } from '../src/logic/catalog.js';
+import { ApiError } from '../src/logic/errors.js';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const origin = { type: 'external' as const, repo: 'anthropics/skills', path: 'skills/pdf', commit: SHA, licence: 'Apache-2.0', licenceFile: null, scripts: true };
@@ -88,5 +90,74 @@ describe('catalog keys and links', () => {
     expect(licencePath({ ...origin, path: 'document-skills/pdf', licenceFile: 'LICENSE.txt' })).toBe('document-skills/pdf/LICENSE.txt');
     expect(licencePath({ ...origin, path: '', licenceFile: 'LICENSE' })).toBe('LICENSE');
     expect(licencePath({ ...origin, licenceFile: null })).toBeNull();
+  });
+});
+
+describe('findings ("Do zamówienia")', () => {
+  const finding = (over: Record<string, unknown> = {}) => ({
+    source: '0123456789abcdef', repo: 'anthropics/skills', path: 'skills/xlsx', name: 'xlsx', description: 'Arkusze Excela.', licence: 'Apache-2.0',
+    files: 4, scripts: 2, url: `https://github.com/anthropics/skills/tree/${SHA}/skills/xlsx`, ...over,
+  });
+
+  it('reads an OrgFinding of the contract', () => {
+    expect(parseFinding(finding({ requestedAt: '2026-12-17T10:00:00.000Z' }))).toEqual({
+      source: '0123456789abcdef', repo: 'anthropics/skills', path: 'skills/xlsx', name: 'xlsx', description: 'Arkusze Excela.', licence: 'Apache-2.0',
+      files: 4, scripts: 2, url: `https://github.com/anthropics/skills/tree/${SHA}/skills/xlsx`, requestedAt: '2026-12-17T10:00:00.000Z',
+    });
+    expect(parseFinding(finding({ licence: undefined, description: '' }))).toMatchObject({ licence: null, description: null, requestedAt: null });
+    expect(parseFinding(finding({ path: '' }))?.path).toBe('');
+  });
+
+  it('skips a finding with a bad source, repository, folder, name or count', () => {
+    for (const bad of [
+      finding({ source: '../x' }), finding({ source: 1 }), finding({ repo: 'a/b/c' }), finding({ path: '../etc' }), finding({ path: 'a\\b' }),
+      finding({ name: '  ' }), finding({ files: -1 }), finding({ scripts: 1.5 }), finding({ files: '3' }), 'x', null,
+    ]) expect(parseFinding(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it('keeps only a GitHub tree link of a commit of its own repository, and a requestedAt that is a date', () => {
+    for (const url of [`https://github.com/anthropics/skills/tree/main/skills/xlsx`, `https://github.com/evil/skills/tree/${SHA}/skills/xlsx`, 'javascript:alert(1)', 42]) {
+      expect(parseFinding(finding({ url }))?.url, String(url)).toBeNull();
+    }
+    expect(parseFinding(finding({ requestedAt: 'wczoraj' }))?.requestedAt).toBeNull();
+  });
+
+  it('keeps an HTML description as plain text', () => {
+    expect(parseFinding(finding({ description: '<img src=x onerror=alert(1)>', name: '<b>x</b>' }))).toMatchObject({ description: '<img src=x onerror=alert(1)>', name: '<b>x</b>' });
+  });
+
+  it('reads the answer: no list is null, one finding per source and folder', () => {
+    expect(parseFindings({ items: [] })).toBeNull();
+    expect(parseFindings({ findings: [finding(), finding(), finding({ path: 'skills/pdf' }), { zle: 1 }] })?.map((f) => f.path)).toEqual(['skills/xlsx', 'skills/pdf']);
+  });
+
+  it('listFindings: the route, and any answer other than 200 is an ApiError with the Platforma code', async () => {
+    const answers: [number, unknown][] = [[200, { findings: [finding()] }], [404, { code: 'NOT_FOUND' }], [400, { code: 'BAD_REQUEST', field: 'key' }], [403, {}], [200, {}]];
+    const seen: string[] = [];
+    const call: PlatformaCall = async (method, path) => {
+      seen.push(`${method} ${path}`);
+      const [status, json] = answers.shift()!;
+      return { status, json };
+    };
+    expect((await listFindings(call, 'pilot ksiegowosc')).map((f) => f.name)).toEqual(['xlsx']);
+    expect(seen).toEqual(['GET /catalog/findings?product=cdc&org=pilot%20ksiegowosc']);
+    await expect(listFindings(call, 'pilot')).rejects.toEqual(new ApiError(404, 'NOT_FOUND'));
+    await expect(listFindings(call, 'pilot')).rejects.toEqual(new ApiError(400, 'BAD_REQUEST'));
+    await expect(listFindings(call, 'pilot')).rejects.toEqual(new ApiError(403, 'HTTP_403'));
+    await expect(listFindings(call, 'pilot')).rejects.toEqual(new ApiError(200, 'FINDINGS_INVALID'));
+  });
+
+  it('requestFinding: the body of the contract, 201 only is success', async () => {
+    const sent: unknown[] = [];
+    const answers: [number, unknown][] = [[201, { id: 'r' }], [200, {}], [409, { code: 'TOO_MANY_REQUESTS' }]];
+    const call: PlatformaCall = async (method, path, body) => {
+      sent.push([method, path, body]);
+      const [status, json] = answers.shift()!;
+      return { status, json };
+    };
+    await requestFinding(call, 'pilot', '0123456789abcdef', 'skills/xlsx');
+    expect(sent).toEqual([['POST', '/catalog/requests?org=pilot', { type: 'finding', source: '0123456789abcdef', path: 'skills/xlsx' }]]);
+    await expect(requestFinding(call, 'pilot', 's', 'p')).rejects.toEqual(new ApiError(200, 'HTTP_200'));
+    await expect(requestFinding(call, 'pilot', 's', 'p')).rejects.toEqual(new ApiError(409, 'TOO_MANY_REQUESTS'));
   });
 });

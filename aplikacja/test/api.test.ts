@@ -115,6 +115,36 @@ describe('ApiClient', () => {
     await expect(api.catalog('pilot')).rejects.toEqual(new ApiError(200, 'CATALOG_INVALID'));
   });
 
+  it('findings: GET /catalog/findings with the person token, as the catalog', async () => {
+    const SHA = 'ab'.repeat(20);
+    const f = { source: '0123456789abcdef', repo: 'anthropics/skills', path: 'skills/xlsx', name: 'xlsx', description: 'Arkusze.', files: 3, scripts: 1, url: `https://github.com/anthropics/skills/tree/${SHA}/skills/xlsx` };
+    const { api, calls } = setup([{ status: 200, body: { findings: [f] } }, { status: 404, body: { code: 'NOT_FOUND' } }, { status: 200, body: { items: [] } }]);
+    expect((await api.findings('pilot')).map((x) => [x.source, x.path, x.url])).toEqual([[f.source, f.path, f.url]]);
+    expect(calls[0]!.url).toBe(`${ID_URL}/catalog/findings?product=cdc&org=pilot`);
+    expect(calls[0]!.init.method).toBe('GET');
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer A1');
+    await expect(api.findings('pilot')).rejects.toEqual(new ApiError(404, 'NOT_FOUND'));
+    await expect(api.findings('pilot')).rejects.toEqual(new ApiError(200, 'FINDINGS_INVALID'));
+  });
+
+  it('requestFinding: POST /catalog/requests with the finding, 201 is success, a refusal keeps its code', async () => {
+    const { api, calls } = setup([
+      { status: 201, body: { id: 'req_1', type: 'finding' } },
+      { status: 409, body: { code: 'REQUEST_PENDING' } },
+      { status: 401, body: {} }, { status: 201, body: {} },
+    ]);
+    await api.requestFinding('pilot', '0123456789abcdef', 'skills/xlsx');
+    expect(calls[0]!.url).toBe(`${ID_URL}/catalog/requests?org=pilot`);
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.body).toEqual({ type: 'finding', source: '0123456789abcdef', path: 'skills/xlsx' });
+    expect(header(calls[0]!, 'Authorization')).toBe('Bearer A1');
+    await expect(api.requestFinding('pilot', '0123456789abcdef', 'skills/xlsx')).rejects.toEqual(new ApiError(409, 'REQUEST_PENDING'));
+    await api.requestFinding('pilot', '0123456789abcdef', '');
+    expect(calls.slice(-2).map((c) => [header(c, 'Authorization'), c.body])).toEqual([
+      ['Bearer A1', { type: 'finding', source: '0123456789abcdef', path: '' }], ['Bearer A2', { type: 'finding', source: '0123456789abcdef', path: '' }],
+    ]);
+  });
+
   it('people: reads every page, keeps active people with a sub, named by name or e-mail', async () => {
     const { api, calls } = setup([
       { status: 200, body: { items: PEOPLE.items, cursor: 'c1' } },

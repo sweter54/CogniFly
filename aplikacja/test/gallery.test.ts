@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CdcAgent, CdcMeItem } from '@cognifly/wspolne/cdc';
-import type { CatalogEntry, CatalogOrigin } from '../src/logic/catalog.js';
+import { parseFinding, type CatalogEntry, type CatalogOrigin, type OrgFinding } from '../src/logic/catalog.js';
 import {
-  canRemoveFromFirm, disabledAgents, emptyText, filterFor, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
-  offerNote, offerState, offers, panelCounts, panelFilters, removeConfirmation, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
+  FILTER_LABEL, UNCHECKED_LABEL, canRemoveFromFirm, disabledAgents, emptyText, filterFor, findingItems, findingNote, findingState, firmItems, fold,
+  galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection, offerNote, offerState, offers, panelCounts, panelFilters,
+  removeConfirmation, requestedDay, requestedText, rowState, skillFolder, summary, visibleFindings, visibleOffers, type ReleasableSource,
 } from '../src/logic/gallery.js';
 import { parseSkillsList, type SkillRow } from '../src/logic/skills.js';
 
@@ -315,6 +316,82 @@ describe('filters per panel', () => {
     expect(filterFor('dostepne', 'moje')).toBe('wszystkie');
     expect(filterFor('dostepne', 'zewnetrzne')).toBe('zewnetrzne');
     expect(filterFor('zainstalowane', 'mcs')).toBe('mcs');
+  });
+});
+
+describe('"Do zamówienia"', () => {
+  const SHA = 'cd'.repeat(20);
+  const of = (over: Record<string, unknown> = {}): OrgFinding => parseFinding({
+    source: '0123456789abcdef', repo: 'anthropics/skills', path: 'skills/xlsx', name: 'xlsx', description: 'Arkusze Excela.', licence: 'Apache-2.0',
+    files: 4, scripts: 2, url: `https://github.com/anthropics/skills/tree/${SHA}/skills/xlsx`, ...over,
+  })!;
+  const found = [of(), of({ path: 'skills/pdf', name: 'pdf', scripts: 0, licence: undefined }), of({ path: 'skills/docx', name: 'docx', requestedAt: '2026-12-03T10:00:00Z' })];
+  const catalog = [entry('ext-pdf', { origin: ORIGIN, title: 'PDF' }), entry('vat')];
+
+  it('maps an OrgFinding to a FindingItem, not an offer', () => {
+    expect(findingItems([of({ requestedAt: '2026-12-17T10:00:00Z' })], true)).toEqual([{
+      key: 'znalezisko:0123456789abcdef:skills/xlsx', kind: 'skill', sourceId: '0123456789abcdef', path: 'skills/xlsx', repo: 'anthropics/skills',
+      title: 'xlsx', description: 'Arkusze Excela.', licence: 'Apache-2.0', files: 4, scripts: 2,
+      url: `https://github.com/anthropics/skills/tree/${SHA}/skills/xlsx`, requestedAt: '2026-12-17T10:00:00Z', action: 'requested',
+    }]);
+    expect(findingItems(found, true).map((f) => f.title)).toEqual(['docx', 'pdf', 'xlsx']);
+    expect(UNCHECKED_LABEL).toBe('Niesprawdzony przez MCS');
+  });
+
+  it('admin asks MCS, anyone else is told to ask the admin, a sent request shows its day', () => {
+    const admin = findingItems(found, true);
+    const member = findingItems(found, false);
+    expect(admin.map((f) => [f.title, f.action])).toEqual([['docx', 'requested'], ['pdf', 'request'], ['xlsx', 'request']]);
+    expect(member.map((f) => [f.title, f.action])).toEqual([['docx', 'requested'], ['pdf', 'admin-only'], ['xlsx', 'admin-only']]);
+    expect(findingNote(member[1]!)).toBe('Poproś admina firmy.');
+    expect(findingNote(admin[1]!)).toMatch(/^MCS jeszcze nie sprawdził tego skilla\./);
+    expect(findingNote(admin[0]!)).toMatch(/^Prośba wysłana 03\.12\./);
+    expect([findingState(admin[0]!), findingState(admin[1]!)]).toEqual(['prośba wysłana', 'do zamówienia']);
+  });
+
+  it('writes the day of a request as DD.MM', () => {
+    expect(requestedDay('2026-12-17T10:00:00Z')).toBe('17.12');
+    expect(requestedDay('2026-03-05T12:00:00Z')).toBe('05.03');
+    expect(requestedDay('zle')).toBe('');
+    expect(requestedText({ requestedAt: '2026-12-17T10:00:00Z' })).toBe('Prośba wysłana 17.12');
+    expect(requestedText({ requestedAt: null })).toBeNull();
+  });
+
+  it('shows findings only under "Do zamówienia", and no offer there', () => {
+    const list = findingItems(found, true);
+    const out = offers(catalog, { admin: true, firm: [], mine: [] });
+    for (const f of ['wszystkie', 'mcs', 'zewnetrzne'] as const) expect(visibleFindings(list, f, '')).toEqual([]);
+    expect(visibleFindings(list, 'do-zamowienia', '').map((f) => f.title)).toEqual(['docx', 'pdf', 'xlsx']);
+    expect(visibleFindings(null, 'do-zamowienia', '')).toEqual([]);
+    expect(visibleOffers(out, 'do-zamowienia', '')).toEqual([]);
+    expect(visibleOffers(out, 'wszystkie', '').map((o) => o.catalogKey)).toEqual(['ext-pdf', 'vat']);
+    expect(visibleOffers(out, 'zewnetrzne', '').map((o) => o.catalogKey)).toEqual(['ext-pdf']);
+    expect(visibleFindings(list, 'do-zamowienia', 'arkusze xlsx').map((f) => f.title)).toEqual(['xlsx']);
+    expect(visibleFindings(list, 'do-zamowienia', 'skills/pdf').map((f) => f.title)).toEqual(['pdf']);
+  });
+
+  it('the filter is in "Dostępne" only while the Platforma lists findings', () => {
+    expect(panelFilters('dostepne', true)).toEqual(['wszystkie', 'mcs', 'zewnetrzne', 'do-zamowienia']);
+    expect(panelFilters('dostepne', false)).toEqual(['wszystkie', 'mcs', 'zewnetrzne']);
+    expect(panelFilters('zainstalowane', true)).not.toContain('do-zamowienia');
+    expect(filterFor('dostepne', 'do-zamowienia', true)).toBe('do-zamowienia');
+    expect(filterFor('dostepne', 'do-zamowienia', false)).toBe('wszystkie');
+    expect(filterFor('zainstalowane', 'do-zamowienia', true)).toBe('wszystkie');
+    expect(FILTER_LABEL['do-zamowienia']).toBe('Do zamówienia');
+  });
+
+  it('counts the findings only under their filter', () => {
+    const list = findingItems(found, true);
+    const out = offers(catalog, { admin: true, firm: [], mine: [] });
+    expect(panelCounts([], out, 'wszystkie', '', list).dostepne).toBe(2);
+    expect(panelCounts([], out, 'do-zamowienia', '', list)).toEqual({ zainstalowane: 0, dostepne: 3 });
+    expect(panelCounts([], out, 'do-zamowienia', '', null).dostepne).toBe(2);
+    expect(emptyText('dostepne', 'do-zamowienia', '')).toMatch(/^MCS nie ma teraz/);
+  });
+
+  it('keeps an HTML description as text', () => {
+    const [f] = findingItems([of({ description: '<img src=x onerror=alert(1)>' })], true);
+    expect(f!.description).toBe('<img src=x onerror=alert(1)>');
   });
 });
 
