@@ -2,7 +2,7 @@
 // (`./work.mjs`); bundlowane esbuildem do `cli/dist/cognifly.mjs`.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, kod, wyloguj } from './sesja.mjs';
+import { Stan, katalog, czytaj, zapisz, usun, punktCognito, cognito, odswiez, zaloguj, kod, wyloguj } from './sesja.mjs';
 import { firmaPolecenia, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
 import { autosaveStatus, clearSnapshots, setAutosave } from './autosave.mjs';
 import { inbox, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
@@ -250,6 +250,23 @@ function localAutosave(kat, sub) {
 }
 
 /**
+ * Ends the stored session at Cognito (RevokeToken) before `wyloguj` removes
+ * the files; best effort: offline, no configuration or an already invalid
+ * token must not keep the person logged in here (3 s limit).
+ *
+ * Call: `await uniewaznijSesje(kat, env)`.
+ * Output: none; every failure is swallowed.
+ */
+async function uniewaznijSesje(kat, env) {
+  try {
+    const sesja = czytaj(kat, 'sesja.json');
+    const konf = wczytajKonfiguracje(env);
+    if (typeof sesja?.refreshToken !== 'string' || !konf.klientCognito) return;
+    await cognito(punktCognito(konf, env), 'RevokeToken', { Token: sesja.refreshToken, ClientId: konf.klientCognito }, AbortSignal.timeout(3000));
+  } catch { /* the local logout goes on */ }
+}
+
+/**
  * Runs one CLI command.
  *
  * Call: `await wykonaj(process.argv.slice(2))`.
@@ -264,7 +281,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
   const polecenie = poz[0];
   const kat = katalog(env);
   try {
-    if (polecenie === 'wyloguj') { zapomnijDostep(kat); return wyloguj(kat); }
+    if (polecenie === 'wyloguj') { await uniewaznijSesje(kat, env); zapomnijDostep(kat); return wyloguj(kat); }
     if (polecenie === 'konfiguruj') return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan('BLAD', { kod: 'NIEZNANE_POLECENIE' });
     const a = argumenty(polecenie, poz, opcje);

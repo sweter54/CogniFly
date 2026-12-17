@@ -175,6 +175,7 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
         return json(200, { AuthenticationResult: { AccessToken: `A${state.refreshes + 1}`, ExpiresIn: 3600 } });
       }
       const target = (init.headers as Record<string, string>)['X-Amz-Target'];
+      if (target?.endsWith('RevokeToken')) return json(200, {});
       if (target?.endsWith('InitiateAuth')) return json(200, { ChallengeName: 'EMAIL_OTP', Session: 'S' });
       const code = (JSON.parse(String(init.body)) as { ChallengeResponses: { EMAIL_OTP_CODE: string } }).ChallengeResponses.EMAIL_OTP_CODE;
       if (code !== '123456') return json(400, { __type: 'CodeMismatchException' });
@@ -791,6 +792,20 @@ describe('Controller', () => {
     expect(await c.handlers()['session.logout']!({ yes: true })).toEqual({ ok: true });
     expect(await ports.vault.read()).toBeNull();
     expect(c.current()).toMatchObject({ loggedIn: false, tasks: [], email: null, sub: null, notifications: [] });
+  });
+
+  it('logout revokes the refresh token at Cognito and still logs out when that fails', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    await c.handlers()['session.logout']!({ yes: true });
+    const revoke = state.cognito.find((b) => (b as { Token?: string }).Token);
+    expect(revoke).toEqual({ Token: expect.any(String), ClientId: DEFAULT_CONFIG.clientId });
+    const again = setup({ tasks: [task(1)] });
+    await again.c.start();
+    again.state.offline = true;
+    await again.c.handlers()['session.logout']!({ yes: true });
+    expect(await again.ports.vault.read()).toBeNull();
+    expect(ports).toBeDefined();
   });
 
   it('a network error surfaces as NetworkError to the login window', async () => {

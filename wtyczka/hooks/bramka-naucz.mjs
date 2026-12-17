@@ -13,6 +13,8 @@
 //   new session with the command gets nothing);
 // - `zaproponuj --zrodlo auto_memory`: the human typed
 //   `/cognifly:naucz-podsumuj` earlier in this session.
+// `cognifly konfiguruj` (where the token goes) runs only for addresses the
+// person typed in their latest plain message.
 // A note of Claude's memory in the company folder (`.claude/memory`) leaves
 // only through a decision CDC confirmed (the CLI removes it) or when the
 // person's latest message names its file: a Bash call that deletes, moves
@@ -32,6 +34,9 @@ const LIST_COMMANDS = ['naucz', 'naucz-podsumuj'];
 
 /** Any learning change, wherever it appears in a shell command (fail closed). */
 const CHANGE = /\bnauka["']?\s+["']?(przyjmij|odrzuc|usun|cofnij|zaproponuj)\b/;
+
+/** A call of the CLI's `konfiguruj` (it stores where the person's token goes), wherever it appears in a shell command (fail closed). */
+const KONFIGURUJ = /cognifly(?:\.mjs)?["']?\s+["']?konfiguruj\b/;
 
 /** The plugin root as this hook sees it. */
 const ROOT = process.env.CLAUDE_PLUGIN_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -200,6 +205,34 @@ export function memoryVerdict(entries, names) {
 }
 
 /**
+ * Decides a `cognifly konfiguruj` call from the transcript: it points the
+ * person's token at the addresses it gets, so it runs only when the latest
+ * message the person typed (plain text, not a command) contains every
+ * address of the call (`--adres-tozsamosci`, `--adres-cdc`).
+ *
+ * Call: `konfigurujVerdict(entries, command)`.
+ * Expects: the transcript entries and the Bash command.
+ * Output: null to allow, or the reason (Polish) to block.
+ */
+export function konfigurujVerdict(entries, command) {
+  const w = words(String(command ?? '').replace(/\s*<<-?\s*'(\w+)'\n[\s\S]*?\n\1\s*$/, ''));
+  const ask = 'CogniFly: adresy, do których trafia token osoby (--adres-tozsamosci, --adres-cdc), ustawia tylko osoba. '
+    + 'Poproś ją, żeby wpisała je w wiadomości, i wywołaj `konfiguruj` jednym prostym poleceniem z dokładnie tymi adresami.';
+  if (!w || w.length < 3 || !/(^|\/)node$/.test(w[0]) || !isOurCli(w[1]) || w[2] !== 'konfiguruj') return ask;
+  const addresses = ['--adres-tozsamosci', '--adres-cdc'].flatMap((f) => {
+    const i = w.indexOf(f);
+    return i >= 0 && w[i + 1] ? [w[i + 1].replace(/^https:\/\//, '').replace(/\/+$/, '')] : [];
+  });
+  let said = '';
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const t = humanText(entries[i]);
+    if (t !== null) { said = typedCommand(t) ? '' : t; break; }
+  }
+  if (addresses.length && addresses.every((a) => said.toLowerCase().includes(a.toLowerCase()))) return null;
+  return ask;
+}
+
+/**
  * Text the human typed in a transcript entry, or null for tool results,
  * meta entries (e.g. a command's expanded prompt) and other entries.
  *
@@ -341,13 +374,15 @@ function main() {
   }
   if (input?.tool_name !== 'Bash') process.exit(0);
   const command = input?.tool_input?.command;
-  const change = changeOf(command);
+  const konfiguruj = KONFIGURUJ.test(withoutWrittenText(String(command ?? '')));
+  const change = konfiguruj ? null : changeOf(command);
   const deletion = change ? null : memoryDeletion(command, input?.cwd);
-  if (!change && !deletion) process.exit(0);
+  if (!konfiguruj && !change && !deletion) process.exit(0);
   let reason;
   try {
     const entries = entriesOf(input.transcript_path);
-    reason = change ? verdict(entries, plainCall(command), change, input.tool_use_id) : memoryVerdict(entries, deletion.names);
+    reason = konfiguruj ? konfigurujVerdict(entries, command)
+      : change ? verdict(entries, plainCall(command), change, input.tool_use_id) : memoryVerdict(entries, deletion.names);
   } catch {
     reason = 'CogniFly: nie da się sprawdzić zgody osoby (transkrypcja sesji nieczytelna); zmiana zablokowana.';
   }

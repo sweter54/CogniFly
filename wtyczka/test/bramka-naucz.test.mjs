@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changeOf, memoryDeletion, memoryVerdict, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
+import { changeOf, konfigurujVerdict, memoryDeletion, memoryVerdict, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
 
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(KORZEN, 'hooks', 'bramka-naucz.mjs');
@@ -227,6 +227,13 @@ describe('hook jako proces', () => {
     expect(await gate(t, 'Bash', { command: `${CLI} nauka odrzuc 8` }, { cwd: mem })).toEqual({ code: 0, err: '' });
   });
 
+  it('konfiguruj: kod 2 bez adresów od osoby, kod 0 z nimi', async () => {
+    const cmd = { command: `${CLI} konfiguruj --adres-tozsamosci https://id.example.com --klient abc --adres-cdc cdc.example.com` };
+    expect((await gate(null, 'Bash', cmd)).code).toBe(2); // no transcript: fail closed
+    expect((await gate([said('skonfiguruj')], 'Bash', cmd)).code).toBe(2);
+    expect(await gate([said('id.example.com oraz cdc.example.com')], 'Bash', cmd)).toEqual({ code: 0, err: '' });
+  });
+
   it('nieczytelna transkrypcja blokuje zmianę (fail closed), a odczyt transkrypcji zawsze', async () => {
     const r = await gate(null, 'Bash', { command: `${CLI} nauka usun 3` });
     expect(r.code).toBe(2);
@@ -234,5 +241,27 @@ describe('hook jako proces', () => {
     const t = await gate([], 'Read', { file_path: join(tmp, 's.jsonl') });
     expect(t.code).toBe(2);
     expect(t.err).toMatch(/transkrypcji/);
+  });
+});
+
+describe('konfiguruj: adresy tokenu ustawia tylko osoba', () => {
+  const CLI = 'node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs"';
+  const cmd = `${CLI} konfiguruj --adres-tozsamosci https://id.example.com --klient abc --adres-cdc cdc.example.com`;
+  const human = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+  it('blocks_addresses_the_person_did_not_type', () => {
+    expect(konfigurujVerdict([human('skonfiguruj wtyczkę')], cmd)).toMatch(/ustawia tylko osoba/);
+    expect(konfigurujVerdict([human('id.example.com i evil.example.net')], cmd)).toMatch(/ustawia tylko osoba/);
+  });
+  it('allows_addresses_in_the_latest_plain_message', () => {
+    expect(konfigurujVerdict([human('adres: https://id.example.com, cdc: CDC.example.com')], cmd)).toBeNull();
+  });
+  it('ignores_earlier_messages_and_typed_commands', () => {
+    const cmdMsg = '<command-name>/cognifly:naucz</command-name> id.example.com cdc.example.com';
+    expect(konfigurujVerdict([human('id.example.com cdc.example.com'), human('dalej')], cmd)).toMatch(/ustawia tylko osoba/);
+    expect(konfigurujVerdict([human(cmdMsg)], cmd)).toMatch(/ustawia tylko osoba/);
+  });
+  it('blocks_a_call_that_is_not_one_plain_command', () => {
+    expect(konfigurujVerdict([human('id.example.com cdc.example.com')], `${cmd}; echo x`)).toMatch(/ustawia tylko osoba/);
+    expect(konfigurujVerdict([human('x')], `${CLI} konfiguruj`)).toMatch(/ustawia tylko osoba/);
   });
 });

@@ -81,7 +81,7 @@ describe('capabilities', () => {
   it('the opener opens claude://, GitHub and the Platforma panel of a company only', () => {
     const entry = backgroundPermissions().find((p) => typeof p !== 'string' && p.identifier === 'opener:allow-open-url');
     const urls = entry && typeof entry !== 'string' ? (entry.allow ?? []).map((a) => a.url) : [];
-    expect(urls).toEqual(['claude://*', 'https://github.com/*', 'https://*.execute-api.*.amazonaws.com/panel/firma/*']);
+    expect(urls).toEqual(['claude://*', 'https://github.com/*', `${DEFAULT_CONFIG.identityUrl}/panel/firma/*`]);
     const panel = `${DEFAULT_CONFIG.identityUrl}/panel/firma/pilot/skille#katalog-ext-xlsx`;
     expect(urls.some((u) => allows(u, panel))).toBe(true);
   });

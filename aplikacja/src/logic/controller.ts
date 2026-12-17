@@ -13,7 +13,7 @@ import { badgeCount } from './actions.js';
 import { ApiClient, type Me, type Membership } from './api.js';
 import type { Licence } from './company-rows.js';
 import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAccess } from './cdc-session.js';
-import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
+import { confirmEmailCode, refreshTokens, revokeRefreshToken, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
@@ -235,6 +235,23 @@ export class Controller {
   }
 
   /**
+   * Ends the stored session at Cognito (RevokeToken), best effort: offline
+   * or an already invalid token must not keep the person logged in here.
+   *
+   * Call: `await this.revokeSession()` before the local logout.
+   * Expects: nothing; works without a session.
+   * Output: none; a failure is only logged.
+   */
+  private async revokeSession(): Promise<void> {
+    try {
+      const session = await this.session.current();
+      if (session?.refreshToken) await revokeRefreshToken(this.cognito(), session.refreshToken);
+    } catch (e) {
+      this.ports.log?.(`Cognito token revocation failed: ${e instanceof Error ? e.name : 'error'}`);
+    }
+  }
+
+  /**
    * Logs out: clears tokens and the notification memory.
    *
    * Call: `await controller.logout()` from the tray menu.
@@ -244,6 +261,7 @@ export class Controller {
    * in flight is not shared with it).
    */
   async logout(): Promise<void> {
+    await this.revokeSession();
     await this.session.logout();
     clearSeen(this.ports.store);
     this.pending = null;

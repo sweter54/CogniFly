@@ -123,7 +123,7 @@ Gdy odpowiedź ma pole `komunikat`, **pokaż je dosłownie**: to polski tekst ze
 - `ZA_DUZO` / `ZA_DLUGI` / `BRAK_MAGAZYNU` — limity kontekstu pracy (za dużo zapisanych kontekstów / za długi tekst / CDC nie ma jeszcze magazynu).
 - `ZLE_PARAMETRY` — niepoprawne argumenty polecenia (np. pusty tekst pakietu). Popraw.
 - `BLAD_SIECI` — brak połączenia lub przekroczony czas. Powiedz o tym i zaproponuj ponowienie później.
-- `BRAK_KONFIGURACJI` — wtyczka nie ma adresu Identity, klienta logowania lub adresu CDC. Poproś użytkownika o adres Platformy Identity, `KlientCognifly` (klient `cognifly` puli Platformy) i host CDC i uruchom `konfiguruj` (po jego zgodzie).
+- `BRAK_KONFIGURACJI` — wtyczka nie ma adresu Identity, klienta logowania lub adresu CDC. Poproś użytkownika o adres Platformy Identity, `KlientCognifly` (klient `cognifly` puli Platformy) i host CDC i uruchom `konfiguruj` (po jego zgodzie). Bramka przepuści je tylko z adresami, które osoba wpisała w ostatniej zwykłej wiadomości (nie w komendzie).
 - `KONFIGURACJA_ZAPISANA` — konfiguracja zapisana; można przejść do logowania.
 - `ODMOWA` — plik lub katalog `~/.cognifly` jest dowiązaniem symbolicznym lub nie jest zwykłym plikiem; nie obchodź, powiedz użytkownikowi.
 - `BLAD` — błąd z polem `kod`. Podaj kod użytkownikowi, nie zgaduj przyczyny.
