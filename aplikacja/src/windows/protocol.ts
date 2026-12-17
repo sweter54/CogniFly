@@ -4,7 +4,7 @@ import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
-import type { LearningView } from '../logic/learning.js';
+import type { ActionResult, LearningView } from '../logic/learning.js';
 import type { ChoicesView, FirmInstallResult, ItemText, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
@@ -131,6 +131,14 @@ export interface Methods {
   'skills.openAgent': { params: { name: string }; result: { ok: true } };
   /** "Nauka z poprawek": proposals waiting for the person and the rules in force, read from CDC (nothing is changed). */
   'learning.list': { params: Record<string, never>; result: LearningView };
+  /** "Przyjmij" / "Odrzuć" a proposal (confirmed by the person): as `/cognifly:naucz-przyjmij|odrzuc`, then the note leaves Claude's memory. */
+  'learning.decide': { params: { id: number; decision: 'przyjmij' | 'odrzuc' }; result: ActionResult };
+  /** "Usuń" a rule (as `/cognifly:naucz-usun`). */
+  'learning.deleteRule': { params: { id: number }; result: ActionResult };
+  /** "Cofnij" a rule to its previous version (as `/cognifly:naucz-cofnij regula`). */
+  'learning.undoRule': { params: { id: number }; result: ActionResult };
+  /** "Cofnij" a private skill or agent to its previous release, then download it (as `/cognifly:naucz-cofnij skill`). */
+  'learning.undoItem': { params: { kind: 'skill' | 'agent'; handle: string }; result: ActionResult };
   /** "Przejrzyj w Claude": a new session in the company folder with `/cognifly:naucz` typed in. */
   'learning.review': { params: Record<string, never>; result: { ok: true } };
   /** "Zainstaluj dla firmy" (admin): CDC installs the catalog item, then `skille aktualizuj`. */

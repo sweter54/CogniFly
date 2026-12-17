@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseRelease } from '@cognifly/wspolne/nauka';
 import { Stan } from './sesja.mjs';
 
 /** Longest output read from the client, in characters. */
@@ -82,14 +83,5 @@ export async function companyFolder(cwd, env, timeoutMs) {
 export async function release(files, { handle, kind, note }, env) {
   const args = ['skille', 'wydaj', handle, ...(kind === 'agent' ? ['--agent'] : []), '--notatka', note, '--json'];
   const r = await run(args, { cwd: files, env, timeoutMs: 60_000 });
-  if (r.code === 0) {
-    let j;
-    try { j = JSON.parse(r.out.trim().split('\n').pop()); } catch { j = undefined; }
-    if (j && typeof j.n === 'number' && typeof j.unchanged === 'boolean') {
-      return { ok: true, n: j.n, id: typeof j.id === 'string' ? j.id : null, unchanged: j.unchanged };
-    }
-    if (j && j.unchanged === true) return { ok: true, n: null, id: typeof j.id === 'string' ? j.id : null, unchanged: true };
-  }
-  const linie = (r.err || r.out).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 20);
-  return { ok: false, linie: linie.length ? linie : ['heartwood skille wydaj nie odpowiedział.'] };
+  return parseRelease(r.code, r.out, r.err);
 }

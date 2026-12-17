@@ -86,6 +86,13 @@ describe('capabilities', () => {
     expect(urls.some((u) => allows(u, panel))).toBe(true);
   });
 
+  it('only the background window may release a skill and clean Claude\'s memory', () => {
+    const names = backgroundPermissions().filter((p): p is string => typeof p === 'string');
+    expect(names).toEqual(expect.arrayContaining(['allow-heartwood-release', 'allow-claude-memory-forget']));
+    const main = readFileSync(new URL('../src-tauri/capabilities/main.json', import.meta.url), 'utf8');
+    expect(main).not.toMatch(/heartwood-release|claude-memory-forget/);
+  });
+
   it('the background window may call the three native commands of task 7b', () => {
     const names = backgroundPermissions().filter((p): p is string => typeof p === 'string');
     for (const name of ['allow-read-threads', 'allow-read-autosave-status', 'allow-set-badge']) {

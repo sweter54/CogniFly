@@ -10,7 +10,7 @@ import type { FetchFn } from '../src/logic/http.js';
 import { memoryStore } from '../src/logic/storage.js';
 import type { InboxView } from '../src/windows/protocol.js';
 import type { SkillsView } from '../src/logic/skills-service.js';
-import type { LearningView } from '../src/logic/learning.js';
+import type { ActionResult, LearningView } from '../src/logic/learning.js';
 import { rpcClient, rpcServer, RpcError } from '../src/logic/rpc.js';
 import { jwt, memoryBus, memoryVault, STATUS_REPLY } from './helpers.js';
 
@@ -82,6 +82,12 @@ function fakeHeartwood() {
     itemCalls: [] as [string, string, string][],
     /** Folder of each `call`, in order. */
     callFolders: [] as string[],
+    /** Answer of `release` (`skille wydaj --json`). */
+    release: { code: 0, stdout: '{"handle":"pisma","kind":"skill","scope":"osoba","n":2,"id":"skl_1","unchanged":false}\n', stderr: '' },
+    releaseCalls: [] as [string, string, string, string][],
+    /** Answer of `forgetMemory` (an `Error` rejects with its message as the code). */
+    forget: { file: true, line: true } as { file: boolean; line: boolean } | Error,
+    forgetCalls: [] as [string, string][],
   };
   const port: HeartwoodPort = {
     info: vi.fn(async (company: string): Promise<HwInfo> => ({ state: hw.state, root: ROOT, company })),
@@ -96,6 +102,15 @@ function fakeHeartwood() {
       hw.skillFolders.push(folder);
       hw.skillCalls.push(update);
       return hw.skills;
+    }),
+    release: vi.fn(async (folder: string, handle: string, kind: string, note: string) => {
+      hw.releaseCalls.push([folder, handle, kind, note]);
+      return hw.release;
+    }),
+    forgetMemory: vi.fn(async (folder: string, file: string) => {
+      hw.forgetCalls.push([folder, file]);
+      if (hw.forget instanceof Error) throw hw.forget.message;
+      return hw.forget;
     }),
     itemText: vi.fn(async (folder: string, kind: string, name: string) => {
       hw.itemCalls.push([folder, kind, name]);
@@ -917,7 +932,7 @@ describe('Controller', () => {
       const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       const v = await c.start();
       expect(ports.heartwood.info).toHaveBeenCalledWith('pilot');
-      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'info', 'itemText', 'pickFiles', 'skills']);
+      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'forgetMemory', 'info', 'itemText', 'pickFiles', 'release', 'skills']);
       expect(v.files.info).toEqual({ state: 'running', root: ROOT, company: 'pilot' });
       expect(hw.callFolders[0]).toBe(ROOT);
     });
@@ -2133,6 +2148,7 @@ describe('skills and agents', () => {
       const { c, state } = await running();
       state.cdcAnswer['/me/work-rules'] = [200, RULES];
       state.cdcAnswer['/work-rule-proposals'] = [200, [PROPOSAL]];
+      state.cdcAnswer['/me/items'] = [200, { items: [] }];
       const before = state.cdcCalls.length;
       const view = await c.handlers()['learning.list']!({}) as LearningView;
       expect(view.note).toBeNull();
@@ -2141,7 +2157,7 @@ describe('skills and agents', () => {
       expect(view.mine).toMatchObject([{ id: 7 }]);
       expect(view.mineCount).toBe('1 z 3');
       const calls = state.cdcCalls.slice(before);
-      expect(calls.map((x) => [x.method, x.path]).sort()).toEqual([['GET', '/me/work-rules'], ['GET', '/work-rule-proposals']]);
+      expect(calls.map((x) => [x.method, x.path]).sort()).toEqual([['GET', '/me/items'], ['GET', '/me/work-rules'], ['GET', '/work-rule-proposals']]);
     });
 
     it('says CDC does not answer instead of failing', async () => {
@@ -2156,9 +2172,43 @@ describe('skills and agents', () => {
       const { c, state } = await running();
       state.cdcAnswer['/me/work-rules'] = [403, { code: 'PLAN_LIMIT', limit: 3, kind: 'workRulesPerPerson' }];
       state.cdcAnswer['/work-rule-proposals'] = [200, []];
+      state.cdcAnswer['/me/items'] = [200, { items: [] }];
       const view = await c.handlers()['learning.list']!({}) as LearningView;
       expect(view.proposals).toEqual([]);
       expect(view.note).toBe('CDC odmówił: przekroczony limit planu firmy (3). Limity ustawia MCS w Platformie.');
+    });
+
+    it('"Przyjmij" accepts in CDC, then removes the note from Claude\'s memory in the company folder', async () => {
+      const { c, state, hw } = await running();
+      state.cdcAnswer['/work-rule-proposals'] = [200, [PROPOSAL]];
+      state.cdcAnswer['/accept'] = [200, { proposal: { ...PROPOSAL, status: 'przyjeta' }, rule: { id: 9, scope: 'osoba', n: 1, versions: 1, text: PROPOSAL.text } }];
+      const out = await c.handlers()['learning.decide']!({ id: 8, decision: 'przyjmij' }) as ActionResult;
+      expect(out).toEqual({ ok: true, text: 'Propozycja 8 przyjęta. Reguła 9 obowiązuje od następnej sesji. Usunięto notatkę feedback_faktury.md z pamięci Claude.' });
+      expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/work-rule-proposals/8/accept' });
+      expect(hw.forgetCalls).toEqual([[COMPANY_ROOT, 'feedback_faktury.md']]);
+    });
+
+    it('a refused decision leaves the memory alone; bad parameters are refused', async () => {
+      const { c, state, hw } = await running();
+      state.cdcAnswer['/work-rule-proposals'] = [200, [PROPOSAL]];
+      state.cdcAnswer['/reject'] = [404, { code: 'NOT_FOUND' }];
+      expect(await c.handlers()['learning.decide']!({ id: 8, decision: 'odrzuc' })).toEqual({ ok: false, text: 'Nie ma takiej propozycji albo reguły (albo nie jest Twoja).' });
+      expect(hw.forgetCalls).toEqual([]);
+      for (const bad of [{ id: 8, decision: 'usun' }, { id: '8', decision: 'przyjmij' }, { id: 0, decision: 'odrzuc' }]) {
+        await expect(c.handlers()['learning.decide']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      }
+      await expect(c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'moj-pisma' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    });
+
+    it('"Cofnij" a private skill pins the earlier release and downloads it', async () => {
+      const { c, state, hw } = await running();
+      state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'skill', id: 'skl_1', handle: 'pisma', scope: 'osoba', source: 'heartwood', n: 2 }] }];
+      state.cdcAnswer['/skills/skl_1/releases'] = [200, [{ n: 1, pinned: false }, { n: 2, pinned: true }]];
+      state.cdcAnswer['/pin'] = [200, {}];
+      const out = await c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'pisma' }) as ActionResult;
+      expect(out.ok).toBe(true);
+      expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', body: { n: 1 } });
+      expect(hw.skillCalls.at(-1)).toBe('');
     });
 
     it('"Przejrzyj w Claude" opens a new session in the company folder with /cognifly:naucz', async () => {

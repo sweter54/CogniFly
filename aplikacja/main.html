@@ -305,7 +305,7 @@
             <button type="button" id="learning-refresh" class="secondary">Odśwież</button>
           </span>
         </div>
-        <p class="hint">Claude uczy się z Twoich poprawek. Propozycje przyjmujesz w Claude; tu je tylko widać.</p>
+        <p class="hint">Claude uczy się z Twoich poprawek. Propozycje przyjmujesz albo odrzucasz tutaj albo komendą w Claude.</p>
         <p id="learning-note" class="hint" role="status" hidden></p>
         <div class="bar section-bar"><h2>Propozycje <span id="learning-proposals-count" class="badge"></span></h2></div>
         <ul id="learning-proposals" class="rows learn-list"></ul>
@@ -315,6 +315,9 @@
         <div class="bar section-bar"><h2>Moje reguły <span id="learning-mine-count" class="muted"></span></h2></div>
         <p id="learning-chars" class="hint" hidden></p>
         <ul id="learning-mine" class="rows learn-list"></ul>
+        <div class="bar section-bar"><h2>Moje skille i agenci</h2></div>
+        <p class="hint">Twoje prywatne skille i agenci; „Cofnij” wraca do poprzedniego wydania.</p>
+        <ul id="learning-items" class="rows learn-list"></ul>
       </section>
 
       <section id="screen-settings" hidden>
@@ -361,6 +364,16 @@
         <div class="actions">
           <button type="button" id="dlg-cancel" class="secondary">Anuluj</button>
           <button type="submit" id="dlg-send"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="learn-dialog" aria-labelledby="learn-title">
+      <form id="learn-form" method="dialog">
+        <h2 id="learn-title"></h2>
+        <div id="learn-lines"></div>
+        <div class="actions">
+          <button type="button" id="learn-cancel" class="secondary">Anuluj</button>
+          <button type="submit" id="learn-confirm"></button>
         </div>
       </form>
     </dialog>

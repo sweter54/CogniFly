@@ -7,6 +7,7 @@
 //! `BAD_RESPONSE`) mapped to Polish texts by the UI.
 
 pub mod item_text;
+pub mod memory;
 pub mod orgs;
 pub mod service;
 pub mod skills;
