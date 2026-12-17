@@ -23,6 +23,7 @@ import { NOT_READY_NOTE, SkillsService, type CatalogTarget } from './skills-serv
 import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
+import { isFinished } from './inbox-view.js';
 import {
   checkReply, fileCounts, NO_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
   conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
@@ -517,7 +518,7 @@ export class Controller {
    * Expects: the epoch the poll started with. A company switch after
    * the access was settled (not the one the identity read itself
    * makes) drops the answer read for the old company.
-   * Output: none (never throws). Outside mode `cdc` (or with a
+   * Output: none (never throws). Notifications of finished tasks are dropped from the view and marked read. Outside mode `cdc` (or with a
    * refused CDC address) the view says why and no CDC call is made;
    * in `cdc` tasks, notifications and saved-state labels are read
    * (reads retried once when CDC does not answer), plus the local
@@ -536,11 +537,15 @@ export class Controller {
         this.savedWork(access.client), this.localWork(access.org),
       ]);
       if (!live()) return; // logged out or company changed meanwhile
-      const fresh = await this.announce(inbox.items);
-      this.ports.log?.(`poll ok: tasks=${tasks.length} unread=${inbox.unread} new=${fresh}`);
-      await this.showBadge(inbox.unread);
+      const stale = inbox.items.filter((n) => n.taskId !== undefined && tasks.some((t) => t.id === n.taskId && isFinished(t)));
+      const items = inbox.items.filter((n) => !stale.includes(n));
+      const unread = Math.max(0, inbox.unread - stale.length);
+      if (stale.length > 0) access.client.markRead(stale.map((n) => n.id)).catch((e: unknown) => this.ports.log?.(`mark finished read failed: ${String(e)}`));
+      const fresh = await this.announce(items);
+      this.ports.log?.(`poll ok: tasks=${tasks.length} unread=${unread} new=${fresh}`);
+      await this.showBadge(unread);
       this.update({
-        offline: false, tasks, taskMode: 'cdc', tasksNote: null, unread: badgeCount(inbox.unread), notifications: inbox.items,
+        offline: false, tasks, taskMode: 'cdc', tasksNote: null, unread: badgeCount(unread), notifications: items,
         savedState: savedStateLabels(work.items), savedWork: savedWorkRows(work.items), ...local, takenHere: [...this.takenHere], updatedAt: new Date(this.time()).toISOString(),
       });
     } catch (e) {
@@ -1045,7 +1050,7 @@ export class Controller {
     const info = await this.hwInfo();
     if (!same()) return this.view.files;
     const read = info.state === 'running' ? await this.readStatus(info.root) : null;
-    if (same()) this.update({ files: filesView(info, read?.status ?? null, read?.error) });
+    if (same()) this.update({ files: filesView(info, read?.status ?? null, read?.error, new Date(this.time())) });
     return this.view.files;
   }
 

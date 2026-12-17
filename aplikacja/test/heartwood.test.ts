@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, existingTaskFolder, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, existingTaskFolder, fileCounts, unsentPerSpace, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -21,6 +21,23 @@ describe('parseStatus', () => {
   it.each([null, 'x', 42, {}, { ok: false, code: 'X' }, { ...STATUS_REPLY, spaces: 'a' }, { ...STATUS_REPLY, conflicts: 'x' }])(
     'refuses junk %j', (v) => expect(parseStatus(v)).toBeNull(),
   );
+});
+
+describe('unsent changes held back by the daemon', () => {
+  const held = { space: 'ws:w1', path: 'Arkusze/a.xlsx', op: 'put' };
+  it('an_edit_only_in_the_unsent_list_counts_for_its_space', () => {
+    const s = parseStatus({ ...STATUS_REPLY, spaces: [{ space: 'ws:k', folder: 'k', lastSeq: 1, serverSeq: 1, unsent: 0 }], unsent: [{ ...held, space: 'ws:k' }] })!;
+    expect(unsentPerSpace(s).get('ws:k')).toBe(1);
+    expect(fileCounts(s).unsent).toBe(1);
+  });
+  it('the_larger_of_the_counter_and_the_list_wins_and_an_unknown_space_is_added', () => {
+    const s = parseStatus({ ...STATUS_REPLY, unsent: [held, { ...held, path: 'b' }, { ...held, space: 'ws:new' }] })!;
+    expect([...unsentPerSpace(s)]).toEqual([['ws:w1', 3], ['prv:michal', 4], ['ws:new', 1]]);
+  });
+  it('a_malformed_unsent_list_makes_the_status_unreadable; a_missing_one_is_empty', () => {
+    expect(parseStatus({ ...STATUS_REPLY, unsent: 'x' })).toBeNull();
+    expect(parseStatus(STATUS_REPLY)!.unsent).toEqual([]);
+  });
 });
 
 describe('fileCounts', () => {

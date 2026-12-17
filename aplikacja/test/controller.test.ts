@@ -614,6 +614,14 @@ describe('Controller', () => {
     await expect(c.handlers()['task.submit']!({ id: id(1), acceptor: 'a b' })).rejects.toMatchObject({ code: 'ZLY_AKCEPTUJACY' });
   });
 
+  it('a_notification_of_a_finished_task_is_hidden_and_marked_read', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'zrobione'), task(2, 'w_trakcie')] });
+    state.notes = [note(1, id(1)), note(2, id(2))];
+    await c.start();
+    expect(c.current()).toMatchObject({ unread: 1, notifications: [note(2, id(2))] });
+    expect(state.cdcCalls.filter((x) => x.path === '/notifications/read').map((x) => x.body)).toEqual([{ ids: ['n1'] }]);
+  });
+
   it('opening_task_marks_all_its_notifications_read; reading_notification_keeps_flag', async () => {
     const alarm = task(1, 'wolne', { alarm: { kind: 'nikt_nie_wzial', at: '' } });
     const { c, ports, state } = setup({ tasks: [alarm] });
