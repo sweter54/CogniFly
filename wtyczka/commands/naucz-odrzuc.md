@@ -13,7 +13,7 @@ Osoba wpisała `/cognifly:naucz-odrzuc $ARGUMENTS`: odrzuca propozycje o numerac
    ```
 
 2. Pokaż wynik każdego numeru (`wyniki[]`): `OK` albo `komunikat` odmowy.
-3. **Sprzątanie pamięci**, tylko dla wyników `OK` (CDC potwierdziło odrzucenie): w katalogu pamięci tej sesji (w folderze firmy `<folder firmy>/.claude/memory/`) usuń plik tematu o nazwie `propozycja.notatka.plik` i jego linię w `MEMORY.md`, żeby odrzucona notatka nie wróciła w następnym podsumowaniu.
+3. **Sprzątanie pamięci**, tylko dla wyników `OK` (CDC potwierdziło odrzucenie): w katalogu pamięci tej sesji (w folderze firmy `<folder firmy>/.claude/memory/`) usuń plik tematu o nazwie `propozycja.notatka.file` i jego linię w `MEMORY.md`, żeby odrzucona notatka nie wróciła w następnym podsumowaniu.
    - Gdy pliku już nie ma, nic nie rób.
    - Nie usuwaj niczego innego.
 

@@ -15,6 +15,8 @@ fn main() {
         "heartwood_call",
         "heartwood_skills",
         "heartwood_setting",
+        "heartwood_release",
+        "claude_memory_forget",
         "heartwood_item_text",
         "pick_files",
         "pick_folder",

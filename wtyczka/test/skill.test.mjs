@@ -199,7 +199,7 @@ describe('komendy nauki z poprawek', () => {
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
       const cmd = read('commands', `${name}.md`);
       expect(cmd, name).toMatch(/tylko dla wyników `OK`/);
-      expect(cmd, name).toContain('propozycja.notatka.plik');
+      expect(cmd, name).toContain('propozycja.notatka.file');
       expect(cmd, name).toContain('MEMORY.md');
     }
     const sum = read('commands', 'naucz-podsumuj.md');

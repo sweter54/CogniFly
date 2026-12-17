@@ -17,7 +17,7 @@ import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, 
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
-import { readLearning } from './learning.js';
+import { decide, deleteRule, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps } from './learning.js';
 import { isOriginLink, requestPageUrl } from './catalog.js';
 import { NOT_READY_NOTE, SkillsService, type CatalogTarget } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
@@ -297,7 +297,11 @@ export class Controller {
    */
   handlers(): Record<keyof Methods, Handler> {
     return {
-      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient())),
+      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient(), this.isAdmin())),
+      'learning.decide': (p) => this.guarded(() => decide(this.learningDeps(), decisionParam(p), numberParam(p, 'id'))),
+      'learning.deleteRule': (p) => this.guarded(() => deleteRule(this.learningDeps(), numberParam(p, 'id'))),
+      'learning.undoRule': (p) => this.guarded(() => undoRuleVersion(this.learningDeps(), numberParam(p, 'id'))),
+      'learning.undoItem': (p) => this.guarded(() => undoItemRelease(this.learningDeps(), itemKindParam(p), handleParam(p))),
       'learning.review': () => this.guarded(() => this.openInCompanyFolder(learnLink)),
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
@@ -2038,6 +2042,35 @@ export class Controller {
   }
 
   /**
+   * Tells whether the person is the active company's admin.
+   *
+   * Call: `this.isAdmin()`.
+   * Output: true when the Platforma's `GET /me` gives the role `admin`.
+   */
+  private isAdmin(): boolean {
+    return this.me?.companies.find((m) => m.firma === this.config.company)?.rola === 'admin';
+  }
+
+  /**
+   * What learning decisions need, bound to the active company.
+   *
+   * Call: `decide(this.learningDeps(), …)`.
+   * Output: the CDC client, the company's Heartwood folder (`''` while
+   * it does not run) and the Heartwood client's release, memory
+   * cleanup and download in that folder.
+   */
+  private learningDeps(): DecisionDeps {
+    return {
+      cdc: () => this.cdcClient(),
+      folder: () => this.companySessionFolder(),
+      release: (folder, handle, kind, note) => this.ports.heartwood.release(folder, handle, kind, note),
+      forget: (folder, file) => this.ports.heartwood.forgetMemory(folder, file),
+      update: async (name) => this.ports.heartwood.skills(await this.companySessionFolder(), name),
+      log: (line) => this.ports.log?.(line),
+    };
+  }
+
+  /**
    * The skills and agents service of the active company.
    *
    * Call: `this.skills().view()`.
@@ -2263,6 +2296,48 @@ function itemKindParam(params: unknown): 'skill' | 'agent' {
 function itemNameParam(params: unknown): string {
   const name = field(params, 'name');
   if (typeof name === 'string' && AGENT_NAME_PATTERN.test(name)) return name;
+  throw new AppError('BAD_REQUEST');
+}
+
+/**
+ * Reads a positive whole number (a proposal or rule number) from rpc params.
+ *
+ * Call: `numberParam(params, 'id')`.
+ * Output: the number.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function numberParam(params: unknown, name: string): number {
+  const v = field(params, name);
+  if (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 1e9) return v;
+  throw new AppError('BAD_REQUEST');
+}
+
+/**
+ * Reads a learning decision from rpc params.
+ *
+ * Call: `decisionParam(params)`.
+ * Output: `przyjmij` or `odrzuc`.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function decisionParam(params: unknown): 'przyjmij' | 'odrzuc' {
+  const v = field(params, 'decision');
+  if (v === 'przyjmij' || v === 'odrzuc') return v;
+  throw new AppError('BAD_REQUEST');
+}
+
+/** A handle of a private item without `moj-` (as CDC names it). */
+const HANDLE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/**
+ * Reads the handle of a private skill or agent from rpc params.
+ *
+ * Call: `handleParam(params)`.
+ * Output: the handle (no `moj-`, which is only the name on disk).
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function handleParam(params: unknown): string {
+  const v = field(params, 'handle');
+  if (typeof v === 'string' && HANDLE_RE.test(v) && !v.startsWith('moj-')) return v;
   throw new AppError('BAD_REQUEST');
 }
 
