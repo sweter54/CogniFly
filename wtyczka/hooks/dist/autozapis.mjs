@@ -304,6 +304,9 @@ function cdcClient(opts) {
   const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
   const taskPath = (id) => `${orgPath}/tasks/${encodeURIComponent(id)}`;
   const ctxPath = (id, slot) => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  const wrpPath = (id) => `${orgPath}/work-rule-proposals/${encodeURIComponent(String(id))}`;
+  const rulePath = (id) => `${orgPath}/work-rules/${encodeURIComponent(String(id))}`;
+  const itemPath = (kind, id) => `${orgPath}/${kind === "agent" ? "agents" : "skills"}/${encodeURIComponent(id)}`;
   async function attempt(token, call) {
     const init = {
       method: call.method,
@@ -451,6 +454,39 @@ function cdcClient(opts) {
       const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local("CDC_NIEZGODNE");
       return toAgent(body);
+    },
+    async proposeWorkRule(input) {
+      return proposalOf((await send({ method: "POST", path: `${orgPath}/work-rule-proposals`, body: input })).body);
+    },
+    async acceptWorkRuleProposal(id, releaseN) {
+      const { body } = await send({ method: "POST", path: `${wrpPath(id)}/accept`, body: releaseN === void 0 ? {} : { releaseN } });
+      if (!isObject(body)) throw local("CDC_NIEZGODNE");
+      const rule = isObject(body.rule) ? toWorkRule(body.rule) : null;
+      return { proposal: proposalOf(body.proposal), ...rule ? { rule } : {} };
+    },
+    async rejectWorkRuleProposal(id) {
+      return proposalOf((await send({ method: "POST", path: `${wrpPath(id)}/reject`, body: {} })).body);
+    },
+    async deleteWorkRule(id) {
+      await send({ method: "DELETE", path: rulePath(id) });
+    },
+    async pinWorkRule(id, n) {
+      const { body } = await send({ method: "POST", path: `${rulePath(id)}/pin`, body: { n } });
+      const rule = isObject(body) ? toWorkRule(body) : null;
+      if (!rule) throw local("CDC_NIEZGODNE");
+      return rule;
+    },
+    async itemReleases(kind, id) {
+      const { body } = await send({ method: "GET", path: `${itemPath(kind, id)}/releases` });
+      if (!Array.isArray(body)) throw local("CDC_NIEZGODNE");
+      return body.filter((r) => isObject(r) && typeof r.n === "number").map((r) => ({
+        n: r.n,
+        pinned: r.pinned === true,
+        ...typeof r.note === "string" ? { note: r.note } : {}
+      }));
+    },
+    async pinItemRelease(kind, id, n) {
+      await send({ method: "POST", path: `${itemPath(kind, id)}/pin`, body: { n } });
     },
     async previewSource(target) {
       const { body } = await send({ method: "POST", path: `${orgPath}/releases/preview`, body: target });
@@ -659,6 +695,11 @@ function refusalOf(e) {
   if (e.status === 403 && e.code === "NO_ACCESS") return { kod: "BRAK_DOSTEPU_FIRMY" };
   if (e.status === 404) return { kod: "NIE_ZNALEZIONO" };
   return e.status > 0 ? { kod: "BLAD", status: e.status } : { kod: "BLAD" };
+}
+function proposalOf(v) {
+  const p = isObject(v) ? toProposal(v) : null;
+  if (!p) throw local("CDC_NIEZGODNE");
+  return p;
 }
 
 // cli/lib/cdc-session.mjs

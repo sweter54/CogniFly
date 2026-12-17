@@ -198,9 +198,15 @@ describe('hook startu sesji', () => {
     }, 20_000);
   });
 
-  it('hooks.json: SessionStart z node i limitem > 1,5 s; poza tym autozapis (Stop, PreCompact, SessionEnd; brak hooka na wiadomości)', () => {
+  it('hooks.json: SessionStart z node i limitem > 1,5 s; poza tym autozapis (Stop, PreCompact, SessionEnd), bramka nauki (PreToolUse); brak hooka na wiadomości', () => {
     const h = JSON.parse(readFileSync(join(KORZEN, 'hooks', 'hooks.json'), 'utf8'));
-    expect(Object.keys(h.hooks).sort()).toEqual(['PreCompact', 'SessionEnd', 'SessionStart', 'Stop']);
+    expect(Object.keys(h.hooks).sort()).toEqual(['PreCompact', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop']);
+    // Rules of learning: own entry with its own 3 s limit, never failing the session.
+    expect(h.hooks.SessionStart[1].hooks[0]).toEqual({ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/zasady.mjs" 2>/dev/null || true', timeout: 3 });
+    // The gate must be able to block (exit 2): no `|| true`; it covers the shell and the file tools.
+    const gate = h.hooks.PreToolUse[0];
+    expect(gate.hooks[0].command).toBe('node "${CLAUDE_PLUGIN_ROOT}/hooks/bramka-naucz.mjs"');
+    for (const tool of ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob']) expect(gate.matcher.split('|')).toContain(tool);
     const cmd = h.hooks.SessionStart[0].hooks[0];
     expect(cmd.type).toBe('command');
     expect(cmd.command).toBe('node "${CLAUDE_PLUGIN_ROOT}/hooks/start-sesji.mjs" 2>/dev/null || true');

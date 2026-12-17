@@ -128,6 +128,20 @@ export interface CdcClient {
   installFromCatalog(kind: 'skill' | 'agent', catalogKey: string): Promise<CdcInstalled>;
   /** Moves a catalog agent of the company to the latest catalog version (admin; `POST /agents/{id}/upgrade`). */
   upgradeAgent(id: string): Promise<CdcInstalled>;
+  /** Creates a learning proposal; CDC masks `text`, `quote` and `sourceNote.text` and answers the masked one. */
+  proposeWorkRule(body: NewWorkRuleProposal): Promise<WorkRuleProposal>;
+  /** Accepts a proposal; `releaseN` only for level `skill`. */
+  acceptWorkRuleProposal(id: number, releaseN?: number): Promise<{ proposal: WorkRuleProposal; rule?: WorkRule }>;
+  /** Rejects a proposal. */
+  rejectWorkRuleProposal(id: number): Promise<WorkRuleProposal>;
+  /** Marks a rule deleted (204). */
+  deleteWorkRule(id: number): Promise<void>;
+  /** Pins version `n` of a rule. */
+  pinWorkRule(id: number, n: number): Promise<WorkRule>;
+  /** Releases of a skill or agent, newest first (`GET /{skills|agents}/{id}/releases`). */
+  itemReleases(kind: 'skill' | 'agent', id: string): Promise<ItemRelease[]>;
+  /** Pins release `n` of a skill or agent (`POST /{skills|agents}/{id}/pin`). */
+  pinItemRelease(kind: 'skill' | 'agent', id: string, n: number): Promise<void>;
   /** What releasing the source would do; changes nothing. */
   previewSource(target: ReleaseTarget): Promise<ReleasePreview>;
   /** Releases exactly the preview's files; returns the number of the new release. */
@@ -496,6 +510,9 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
   const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
   const taskPath = (id: string): string => `${orgPath}/tasks/${encodeURIComponent(id)}`;
   const ctxPath = (id: string, slot: ContextSlot): string => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  const wrpPath = (id: number): string => `${orgPath}/work-rule-proposals/${encodeURIComponent(String(id))}`;
+  const rulePath = (id: number): string => `${orgPath}/work-rules/${encodeURIComponent(String(id))}`;
+  const itemPath = (kind: 'skill' | 'agent', id: string): string => `${orgPath}/${kind === 'agent' ? 'agents' : 'skills'}/${encodeURIComponent(id)}`;
 
   /** One attempt with the given token. */
   async function attempt(token: string, call: Call): Promise<{ status: number; text: string }> {
@@ -651,6 +668,37 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'PATCH', path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local('CDC_NIEZGODNE');
       return toAgent(body);
+    },
+    async proposeWorkRule(input) {
+      return proposalOf((await send({ method: 'POST', path: `${orgPath}/work-rule-proposals`, body: input })).body);
+    },
+    async acceptWorkRuleProposal(id, releaseN) {
+      const { body } = await send({ method: 'POST', path: `${wrpPath(id)}/accept`, body: releaseN === undefined ? {} : { releaseN } });
+      if (!isObject(body)) throw local('CDC_NIEZGODNE');
+      const rule = isObject(body.rule) ? toWorkRule(body.rule) : null;
+      return { proposal: proposalOf(body.proposal), ...(rule ? { rule } : {}) };
+    },
+    async rejectWorkRuleProposal(id) {
+      return proposalOf((await send({ method: 'POST', path: `${wrpPath(id)}/reject`, body: {} })).body);
+    },
+    async deleteWorkRule(id) {
+      await send({ method: 'DELETE', path: rulePath(id) });
+    },
+    async pinWorkRule(id, n) {
+      const { body } = await send({ method: 'POST', path: `${rulePath(id)}/pin`, body: { n } });
+      const rule = isObject(body) ? toWorkRule(body) : null;
+      if (!rule) throw local('CDC_NIEZGODNE');
+      return rule;
+    },
+    async itemReleases(kind, id) {
+      const { body } = await send({ method: 'GET', path: `${itemPath(kind, id)}/releases` });
+      if (!Array.isArray(body)) throw local('CDC_NIEZGODNE');
+      return body.filter((r): r is Record<string, unknown> => isObject(r) && typeof r.n === 'number').map((r) => ({
+        n: r.n as number, pinned: r.pinned === true, ...(typeof r.note === 'string' ? { note: r.note } : {}),
+      }));
+    },
+    async pinItemRelease(kind, id, n) {
+      await send({ method: 'POST', path: `${itemPath(kind, id)}/pin`, body: { n } });
     },
     async previewSource(target) {
       const { body } = await send({ method: 'POST', path: `${orgPath}/releases/preview`, body: target });
@@ -943,4 +991,26 @@ export function refusalOf(e: CdcError): Refusal {
   if (e.status === 403 && e.code === 'NO_ACCESS') return { kod: 'BRAK_DOSTEPU_FIRMY' };
   if (e.status === 404) return { kod: 'NIE_ZNALEZIONO' };
   return e.status > 0 ? { kod: 'BLAD', status: e.status } : { kod: 'BLAD' };
+}
+
+/** Body of `POST /work-rule-proposals` (CDC#50 `NewWorkRuleProposal`). */
+export interface NewWorkRuleProposal {
+  level: WorkRuleProposal['level']; text: string; source: WorkRuleProposal['source'];
+  quote?: string; sourceNote?: { file: string; text: string }; sessionId?: string;
+  skill?: { kind: 'skill' | 'agent'; id: string }; replaces?: number;
+}
+
+/** One release of a skill or agent as CDC lists it. */
+export interface ItemRelease { n: number; note?: string; pinned: boolean }
+
+/**
+ * Reads a proposal from CDC's answer to a change.
+ *
+ * Call: `proposalOf(body)`.
+ * Throws: `CdcError` `CDC_NIEZGODNE` when it is not one.
+ */
+function proposalOf(v: unknown): WorkRuleProposal {
+  const p = isObject(v) ? toProposal(v) : null;
+  if (!p) throw local('CDC_NIEZGODNE');
+  return p;
 }

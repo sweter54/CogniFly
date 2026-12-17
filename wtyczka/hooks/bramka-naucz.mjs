@@ -1,0 +1,307 @@
+#!/usr/bin/env node
+// PreToolUse gate of learning (design „Uczenie z poprawek”, version 3;
+// rebuilt from the former `bramka-wyslij.mjs`, 50798ba). A change through
+// `cognifly nauka` is allowed only when the human typed the matching
+// command (`disable-model-invocation`: the model cannot run it):
+// - `przyjmij|odrzuc|usun|cofnij`: the latest human message is
+//   `/cognifly:naucz-<same>` with the same arguments, and no change call
+//   ran after it yet (one typed command, one change; a call this gate
+//   blocked does not count, any other shape is always blocked); for `przyjmij` and
+//   `odrzuc` every number was shown earlier in this session, before that
+//   message, by `nauka zaproponuj` or by `nauka lista` after a typed
+//   `/cognifly:naucz` or `/cognifly:naucz-podsumuj` (a link that opens a
+//   new session with the command gets nothing);
+// - `zaproponuj --zrodlo auto_memory`: the human typed
+//   `/cognifly:naucz-podsumuj` earlier in this session.
+// The gate reads the session transcript, so the model may neither read
+// nor write transcripts (it could forge a human message). Exit 2 blocks
+// (stderr goes to the model); exit 0 allows. Unreadable transcript blocks.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Change subcommands → the typed command each needs. */
+const COMMAND_OF = { przyjmij: 'naucz-przyjmij', odrzuc: 'naucz-odrzuc', usun: 'naucz-usun', cofnij: 'naucz-cofnij' };
+
+/** Typed commands after which a `nauka lista` shows numbers the person saw. */
+const LIST_COMMANDS = ['naucz', 'naucz-podsumuj'];
+
+/** Any learning change, wherever it appears in a shell command (fail closed). */
+const CHANGE = /\bnauka["']?\s+["']?(przyjmij|odrzuc|usun|cofnij|zaproponuj)\b/;
+
+/** The plugin root as this hook sees it. */
+const ROOT = process.env.CLAUDE_PLUGIN_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Removes the bodies of `cat … <<EOF` heredocs (text written to a file,
+ * e.g. a commit message or a PR description); heredocs fed to other
+ * programs are kept.
+ *
+ * Call: `withoutWrittenText(command)`.
+ */
+function withoutWrittenText(command) {
+  return command.replace(/\bcat\b[^\n]*<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\1(?=\n|$)/g, 'cat');
+}
+
+/**
+ * The learning change a Bash command makes, if any.
+ *
+ * Call: `changeOf(command)`.
+ * Output: `przyjmij|odrzuc|usun|cofnij|zaproponuj`, or null. Anything that
+ * looks like one counts (also through a variable or another wrapper).
+ */
+export function changeOf(command) {
+  return CHANGE.exec(withoutWrittenText(String(command ?? '')))?.[1] ?? null;
+}
+
+/**
+ * Splits a shell command into words, honouring '…' and "…".
+ *
+ * Call: `words(command)`.
+ * Output: the words, or null when the command is not one plain call:
+ * any `$` (other than `${CLAUDE_PLUGIN_ROOT}`), backtick, `;`, `&`, `|`,
+ * `<`, `>`, `(`, `)`, `\` or newline outside single quotes, or an open quote.
+ */
+function words(command) {
+  const c = String(command ?? '').replace(/\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b/g, '\u0000');
+  const out = [];
+  let w = null, quote = null;
+  for (const ch of c) {
+    if (quote === "'") { if (ch === "'") quote = null; else w += ch; continue; }
+    if (quote === '"') {
+      if (ch === '"') quote = null; else if (/[$`\\\n]/.test(ch)) return null; else w += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; w ??= ''; continue; }
+    if (/\s/.test(ch)) { if (ch === '\n') return null; if (w !== null) { out.push(w); w = null; } continue; }
+    if (/[$`;&|<>()\\]/.test(ch)) return null;
+    w = (w ?? '') + ch;
+  }
+  if (quote) return null;
+  if (w !== null) out.push(w);
+  return out.map((x) => x.replaceAll('\u0000', '${CLAUDE_PLUGIN_ROOT}'));
+}
+
+/**
+ * Tells whether a path is this plugin's CLI.
+ *
+ * Call: `isOurCli(path)`.
+ * Output: true for `${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs` and the
+ * same file under the root this hook runs from.
+ */
+function isOurCli(path) {
+  return path === '${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs' || path === join(ROOT, 'cli', 'dist', 'cognifly.mjs');
+}
+
+/**
+ * Reads a plain call of this plugin's CLI: `node "<root>/cli/dist/cognifly.mjs" nauka <sub> …`.
+ *
+ * Call: `plainCall(command)`.
+ * Expects: a Bash command; a heredoc fed to the call
+ * (`… <<'EOF'\n…\nEOF`) is allowed and ignored.
+ * Output: `{sub, args}` (words after the subcommand), or null for any
+ * other shape.
+ */
+export function plainCall(command) {
+  const c = String(command ?? '').replace(/\s*<<-?\s*'(\w+)'\n[\s\S]*?\n\1\s*$/, '');
+  const w = words(c);
+  if (!w || w.length < 4 || !/(^|\/)node$/.test(w[0]) || !isOurCli(w[1]) || w[2] !== 'nauka') return null;
+  return { sub: w[3], args: w.slice(4) };
+}
+
+/**
+ * Tells whether a tool call touches session transcripts.
+ *
+ * Call: `touchesTranscript(toolName, toolInput, transcriptPath)`.
+ * Expects: the PreToolUse input.
+ * Output: true for file tools on a `*.jsonl` in the Claude projects
+ * directory (or the transcript itself); for Grep and Glob reaching into
+ * that directory outside a `memory` folder; for Bash naming the
+ * transcript, or naming that directory together with "jsonl", a `..`
+ * segment or any path outside a `memory` folder (also a plain `ls`:
+ * fail closed, design B2). Auto memory there stays usable.
+ */
+export function touchesTranscript(toolName, toolInput, transcriptPath) {
+  const transcripts = /\.claude\/projects\/[^\s'";&|]*\.jsonl\b/;
+  if (toolName === 'Bash') {
+    const c = withoutWrittenText(String(toolInput?.command ?? ''));
+    if (!!transcriptPath && c.includes(transcriptPath)) return true;
+    if (!/\.claude\/projects\b/.test(c)) return false;
+    return /jsonl/i.test(c) || !onlyMemory(c);
+  }
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const where = [toolInput?.path, toolName === 'Glob' ? toolInput?.pattern : undefined].map((x) => String(x ?? '')).join(' ');
+    return /\.claude\/projects\b/.test(where) && (/jsonl/i.test(where) || !onlyMemory(where));
+  }
+  const file = String(toolInput?.file_path ?? toolInput?.notebook_path ?? '');
+  return !!file && (transcripts.test(file) || file === transcriptPath);
+}
+
+/**
+ * Whether every Claude projects path in a text points into
+ * `<projekt>/memory` (or below), with no `..` segment.
+ *
+ * Call: `onlyMemory(text)`.
+ */
+function onlyMemory(text) {
+  if (/(?:^|[\s/'"=])\.\.(?=$|[\s/'";&|)])/.test(text)) return false;
+  const paths = text.match(/\.claude\/projects\b[^\s'";&|)]*/g) ?? [];
+  return paths.every((p) => /^\.claude\/projects\/[^/*?[\]]+\/memory(?:\/|$)/.test(p));
+}
+
+/**
+ * Text the human typed in a transcript entry, or null for tool results,
+ * meta entries (e.g. a command's expanded prompt) and other entries.
+ *
+ * Call: `humanText(entry)`.
+ */
+function humanText(entry) {
+  if (entry?.type !== 'user' || entry.isMeta) return null;
+  const content = entry.message?.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content) || content.every((p) => p?.type === 'tool_result')) return null;
+  return content.filter((p) => p?.type === 'text').map((p) => p.text).join('\n');
+}
+
+/**
+ * The plugin command a human message is, with its arguments.
+ *
+ * Call: `typedCommand(text)`.
+ * Output: `{name, args}` (`name` without `cognifly:`, `args` split on
+ * white space) for a `<command-name>/cognifly:…</command-name>` marker,
+ * else null.
+ */
+export function typedCommand(text) {
+  const m = /<command-name>\/cognifly:([a-z-]+)<\/command-name>/.exec(String(text ?? ''));
+  if (!m) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? '';
+  return { name: m[1], args: args.trim().split(/\s+/).filter(Boolean) };
+}
+
+/**
+ * Reads the transcript into entries.
+ *
+ * Call: `entriesOf(path)`.
+ * Throws: when it cannot be read (the caller blocks).
+ */
+function entriesOf(path) {
+  return readFileSync(path, 'utf8').split('\n').flatMap((line) => {
+    try { return line.trim() ? [JSON.parse(line)] : []; } catch { return []; }
+  });
+}
+
+/**
+ * Bash calls and tool results of an assistant/user entry.
+ *
+ * Call: `partsOf(entry)`.
+ * Output: `{uses: [{id, command}], results: [{id, text}]}`.
+ */
+function partsOf(entry) {
+  const content = Array.isArray(entry?.message?.content) ? entry.message.content : [];
+  const uses = entry?.type === 'assistant'
+    ? content.filter((p) => p?.type === 'tool_use' && p.name === 'Bash').map((p) => ({ id: p.id, command: String(p.input?.command ?? '') }))
+    : [];
+  const results = entry?.type === 'user'
+    ? content.filter((p) => p?.type === 'tool_result').map((p) => ({
+      id: p.tool_use_id,
+      text: typeof p.content === 'string' ? p.content : Array.isArray(p.content) ? p.content.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : '',
+    }))
+    : [];
+  return { uses, results };
+}
+
+/**
+ * Proposal numbers in the output of `nauka zaproponuj` or `nauka lista`.
+ *
+ * Call: `idsIn(text)`.
+ * Output: the ids of `propozycje[]` of the JSON line the CLI printed.
+ */
+function idsIn(text) {
+  for (const line of String(text).split('\n').reverse()) {
+    try {
+      const j = JSON.parse(line);
+      if (Array.isArray(j?.propozycje)) return j.propozycje.map((p) => p?.id).filter((id) => Number.isInteger(id));
+    } catch { /* not the CLI's line */ }
+  }
+  return [];
+}
+
+/**
+ * Decides one learning change from the transcript.
+ *
+ * Call: `verdict(entries, call, change, toolUseId)`.
+ * Expects: the transcript entries, the parsed plain call (or null), the
+ * change found in the command and the current `tool_use_id`.
+ * Output: null to allow, or the reason (Polish) to block.
+ */
+export function verdict(entries, call, change, toolUseId) {
+  const usage = 'Wywołaj CLI jednym prostym poleceniem: node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka …, bez łączenia z innymi poleceniami.';
+  if (!call || call.sub !== change) return `CogniFly: ${usage}`;
+  const typed = entries.map((e, i) => ({ i, cmd: typedCommand(humanText(e)) }));
+  if (change === 'zaproponuj') {
+    const i = call.args.indexOf('--zrodlo');
+    if (i < 0 || call.args[i + 1] !== 'auto_memory') return 'CogniFly: w etapie 1 propozycje powstają tylko z podsumowania pamięci (--zrodlo auto_memory).';
+    if (typed.some((t) => t.cmd?.name === 'naucz-podsumuj')) return null;
+    return 'CogniFly: propozycje z pamięci wysyła się tylko po wpisanej przez człowieka komendzie /cognifly:naucz-podsumuj. Zaproponuj ją osobie.';
+  }
+  const need = COMMAND_OF[change];
+  const ask = `CogniFly: tę zmianę robi wyłącznie człowiek komendą /cognifly:${need} ${call.args.join(' ')}. Poproś osobę o jej wpisanie.`;
+  let last = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (humanText(entries[i]) !== null) { last = i; break; }
+  }
+  const cmd = last >= 0 ? typedCommand(humanText(entries[last])) : null;
+  if (!cmd || cmd.name !== need || cmd.args.join(' ') !== call.args.join(' ')) return ask;
+  const after = entries.slice(last + 1).map(partsOf);
+  const blocked = new Set(after.flatMap((x) => x.results).filter((r) => /PreToolUse/.test(r.text) && /CogniFly:/.test(r.text)).map((r) => r.id));
+  const used = after.some((x) => x.uses.some((u) => u.id !== toolUseId && !blocked.has(u.id) && plainCall(u.command) && changeOf(u.command)));
+  if (used) return `CogniFly: komenda /cognifly:${need} została już wykonana; kolejna zmiana wymaga nowej komendy osoby.`;
+  if (change !== 'przyjmij' && change !== 'odrzuc') return null;
+  const seen = new Set();
+  const commands = new Map();
+  let listAllowed = false;
+  for (const { i, cmd: c } of typed.slice(0, last)) {
+    if (c && LIST_COMMANDS.includes(c.name)) listAllowed = true;
+    const { uses, results } = partsOf(entries[i]);
+    for (const u of uses) {
+      const p = plainCall(u.command);
+      if (p && (p.sub === 'zaproponuj' || (p.sub === 'lista' && listAllowed))) commands.set(u.id, true);
+    }
+    for (const r of results) if (commands.has(r.id)) idsIn(r.text).forEach((id) => seen.add(id));
+  }
+  const unseen = call.args.filter((n) => !seen.has(Number(n)));
+  if (unseen.length) {
+    return `CogniFly: propozycji ${unseen.join(', ')} nie pokazano w tej sesji przed komendą osoby. Niech osoba wpisze najpierw /cognifly:naucz, sprawdzi listę i dopiero wtedy /cognifly:${need}.`;
+  }
+  return null;
+}
+
+/**
+ * Hook entry.
+ *
+ * Call: by Claude Code with the PreToolUse JSON on stdin.
+ * Output: exit 0 (allow) or 2 with a reason (block).
+ */
+function main() {
+  let input = {};
+  try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* treated as no command */ }
+  if (touchesTranscript(input?.tool_name, input?.tool_input, input?.transcript_path)) {
+    process.stderr.write('CogniFly: zapis i odczyt transkrypcji sesji są zablokowane (chroni bramkę zgody nauki z poprawek).');
+    process.exit(2);
+  }
+  if (input?.tool_name !== 'Bash') process.exit(0);
+  const command = input?.tool_input?.command;
+  const change = changeOf(command);
+  if (!change) process.exit(0);
+  let reason;
+  try {
+    reason = verdict(entriesOf(input.transcript_path), plainCall(command), change, input.tool_use_id);
+  } catch {
+    reason = 'CogniFly: nie da się sprawdzić zgody osoby (transkrypcja sesji nieczytelna); zmiana zablokowana.';
+  }
+  if (reason === null) process.exit(0);
+  process.stderr.write(reason);
+  process.exit(2);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
