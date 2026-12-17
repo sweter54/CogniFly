@@ -23,6 +23,24 @@ export function isFinished(task: Task): boolean {
 }
 
 /**
+ * Tells whether a task matches the text typed into the list search.
+ *
+ * Call: `matchesQuery(task, 'faktur ania', nameOf, mySub)`.
+ * Expects: a task; the typed text (any case); `nameOf` turning a `sub` into
+ * a name; `mySub` of the person ("Ty" is searchable for their own tasks).
+ * Output: true when every word of the text occurs in the title, the id (whole
+ * or its last 4 characters), the doer's name or the state's badge;
+ * an empty text matches everything.
+ */
+export function matchesQuery(task: Task, query: string, nameOf: (sub: string) => string = (s) => s, mySub: string | null = null): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const who = task.ownerSub ? (task.ownerSub === mySub ? 'ty' : nameOf(task.ownerSub)) : '';
+  const hay = `${task.title} ${task.id} ${who} ${STATE_BADGES[task.state]}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/**
  * Orders tasks for display: open ones first, finished ones last.
  *
  * Call: `displayOrder(tasks)`.

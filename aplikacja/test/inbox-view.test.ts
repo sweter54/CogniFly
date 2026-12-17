@@ -1,6 +1,6 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
-import { displayOrder, isFinished, STATE_BADGES, taskMark, taskMeta } from '../src/logic/inbox-view.js';
+import { displayOrder, isFinished, matchesQuery, STATE_BADGES, taskMark, taskMeta } from '../src/logic/inbox-view.js';
 
 const t = (n: number, state: TaskState, over: Partial<Task> = {}): Task => ({
   id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
@@ -58,5 +58,24 @@ describe('taskMark', () => {
   });
   it('keeps_only_the_id_when_the_date_is_unreadable', () => {
     expect(taskMark({ ...base, createdAt: 'x' })).toBe('#89ab');
+  });
+});
+
+describe('matchesQuery', () => {
+  const t = { id: 'zad_0123456789ab', title: 'Zestawienie niezapłaconych faktur', state: 'w_trakcie', ownerSub: 'sub-ania' } as Task;
+  const names = (sub: string) => (sub === 'sub-ania' ? 'Ania Nowak' : sub);
+  it('an_empty_text_matches_everything', () => {
+    expect(matchesQuery(t, '')).toBe(true);
+    expect(matchesQuery(t, '   ')).toBe(true);
+  });
+  it('every_word_must_occur_in_title_id_person_or_state_in_any_case', () => {
+    expect(matchesQuery(t, 'FAKTUR ania', names)).toBe(true);
+    expect(matchesQuery(t, '89ab', names)).toBe(true);
+    expect(matchesQuery(t, 'w trakcie', names)).toBe(true);
+    expect(matchesQuery(t, 'faktur piotr', names)).toBe(false);
+  });
+  it('ty_finds_the_own_tasks', () => {
+    expect(matchesQuery(t, 'ty', names, 'sub-ania')).toBe(true);
+    expect(matchesQuery(t, 'ty', names, 'sub-inny')).toBe(false);
   });
 });

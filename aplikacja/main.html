@@ -128,6 +128,7 @@
                 <button type="button" id="refresh" class="secondary">Odśwież</button>
               </div>
             </div>
+            <input type="search" id="task-search" class="task-search" placeholder="Szukaj w tej liście (/)" aria-label="Szukaj zadań w tej liście" autocomplete="off" spellcheck="false" />
             <h2 id="notifications-title" hidden>Powiadomienia</h2>
             <ul id="notifications" class="notifications"></ul>
             <ul id="rows" class="row-list"></ul>
@@ -147,6 +148,7 @@
             <span class="badge"></span>
             <p class="desc"></p>
             <p class="meta"></p>
+            <button type="button" class="link copy-id" title="Kopiuj pełny identyfikator zadania">Kopiuj ID</button>
             <ul class="flags"></ul>
             <ul class="action-list"></ul>
             <p class="description"></p>
@@ -332,6 +334,8 @@
         <div id="company-list" class="company-list"></div>
         <details id="sync-details" class="sync-details">
           <summary>Zaawansowane</summary>
+          <h3>Skróty</h3>
+          <p class="hint"><kbd>⌘1</kbd>…<kbd>⌘0</kbd> przełączają ekrany, <kbd>⌘R</kbd> odświeża, <kbd>/</kbd> szuka na liście zadań, <kbd>Esc</kbd> czyści wyszukiwanie.</p>
           <h3>Parametry Heartwooda</h3>
           <form id="hw-settings" class="settings-form" novalidate>
             <label>Pytaj o blokadę edytowanego pliku po (min, 1–60) <input name="edit-prompt-delay" type="number" min="1" max="60" inputmode="numeric" /></label>

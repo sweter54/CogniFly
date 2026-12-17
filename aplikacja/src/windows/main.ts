@@ -163,6 +163,30 @@ async function main(): Promise<void> {
   }
 
   /**
+   * Keyboard shortcuts of the main window.
+   * Call: from the window's `keydown`. Expects: any key event.
+   * Output: none; ⌘/Ctrl+1…9 and 0 open the sidebar items in order, ⌘/Ctrl+R
+   * refreshes the open screen, `/` focuses the list search; nothing fires
+   * while typing in a field, behind the login screen or with other modifiers.
+   */
+  function shortcut(e: KeyboardEvent): void {
+    if (!view.loggedIn || needsSetup(view) || e.altKey || e.shiftKey) return;
+    const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]') !== null;
+    const command = e.metaKey || e.ctrlKey;
+    if (command && /^[0-9]$/.test(e.key)) {
+      const items = Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section], #sidebar [data-go]')).filter((b) => !b.hidden);
+      const target = items[e.key === '0' ? 9 : Number(e.key) - 1];
+      if (target) { e.preventDefault(); target.click(); }
+    } else if (command && e.key.toLowerCase() === 'r') {
+      e.preventDefault();
+      byId(current === 'files' ? 'files-refresh' : 'refresh').click();
+    } else if (!command && !typing && e.key === '/' && current === 'inbox') {
+      e.preventDefault();
+      byId('task-search').focus();
+    }
+  }
+
+  /**
    * Fills and shows or hides the company menu of the header.
    * Call: `toggleCompanyMenu(open?)`. Expects: `lastRows` of the current view.
    * Output: none; every company of the person is an item (a company that
@@ -277,6 +301,7 @@ async function main(): Promise<void> {
     if (highlight && current === 'inbox') inbox.highlight(highlight);
     if (highlight && current === 'files') files.highlight(highlight);
   });
+  window.addEventListener('keydown', (e) => shortcut(e));
   byId('company-chip').addEventListener('click', () => toggleCompanyMenu());
   document.addEventListener('click', (e) => { // a click anywhere else closes the menu
     if (!(e.target as HTMLElement).closest('.company-switch')) toggleCompanyMenu(false);

@@ -424,6 +424,19 @@ export function button(label: string, cls?: string): HTMLButtonElement {
 }
 
 /**
+ * Copies a text to the clipboard and says so.
+ *
+ * Call: `copyText('/cognifly:naucz-przyjmij 3', 'polecenie')`.
+ * Expects: the text and what it is, for the message ("Skopiowano polecenie.").
+ * Output: none; the status line shows the outcome (a refusal asks for a manual copy).
+ */
+export function copyText(text: string, what: string): void {
+  navigator.clipboard.writeText(text)
+    .then(() => setStatus(`Skopiowano ${what}.`, 'ok'))
+    .catch(() => setStatus('Nie udało się skopiować. Zaznacz tekst i skopiuj ręcznie.', 'error'));
+}
+
+/**
  * Builds one list row from its parts.
  *
  * Call: `row(el('strong', path), el('span', note))`.

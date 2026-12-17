@@ -5,7 +5,7 @@
 // data comes from the background window (`learning.*`); every text
 // written by people or by Claude goes into the page as `textContent`.
 import { LEVEL_LABEL, SOURCE_LABEL, type LearningView, type ProposalRow, type RuleRow } from '../../logic/learning.js';
-import { byId, el, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
 
 /** The mounted screen. */
 export interface LearningScreen {
@@ -37,7 +37,9 @@ function proposalItem(p: ProposalRow): HTMLLIElement {
     li.append(details);
   }
   const how = el('div', 'Przyjmij w Claude: ', 'learn-meta');
-  how.append(el('code', p.command, 'command'));
+  const copy = button('Kopiuj', 'link');
+  copy.addEventListener('click', () => copyText(p.command, 'polecenie'));
+  how.append(el('code', p.command, 'command'), copy);
   li.append(how);
   return li;
 }
