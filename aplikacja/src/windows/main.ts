@@ -2,7 +2,7 @@
 // inbox, the files and the settings. Switches screens on tray /
 // notification requests and keeps the header in sync with the session.
 import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protocol.js';
-import { renderCompanyList } from './screens/company-list.js';
+import { renderCompanyList, type FolderControls } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
@@ -102,9 +102,14 @@ async function main(): Promise<void> {
   const skills = mountSkills(call);
   const learning = mountLearning(call);
   mountLayout();
+  let folders: FolderControls | null = null; // the companies' folders, drawn inside the settings list
+  let lastRows: CompanyRow[] = [];
   const settings = mountSettings(call, () => {
     login.reset();
     go('login'); // still logged in: "Anuluj" comes back, the old session ends only when the new code is confirmed
+  }, (next) => {
+    folders = next;
+    renderCompanies(lastRows);
   });
 
   /**
@@ -139,7 +144,9 @@ async function main(): Promise<void> {
    * Output: none.
    */
   function renderCompanies(rows: CompanyRow[]): void {
-    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma), view.email);
+    lastRows = rows;
+    renderCompanyList(byId('company-list'), rows, (firma) => void choose(firma), view.email, folders);
+    renderCompanyList(byId('nolink-companies'), rows, (firma) => void choose(firma), view.email);
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
     byId<HTMLButtonElement>('company-refresh').disabled = checking;
     byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';

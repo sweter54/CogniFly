@@ -152,7 +152,7 @@ export function mountInbox(call: Call): InboxScreen {
     wireDescription(li, task);
     (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
     (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
-    (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf);
+    (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf, v.sub);
     wireActions(li, task, {
       sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
@@ -204,7 +204,7 @@ export function mountInbox(call: Call): InboxScreen {
       return { text: '', kind: 'ok' };
     }));
     li.append(el('span', n.title));
-    if (task) li.append(el('span', `Teraz: ${STATE_BADGES[task.state]}`, 'muted'));
+    if (task) li.append(el('span', isFinished(task) ? 'Już zakończone ✓' : `Teraz: ${STATE_BADGES[task.state]}`, 'muted')); // an old event must not contradict the task's state
     li.append(read);
     if (n.taskId) {
       const show = button('Pokaż zadanie', 'secondary');

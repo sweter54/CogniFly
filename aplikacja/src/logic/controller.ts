@@ -298,7 +298,7 @@ export class Controller {
       'learning.review': () => this.guarded(() => this.openInCompanyFolder(learnLink)),
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
-        files: fileRows(this.me?.companies ?? [], this.config.region, this.config.filesFolders),
+        files: await this.companyFolders(),
       }),
       'config.setCompany': async (p) => {
         if (text(p, 'company') !== this.config.company) await this.guardUnsent(p);
@@ -1059,6 +1059,23 @@ export class Controller {
    */
   private filesKey(): string {
     return `${this.config.company}\n${this.chosenOfActive()}`;
+  }
+
+  /**
+   * Folder of every company as the Heartwood daemon knows it.
+   *
+   * Call: `await this.companyFolders()`.
+   * Expects: nothing.
+   * Output: one row per company (`fileRows`) whose folder is the one the
+   * daemon registered (not a guess) and whose `exists` is false when the
+   * company has no folder yet; a failed lookup keeps the guess.
+   */
+  private async companyFolders(): Promise<ReturnType<typeof fileRows>> {
+    const rows = fileRows(this.me?.companies ?? [], this.config.region, this.config.filesFolders);
+    return Promise.all(rows.map(async (row) => {
+      const info = await this.ports.heartwood.info(row.firma, chosenFolder(row.firma, this.config.filesFolders)).catch(() => null);
+      return info === null ? row : { ...row, folder: info.root || row.folder, exists: info.state !== 'no_folder' };
+    }));
   }
 
   /**

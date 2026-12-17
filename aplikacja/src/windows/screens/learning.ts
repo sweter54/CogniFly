@@ -86,7 +86,7 @@ function render(v: LearningView): void {
   byId('learning-proposals-count').textContent = waiting;
   byId('learning-proposals-count').hidden = waiting === '';
   byId('learning-count').textContent = v.proposals && v.proposals.length > 0 ? waiting : '';
-  fill('learning-proposals', v.proposals, proposalItem, 'Brak propozycji. Gdy Claude zbierze notatki o Twojej pracy, podsumuj je w Claude komendą /cognifly:naucz-podsumuj.');
+  fill('learning-proposals', v.proposals, proposalItem, 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
   fill('learning-firm', v.firm, ruleItem, 'Firma nie ma jeszcze zasad.');
   fill('learning-mine', v.mine, ruleItem, 'Nie masz jeszcze reguł.');
   byId('learning-firm-count').textContent = v.firmCount ? `(${v.firmCount})` : '';

@@ -56,6 +56,17 @@ export function spaceName(label: string): string {
 }
 
 /**
+ * Name of a space's folder.
+ *
+ * Call: `spaceFolderName('/Users/ja/pilot/Prywatne')` gives `Prywatne`.
+ * Expects: a folder path (a trailing `/` allowed).
+ * Output: its last part; the whole text when it has none.
+ */
+export function spaceFolderName(folder: string): string {
+  return folder.replace(/\/+$/, '').split('/').pop() || folder;
+}
+
+/**
  * Row of one selected space.
  *
  * Call: `spaceRow(call, space)`.
@@ -66,7 +77,11 @@ export function spaceName(label: string): string {
 function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
   const unsel = button('Odznacz', 'secondary');
   unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
-  return fileRow(fileCell(space.folder), [`${spaceName(space.label)} · ${spaceStatusText(space)}`], [unsel]);
+  const name = spaceFolderName(space.folder);
+  const cell = fileCell(name);
+  cell.title = space.folder; // the full path is the tooltip; the company folder is shown above
+  const alias = spaceName(space.label); // the id adds something only when it differs from the folder's name
+  return fileRow(cell, [alias === name || space.label.startsWith('user:') ? spaceStatusText(space) : `${alias} · ${spaceStatusText(space)}`], [unsel]);
 }
 
 /**

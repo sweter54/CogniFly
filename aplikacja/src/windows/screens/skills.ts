@@ -371,7 +371,7 @@ export function mountSkills(call: Call): SkillsScreen {
     open.tabIndex = key === selected ? 0 : -1;
     const text = el('span', '', 'row-text');
     const line = summary(description);
-    text.append(el('span', title, 'row-name'), el('span', line ?? 'brak opisu', line === null ? 'row-summary empty' : 'row-summary'));
+    text.append(el('span', title, 'row-name'), el('span', line ?? '', line === null ? 'row-summary empty' : 'row-summary'));
     const right = el('span', '', 'row-marks');
     right.append(...marks);
     open.append(kindIcon(kind), text, right);
@@ -495,7 +495,7 @@ export function mountSkills(call: Call): SkillsScreen {
   function drawSources(v: SkillsView): void {
     const list = panel !== 'zainstalowane' ? [] : v.sources.filter((s) => (s.scope === 'osoba' ? inFilter('moje', filter) : s.canRelease && inFilter('firma', filter)));
     byId('skills-sources').hidden = list.length === 0;
-    byId('sources-hint').textContent = 'Skille i agenci w Heartwood, które możesz wydać: Twoje (Prywatne) i firmy, gdy masz do tego prawo. Wydaną wersję każdy dostaje po „Pobierz”.';
+    byId('sources-hint').textContent = 'Skille i agenci, które możesz wydać: Twoje prywatne i firmy (jeśli masz prawo).';
     fill('sources-list', list.map((s) => {
       const go = button('Wydaj…', 'secondary act');
       go.addEventListener('click', () => void openRelease(s));

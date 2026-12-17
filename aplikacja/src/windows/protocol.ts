@@ -82,8 +82,8 @@ export interface Methods {
     params: Record<string, never>;
     result: {
       email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
-      /** Per company: its file server (host) and its own local folder. */
-      files: { firma: string; server: string | null; folder: string; custom: boolean }[];
+      /** Per company: its file server (host), its local folder (as the daemon knows it) and whether it exists. */
+      files: { firma: string; server: string | null; folder: string; custom: boolean; exists: boolean }[];
     };
   };
   'config.setCompany': { params: { company: string; yes?: boolean }; result: { ok: true } };

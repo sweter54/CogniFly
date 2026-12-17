@@ -59,6 +59,8 @@ export interface FileRow {
   folder: string;
   /** The person chose this folder (it is not the `heartwood init` default). */
   custom: boolean;
+  /** The folder exists for the Heartwood daemon (`heartwood orgs` does not say "brak folderu"). */
+  exists: boolean;
 }
 
 /**
@@ -79,5 +81,6 @@ export function fileRows(companies: readonly Membership[], region: string, folde
       server: ((s) => (s ? new URL(s.url).host : null))(fileServerFor(m.heartwood, region)),
       folder: folderLabel(m.firma, folders),
       custom: Object.hasOwn(folders, m.firma),
+      exists: true, // the controller replaces folder and flag with what the daemon says
     }));
 }

@@ -40,6 +40,11 @@ describe('taskMeta', () => {
     expect(taskMeta(t(1, 'w_trakcie', { ownerSub: 'm', processingBy: { kind: 'agent', id: 'a', label: 'Agent CR' } }))).toBe('pracuje: Agent CR');
     expect(taskMeta(t(1, 'wolne'))).toBe('');
   });
+
+  it('says "Ty" for the signed-in owner instead of repeating their name', () => {
+    expect(taskMeta(t(1, 'w_trakcie', { ownerSub: 'sub-me' }), (s) => s, 'sub-me')).toBe('osoba: Ty');
+    expect(taskMeta(t(1, 'w_trakcie', { ownerSub: 'sub-a' }), (s) => s, 'sub-me')).toBe('osoba: sub-a');
+  });
 });
 
 describe('taskMark', () => {
