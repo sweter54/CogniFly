@@ -3,7 +3,7 @@
 // here: they live in CDC (`cdc-session.ts`). The CogniFly server (`/ja`, `/osoby`)
 // is no longer called.
 import { type FileServer, type Mode, type Person } from '@cognifly/wspolne/api';
-import { CATALOG_MAX_PAGES, parseCatalogPage, type CatalogEntry } from './catalog.js';
+import { CATALOG_MAX_PAGES, listFindings, parseCatalogPage, requestFinding, type CatalogEntry, type OrgFinding } from './catalog.js';
 import { isCompanyId, type AppConfig } from './config.js';
 import { ApiError, LoginRequiredError } from './errors.js';
 import { requestJson, stringField, type FetchFn, type JsonResponse } from './http.js';
@@ -109,6 +109,26 @@ export class ApiClient {
   }
 
   /**
+   * Skills MCS found and has not accepted yet ("Do zamówienia").
+   *
+   * Call: `await api.findings('pilot')`; see `listFindings`.
+   * Throws: as `listFindings`.
+   */
+  findings(org: string): Promise<OrgFinding[]> {
+    return listFindings((method, path, body) => this.call(method, path, body), org);
+  }
+
+  /**
+   * Asks MCS to accept a finding for the company.
+   *
+   * Call: `await api.requestFinding('pilot', source, path)`; see `requestFinding`.
+   * Throws: as `requestFinding`.
+   */
+  requestFinding(org: string, source: string, path: string): Promise<void> {
+    return requestFinding((method, p, body) => this.call(method, p, body), org, source, path);
+  }
+
+  /**
    * People of the current company (candidate picker).
    *
    * Call: `await api.people()` (`GET /orgs/{company}/people`).
@@ -167,18 +187,18 @@ export class ApiClient {
   /**
    * Sends an authorised request, retrying once after a 401.
    *
-   * Call: `await this.call(method, path)`.
-   * Expects: a path starting with `/`.
+   * Call: `await this.call(method, path)`, `await this.call('POST', path, body)`.
+   * Expects: a path starting with `/`; a JSON body for a POST.
    * Output: the response of the (possibly retried) request.
    * Throws: `ApiError('IDENTITY_OFF')` without `identityUrl`;
    * `LoginRequiredError` when a refreshed token is still rejected; errors
    * of `SessionManager` and `requestJson`.
    */
-  private async call(method: 'GET', path: string): Promise<JsonResponse> {
+  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<JsonResponse> {
     if (!this.config.identityUrl) throw new ApiError(0, 'IDENTITY_OFF');
-    const first = await this.send(method, path, await this.session.accessToken());
+    const first = await this.send(method, path, await this.session.accessToken(), body);
     if (first.status !== 401) return first;
-    const retry = await this.send(method, path, await this.session.forceRefresh());
+    const retry = await this.send(method, path, await this.session.forceRefresh(), body);
     if (retry.status === 401) throw new LoginRequiredError();
     return retry;
   }
@@ -186,12 +206,12 @@ export class ApiClient {
   /**
    * Sends one request with the access token.
    *
-   * Call: `await this.send(method, path, token)`.
-   * Expects: a valid access token.
+   * Call: `await this.send(method, path, token, body)`.
+   * Expects: a valid access token; `body` only for a POST.
    * Output: the raw JSON response.
    */
-  private send(method: 'GET', path: string, token: string): Promise<JsonResponse> {
-    return requestJson(this.fetchFn, this.config.identityUrl + path, { method, headers: { Authorization: `Bearer ${token}` } });
+  private send(method: 'GET' | 'POST', path: string, token: string, body?: unknown): Promise<JsonResponse> {
+    return requestJson(this.fetchFn, this.config.identityUrl + path, { method, headers: { Authorization: `Bearer ${token}` }, ...(body === undefined ? {} : { body }) });
   }
 }
 

@@ -152,6 +152,8 @@ export interface Methods {
   'skills.requestAccess': { params: { key: string }; result: { ok: true } };
   /** "Otwórz w GitHubie": the origin of an external item (only a GitHub tree link of a commit). */
   'skills.openOrigin': { params: { url: string }; result: { ok: true } };
+  /** "Poproś MCS o przyjęcie" (admin): asks MCS to accept a finding of "Do zamówienia" for the company (`POST /catalog/requests`). */
+  'skills.requestFinding': { params: { source: string; path: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */

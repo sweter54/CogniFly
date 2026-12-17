@@ -2,7 +2,9 @@
 // with the "U mnie" switch, downloads, releasing the sources they edit
 // in Heartwood and, for an admin, removing a catalog item from the
 // company) and "Dostępne" (the company's catalog in the
-// Platforma: install or upgrade for the company, or ask MCS). Each panel
+// Platforma: install or upgrade for the company, or ask MCS; under the
+// filter "Do zamówienia" the skills MCS found but has not accepted yet,
+// which the company's admin asks MCS to accept). Each panel
 // is a list of compact rows with the details of the selected item next
 // to it; below ~900 px the details replace the list. Search and a filter
 // of the source work in both. All data comes from the background window
@@ -12,9 +14,9 @@
 import type { ReleasePreview } from '@cognifly/wspolne/cdc';
 import { licencePath, originLink, shortCommit, type CatalogOrigin } from '../../logic/catalog.js';
 import {
-  FILTERS, FILTER_LABEL, canRemoveFromFirm, filterFor, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter, installedGroups, keepSelection, lockedText, moveSelection,
-  offerNote, offerState, panelCounts, removeConfirmation, summary, visibleOffers, type GalleryItem, type OfferItem, type Panel, type RowState,
-  type Source, type SourceFilter,
+  FILTERS, FILTER_LABEL, UNCHECKED_LABEL, canRemoveFromFirm, filterFor, findingNote, findingState, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter,
+  installedGroups, keepSelection, lockedText, moveSelection, offerNote, offerState, panelCounts, removeConfirmation, summary, visibleFindings, visibleOffers,
+  type FindingItem, type GalleryItem, type OfferItem, type Panel, type RowState, type Source, type SourceFilter,
 } from '../../logic/gallery.js';
 import type { FirmInstallResult, ItemText, SkillsView, SourceView } from '../../logic/skills-service.js';
 import { button, byId, el, messageFor, row, setStatus, type Call } from '../ui.js';
@@ -27,6 +29,9 @@ const LIST_WAIT_MS = 60_000;
 const NARROW = '(max-width: 899px)';
 /** Panels in their order on the screen. */
 const PANELS: readonly Panel[] = ['zainstalowane', 'dostepne'];
+
+/** Warning of an installed or offered item with scripts (the finding's says how many). */
+const SCRIPTS_TEXT = 'Zawiera skrypty. Uruchamiają się z Twoimi uprawnieniami; przed użyciem przejrzyj treść.';
 
 /** Words of the states of a row of "Zainstalowane". */
 const STATE_TODO: ReadonlySet<RowState> = new Set(['do pobrania', 'aktualizacja', 'do usunięcia']);
@@ -321,7 +326,7 @@ export function mountSkills(call: Call): SkillsScreen {
    * Output: the keys of what the list shows with the filter and search.
    */
   function rowKeys(v: SkillsView): string[] {
-    if (panel === 'dostepne') return visibleOffers(v.offers, filter, query).map((o) => o.key);
+    if (panel === 'dostepne') return [...visibleOffers(v.offers, filter, query), ...visibleFindings(v.findings, filter, query)].map((o) => o.key);
     const g = installedGroups(v.items, filter, query);
     return [...g.todo, ...g.rest].map((i) => i.key);
   }
@@ -334,13 +339,14 @@ export function mountSkills(call: Call): SkillsScreen {
    * Output: none.
    */
   function drawList(v: SkillsView): void {
-    const counts = panelCounts(v.items, v.offers, filter, query);
+    filter = filterFor(panel, filter, v.findings !== null); // the Platforma may stop listing findings between reads
+    const counts = panelCounts(v.items, v.offers, filter, query, v.findings);
     for (const p of PANELS) {
       const b = byId(`skills-panel-${p}`);
       b.setAttribute('aria-selected', String(p === panel));
       b.querySelector('.count')!.textContent = String(counts[p]);
     }
-    const shown = panelFilters(panel);
+    const shown = panelFilters(panel, v.findings !== null);
     for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('#skills-filter button'))) {
       b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
       b.hidden = !shown.includes(b.dataset.filter as SourceFilter);
@@ -349,7 +355,7 @@ export function mountSkills(call: Call): SkillsScreen {
     selected = keepSelection(rowKeys(v), selected);
     const rows: HTMLElement[] = [];
     if (panel === 'dostepne') {
-      rows.push(...visibleOffers(v.offers, filter, query).map(offerRow));
+      rows.push(...visibleOffers(v.offers, filter, query).map(offerRow), ...visibleFindings(v.findings, filter, query).map(findingRow));
     } else {
       const g = installedGroups(v.items, filter, query);
       if (g.todo.length > 0) {
@@ -384,10 +390,11 @@ export function mountSkills(call: Call): SkillsScreen {
   function drawPanelNote(v: SkillsView): void {
     const note = byId('skills-panel-note');
     const text = panel !== 'dostepne' ? null
+      : filter === 'do-zamowienia' ? 'Skille, które MCS znalazł w repozytoriach zewnętrznych, ale jeszcze ich nie sprawdził. Zainstalować można je dopiero po przyjęciu przez MCS; o przyjęcie prosi admin firmy.'
       : v.catalogNote ?? (v.admin ? null : 'Instaluje dla firmy admin firmy. Tu widzisz, co firma może dostać z katalogu MCS.');
     note.textContent = text ?? '';
     note.hidden = text === null;
-    note.dataset.tone = v.catalogNote !== null && panel === 'dostepne' ? 'warn' : 'info';
+    note.dataset.tone = v.catalogNote !== null && panel === 'dostepne' && filter !== 'do-zamowienia' ? 'warn' : 'info';
   }
 
   /**
@@ -459,6 +466,18 @@ export function mountSkills(call: Call): SkillsScreen {
     const state = el('span', offerState(o), 'row-state');
     if (o.action === 'upgrade') state.dataset.tone = 'todo';
     return rowShell(o.key, o.kind, o.title, o.description, [sourceBadge(o.source), state]);
+  }
+
+  /**
+   * Builds one row of "Do zamówienia".
+   *
+   * Call: `findingRow(finding)`.
+   * Output: the row with the "Niesprawdzony przez MCS" badge and whether
+   * the company asked already.
+   */
+  function findingRow(f: FindingItem): HTMLElement {
+    const state = el('span', findingState(f), 'row-state');
+    return rowShell(f.key, f.kind, f.title, f.description, [badge(UNCHECKED_LABEL, { tone: 'todo' }), state]);
   }
 
   /**
@@ -565,10 +584,13 @@ export function mountSkills(call: Call): SkillsScreen {
   function drawDetail(v: SkillsView): void {
     const item = panel === 'zainstalowane' ? v.items.find((i) => i.key === selected) : undefined;
     const offer = panel === 'dostepne' ? v.offers.find((o) => o.key === selected) : undefined;
-    byId('skill-detail-none').hidden = item !== undefined || offer !== undefined;
-    byId('skill-detail-body').hidden = item === undefined && offer === undefined;
+    const finding = panel === 'dostepne' ? v.findings?.find((f) => f.key === selected) : undefined;
+    const none = item === undefined && offer === undefined && finding === undefined;
+    byId('skill-detail-none').hidden = !none;
+    byId('skill-detail-body').hidden = none;
     if (item) drawItemDetail(v, item);
     else if (offer) drawOfferDetail(offer);
+    else if (finding) drawFindingDetail(finding);
     else reads += 1;
   }
 
@@ -597,7 +619,9 @@ export function mountSkills(call: Call): SkillsScreen {
    */
   function drawOrigin(o: CatalogOrigin | null): void {
     byId('skill-detail-origin').hidden = o === null;
-    byId('skill-detail-scripts').hidden = o === null || !o.scripts;
+    const scripts = byId('skill-detail-scripts');
+    scripts.textContent = SCRIPTS_TEXT;
+    scripts.hidden = o === null || !o.scripts;
     if (!o) return;
     const facts: HTMLElement[] = [];
     const fact = (term: string, ...value: Node[]): void => {
@@ -670,6 +694,90 @@ export function mountSkills(call: Call): SkillsScreen {
     byId('skill-detail-skills-box').hidden = true;
     byId('skill-detail-news').hidden = true;
     byId('skill-detail-preview-note').textContent = 'Treść zobaczysz po instalacji w firmie.';
+    byId('skill-detail-preview').hidden = true;
+    byId('skill-detail-files-box').hidden = true;
+    byId('skill-detail-actions').replaceChildren();
+    byId('skill-detail-admin').hidden = true;
+  }
+
+  /**
+   * Draws "Pochodzenie" of a finding: repository, folder, link to GitHub,
+   * licence and number of files; and "Zawiera skrypty (N)".
+   *
+   * Call: `drawFindingOrigin(finding)`.
+   * Output: none; every text from the repository goes in as text.
+   */
+  function drawFindingOrigin(f: FindingItem): void {
+    byId('skill-detail-origin').hidden = false;
+    const scripts = byId('skill-detail-scripts');
+    scripts.textContent = `Zawiera skrypty (${f.scripts}). Uruchamiają się z uprawnieniami osoby, która użyje skilla; MCS ich jeszcze nie sprawdził.`;
+    scripts.hidden = f.scripts === 0;
+    const facts: HTMLElement[] = [];
+    const fact = (term: string, ...value: Node[]): void => {
+      const dd = document.createElement('dd');
+      dd.append(...value);
+      facts.push(el('dt', term), dd);
+    };
+    const url = f.url;
+    const repo: Node[] = [el('span', `github.com/${f.repo}`)];
+    if (url !== null) {
+      const link = button('Otwórz w GitHubie', 'link');
+      link.addEventListener('click', () => {
+        call('skills.openOrigin', { url })
+          .then(() => setStatus('Otwieram GitHuba w przeglądarce.', 'ok'))
+          .catch((e: unknown) => setStatus(messageFor(e), 'error'));
+      });
+      repo.push(document.createTextNode(' '), link);
+    }
+    fact('Repozytorium', ...repo);
+    fact('Ścieżka', f.path === '' ? el('span', '(główny folder repozytorium)', 'muted') : el('code', f.path));
+    fact('Licencja', el('span', f.licence ?? 'brak licencji w repozytorium'));
+    fact('Pliki', el('span', String(f.files)));
+    fill('skill-detail-origin-facts', facts);
+  }
+
+  /**
+   * Asks MCS to accept a finding for the company.
+   *
+   * Call: `requestFinding(finding)` from "Poproś MCS o przyjęcie".
+   * Output: none; the list is read again after every answer, so a refusal
+   * for a request already sent or a skill already accepted shows the
+   * current state.
+   */
+  function requestFinding(f: FindingItem): Promise<void> {
+    return run(async () => {
+      await call('skills.requestFinding', { source: f.sourceId, path: f.path });
+      return `Prośba o „${f.title}” wysłana do MCS.`;
+    });
+  }
+
+  /**
+   * Draws the details of a finding of "Do zamówienia".
+   *
+   * Call: `drawFindingDetail(finding)`.
+   * Output: none; no preview and nothing to install: the admin asks MCS,
+   * anyone else is told to ask the admin.
+   */
+  function drawFindingDetail(f: FindingItem): void {
+    reads += 1;
+    drawHead(f.kind, f.title, [badge(UNCHECKED_LABEL, { tone: 'todo' }), sourceBadge('zewnetrzne'), badge(f.kind)], f.description);
+    byId('skill-detail-toggle').replaceChildren();
+    const box = byId('skill-detail-offer');
+    box.hidden = false;
+    byId('skill-detail-offer-note').textContent = findingNote(f);
+    const out: HTMLElement[] = [];
+    if (f.action === 'request') {
+      const ask = button('Poproś MCS o przyjęcie', 'act');
+      ask.addEventListener('click', () => void requestFinding(f));
+      out.push(ask);
+    }
+    box.dataset.tone = out.length > 0 ? 'act' : 'info';
+    byId('skill-detail-offer-actions').replaceChildren(...out);
+    drawFindingOrigin(f);
+    byId('skill-detail-usage').replaceChildren(el('p', 'Po przyjęciu przez MCS i instalacji w firmie działa sam, gdy pasuje do zadania.'));
+    byId('skill-detail-skills-box').hidden = true;
+    byId('skill-detail-news').hidden = true;
+    byId('skill-detail-preview-note').textContent = 'Treść zobaczysz w GitHubie albo po przyjęciu przez MCS i instalacji w firmie.';
     byId('skill-detail-preview').hidden = true;
     byId('skill-detail-files-box').hidden = true;
     byId('skill-detail-actions').replaceChildren();
@@ -959,7 +1067,7 @@ export function mountSkills(call: Call): SkillsScreen {
     byId(`skills-panel-${p}`).addEventListener('click', () => {
       if (panel === p) return;
       panel = p;
-      filter = filterFor(panel, filter);
+      filter = filterFor(panel, filter, view !== null && view.findings !== null);
       selected = null;
       opened = false;
       if (view) drawList(view);

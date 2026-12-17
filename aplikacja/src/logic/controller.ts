@@ -18,7 +18,7 @@ import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
 import { decide, deleteRule, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps } from './learning.js';
-import { isOriginLink, requestPageUrl } from './catalog.js';
+import { FINDING_SOURCE_RE, isOriginLink, repoPath, requestPageUrl } from './catalog.js';
 import { NOT_READY_NOTE, SkillsService, type CatalogTarget, type OffTarget } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
@@ -452,6 +452,10 @@ export class Controller {
         const url = field(p, 'url');
         if (!isOriginLink(url)) throw new AppError('BAD_REQUEST');
         return this.openExternal(url);
+      }),
+      'skills.requestFinding': (p) => this.guarded(() => {
+        const { source, path } = findingParam(p);
+        return this.skills().requestFinding(source, path);
       }),
     };
   }
@@ -2192,6 +2196,8 @@ export class Controller {
       readItem: async (kind, name) => this.ports.heartwood.itemText((await this.hwInfo()).root, kind, name),
       cdc: () => this.cdcClient(),
       catalog: () => this.api().catalog(this.config.company),
+      findings: () => this.api().findings(this.config.company),
+      requestFinding: (source, path) => this.api().requestFinding(this.config.company, source, path),
       platformRole: () => this.me?.companies.find((m) => m.firma === this.config.company)?.rola ?? null,
       log: (line) => this.ports.log?.(line),
     });
@@ -2459,6 +2465,22 @@ function catalogTargetParam(params: unknown): CatalogTarget {
   const key = field(params, 'key');
   if ((kind !== 'skill' && kind !== 'agent') || typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
   return { kind, key };
+}
+
+/**
+ * Reads a finding of "Do zamówienia" from rpc params.
+ *
+ * Call: `findingParam(params)`.
+ * Expects: `{ source, path }`: an MCS source id and a folder of the
+ * repository (`''` = its root; no `..`, `\`, control characters).
+ * Output: both values.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function findingParam(params: unknown): { source: string; path: string } {
+  const source = field(params, 'source');
+  const path = repoPath(field(params, 'path'));
+  if (typeof source !== 'string' || !FINDING_SOURCE_RE.test(source) || path === null) throw new AppError('BAD_REQUEST');
+  return { source, path };
 }
 
 /**

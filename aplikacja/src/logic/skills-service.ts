@@ -3,10 +3,11 @@
 // windows. The controller wires the dependencies; refusals become
 // `RefusalError` with a Polish text, nothing else reaches a window.
 import { CdcError, type CdcAgent, type CdcClient, type CdcMeItem, type ReleaseFile, type ReleasePreview, type ReleaseTarget } from '@cognifly/wspolne/cdc';
-import type { CatalogEntry } from './catalog.js';
+import type { CatalogEntry, OrgFinding } from './catalog.js';
 import { ApiError, AppError, RefusalError, errorCode } from './errors.js';
 import {
-  disabledAgents, firmItems, galleryItems, offers, type DisabledAgent, type FirmItem, type GalleryItem, type OfferItem,
+  disabledAgents, findingItems, firmItems, galleryItems, offers, type DisabledAgent, type FindingItem, type FirmItem, type GalleryItem,
+  type OfferItem,
 } from './gallery.js';
 import { hwError, type HwBrowse, type HwReply, type HwRequest, type HwStatus, parseBrowse } from './heartwood.js';
 import type { KeyValueStore } from './storage.js';
@@ -37,6 +38,8 @@ export interface SkillsView {
   offers: OfferItem[];
   /** Why "Dostępne" is empty or incomplete (no access to the catalog, the Platforma failed), or `null`. */
   catalogNote: string | null;
+  /** "Do zamówienia": skills MCS found and has not accepted yet; `null` hides the filter (the Platforma did not list them). */
+  findings: FindingItem[] | null;
   /** The person is the company's admin (installs for the company). */
   admin: boolean;
   /** Agents turned off for everyone that the person may turn on again. */
@@ -91,6 +94,10 @@ export interface SkillsDeps {
   cdc(): Promise<CdcClient>;
   /** The company's catalog in the Platforma (`GET /catalog`); throws `ApiError`. */
   catalog(): Promise<CatalogEntry[]>;
+  /** Findings MCS has not accepted yet (`GET /catalog/findings`); throws `ApiError`. */
+  findings(): Promise<OrgFinding[]>;
+  /** Asks MCS to accept a finding for the company (`POST /catalog/requests`); throws `ApiError`. */
+  requestFinding(source: string, path: string): Promise<void>;
   /** The person's role in the company from the Platforma's `GET /me`, `null` when it said none. */
   platformRole(): string | null;
   log?(line: string): void;
@@ -221,12 +228,16 @@ export class SkillsService {
    * Expects: nothing.
    * Output: the view; without a running company folder only `ready:
    * false` and a note. CDC trouble only empties the agents (with a note).
+   * The findings are read next to the catalog; any failure only hides
+   * "Do zamówienia".
    */
   async view(): Promise<SkillsView> {
     const company = this.deps.company();
-    const none = { list: null, items: [], offers: [], catalogNote: null, admin: false, disabled: [], cdcNote: null, sources: [], defaultAgent: null };
+    const none = { list: null, items: [], offers: [], catalogNote: null, findings: null, admin: false, disabled: [], cdcNote: null, sources: [], defaultAgent: null };
     if (!(await this.ready())) return { ready: false, note: NOT_READY_NOTE, ...none };
-    const [{ list, note }, status, catalog, role] = await Promise.all([this.clientList(), this.deps.status(), this.catalog(), this.adminRole()]);
+    const [{ list, note }, status, catalog, found, role] = await Promise.all([
+      this.clientList(), this.deps.status(), this.catalog(), this.findings(), this.adminRole(),
+    ]);
     const admin = role === 'admin';
     let agents: CdcAgent[] = [];
     let me: CdcMeItem[] = [];
@@ -247,6 +258,7 @@ export class SkillsService {
     return {
       ready: true, note, list, items, offers: offered,
       catalogNote: catalog.note ?? (cdcNote === null ? null : 'Bez CDC nie wiadomo, co firma już ma. Odśwież, gdy CDC odpowie.'),
+      findings: found === null ? null : findingItems(found, admin),
       admin, disabled: disabledAgents(agents, items), cdcNote, sources,
       defaultAgent: this.usableDefault(list, company),
     };
@@ -268,6 +280,45 @@ export class SkillsService {
       this.deps.log?.(`catalog: ${errorCode(e)}`);
       return { entries: [], note: catalogNote(e) };
     }
+  }
+
+  /**
+   * Reads the findings MCS has not accepted yet.
+   *
+   * Call: `await this.findings()`.
+   * Output: the findings; `null` for any failure (an older Platforma
+   * answers 400, 403 or 404, a person without a licence 403; a login
+   * that ended shows in the catalog's note, which fails the same way).
+   * Nothing else on the screen depends on it.
+   */
+  private async findings(): Promise<OrgFinding[] | null> {
+    try {
+      return await this.deps.findings();
+    } catch (e) {
+      this.deps.log?.(`findings: ${errorCode(e)}`);
+      return null;
+    }
+  }
+
+  /**
+   * Asks MCS to accept a finding for the company ("Poproś MCS o przyjęcie").
+   *
+   * Call: rpc `skills.requestFinding` with `{ source, path }`.
+   * Expects: a finding the screen listed; the Platforma checks again that
+   * the person is the company's admin and that the finding can be asked for.
+   * Output: none.
+   * Throws: `RefusalError('REQUEST_FINDING')` with the refusal in Polish
+   * (`findingRequestError`); session and network errors as they are.
+   */
+  async requestFinding(source: string, path: string): Promise<{ ok: true }> {
+    try {
+      await this.deps.requestFinding(source, path);
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      this.deps.log?.(`request finding: ${e.status} ${e.code}`);
+      throw new RefusalError('REQUEST_FINDING', findingRequestError(e));
+    }
+    return { ok: true };
   }
 
   /**
@@ -625,6 +676,24 @@ export function offError(e: unknown): string {
 export function catalogNote(e: unknown): string {
   if (e instanceof ApiError && e.status === 403) return 'Brak dostępu do katalogu. Katalog MCS widzi osoba z licencją CDC w tej firmie.';
   return 'Nie udało się wczytać katalogu. Zainstalowane działa dalej; spróbuj „Odśwież”.';
+}
+
+/**
+ * Polish text of a refused request to MCS to accept a finding.
+ *
+ * Call: `findingRequestError(e)` in a `catch`.
+ * Output: the text for the Platforma's refusals of `POST /catalog/requests`:
+ * 403 not an admin, 404 gone from the source, 409 `REQUEST_PENDING`,
+ * `ALREADY_AVAILABLE` and `TOO_MANY_REQUESTS`; any other as the app's
+ * general text. The screen reads the list again after every answer.
+ */
+export function findingRequestError(e: ApiError): string {
+  if (e.status === 403) return 'Prosić MCS może tylko admin firmy.';
+  if (e.status === 404) return 'Tego skilla nie ma już w źródle. Odśwież listę.';
+  if (e.status === 409 && e.code === 'REQUEST_PENDING') return 'Prośba już wysłana.';
+  if (e.status === 409 && e.code === 'ALREADY_AVAILABLE') return 'MCS już przyjął ten skill. Odśwież listę.';
+  if (e.status === 409 && e.code === 'TOO_MANY_REQUESTS') return 'Firma ma za dużo otwartych próśb do MCS.';
+  return skillsError(e);
 }
 
 /**
