@@ -563,3 +563,46 @@ describe('agents and releases', () => {
     expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/releases');
   });
 });
+
+describe('work rules (Nauka z poprawek, read only)', () => {
+  const rule = { id: 7, scope: 'osoba', ownerSub: 'sub-m', skill: { kind: 'skill', id: 'skl_1', handle: 'sprawdz-fakture' }, n: 2, versions: 3, text: 'Pisma zaczynaj od „Dzień dobry”.', createdBy: 'sub-m', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z' };
+  const firm = { id: 1, scope: 'firma', n: 1, versions: 1, text: 'Kwoty zawsze z groszami.' };
+
+  test('work_rules_reads_both_lists_and_the_known_limits', async () => {
+    const { fetchFn, calls } = fake(reply(200, { firma: [firm], osoba: [rule, { ...rule, id: 0 }, 'zle'], limits: { workRulesPerPerson: 3, firmWorkRules: 10, workRuleChars: 300, inne: 5 } }));
+    const out = await client(fetchFn).meWorkRules();
+    expect(out.firma).toEqual([firm]);
+    expect(out.osoba).toEqual([{ id: 7, scope: 'osoba', skill: { kind: 'skill', id: 'skl_1', handle: 'sprawdz-fakture' }, n: 2, versions: 3, text: rule.text, updatedAt: rule.updatedAt }]);
+    expect(out.limits).toEqual({ workRulesPerPerson: 3, firmWorkRules: 10, workRuleChars: 300 });
+    expect([calls[0]!.init.method, calls[0]!.url]).toEqual(['GET', 'https://cdc.example.test/orgs/pilot/me/work-rules']);
+  });
+
+  test('work_rules_keeps_a_rule_only_on_the_list_of_its_scope_and_no_limit_without_a_key', async () => {
+    const out = await client(fake(reply(200, { firma: [rule], osoba: [firm] })).fetchFn).meWorkRules();
+    expect(out).toEqual({ firma: [], osoba: [], limits: {} });
+  });
+
+  test('work_rules_without_the_two_lists_is_an_unknown_answer', async () => {
+    const e = await client(fake(reply(200, { firma: [] })).fetchFn).meWorkRules().catch((x: unknown) => x) as CdcError;
+    expect(e.powod).toBe('CDC_NIEZGODNE');
+  });
+
+  test('proposals_ask_for_one_status_and_skip_malformed_entries', async () => {
+    const memory = { id: 8, sub: 'sub-m', sessionId: 's', level: 'osoba', text: 'Pisz <NIP> zamiast numeru.', source: 'auto_memory', quote: '', sourceNote: { file: 'feedback_pisma.md', text: 'Notatka <e-mail>' }, status: 'nowa', createdAt: '2026-12-17T09:00:00Z' };
+    const said = { id: 9, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: 'Najpierw biała lista.', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', status: 'przyjeta', releaseN: 2, replacesRuleId: 3, createdAt: '2026-12-17T10:00:00Z' };
+    const { fetchFn, calls } = fake(reply(200, [memory, said, { ...memory, id: 10, source: 'mail' }, { ...memory, id: 11, status: 'inna' }, { ...memory, createdAt: undefined }]));
+    const out = await client(fetchFn).workRuleProposals('nowa');
+    expect(out).toEqual([
+      { id: 8, level: 'osoba', text: memory.text, source: 'auto_memory', status: 'nowa', createdAt: memory.createdAt, sourceNote: memory.sourceNote },
+      { id: 9, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: said.text, source: 'wypowiedz', quote: said.quote, status: 'przyjeta', releaseN: 2, replacesRuleId: 3, createdAt: said.createdAt },
+    ]);
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/work-rule-proposals?status=nowa');
+    await client(fetchFn).workRuleProposals();
+    expect(calls[1]!.url).toBe('https://cdc.example.test/orgs/pilot/work-rule-proposals');
+  });
+
+  test('work_rules_refusal_keeps_the_plan_limit_data', async () => {
+    const e = await client(fake(reply(403, { code: 'PLAN_LIMIT', limit: 3, kind: 'workRulesPerPerson' })).fetchFn).meWorkRules().catch((x: unknown) => x) as CdcError;
+    expect([e.status, e.code, e.dane.limit, e.dane.kind]).toEqual([403, 'PLAN_LIMIT', 3, 'workRulesPerPerson']);
+  });
+});

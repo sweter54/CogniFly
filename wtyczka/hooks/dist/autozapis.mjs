@@ -471,6 +471,17 @@ function cdcClient(opts) {
     async markRead(ids) {
       const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
+    },
+    async meWorkRules() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me/work-rules` });
+      if (!isObject(body) || !Array.isArray(body.firma) || !Array.isArray(body.osoba)) throw local("CDC_NIEZGODNE");
+      const rules = (list, scope) => list.map((v) => isObject(v) ? toWorkRule(v) : null).filter((r) => r !== null && r.scope === scope);
+      return { firma: rules(body.firma, "firma"), osoba: rules(body.osoba, "osoba"), limits: toLimits(body.limits) };
+    },
+    async workRuleProposals(status) {
+      const { body } = await send({ method: "GET", path: `${orgPath}/work-rule-proposals${status ? `?status=${status}` : ""}` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      return list.map((v) => isObject(v) ? toProposal(v) : null).filter((p) => p !== null);
     }
   };
 }
@@ -506,6 +517,64 @@ function toInstalled(v) {
 }
 function strings(v) {
   return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : void 0;
+}
+function count(v) {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : void 0;
+}
+function toRuleSkill(v) {
+  if (!isObject(v) || v.kind !== "skill" && v.kind !== "agent" || typeof v.id !== "string") return void 0;
+  return { kind: v.kind, id: v.id, ...typeof v.handle === "string" ? { handle: v.handle } : {} };
+}
+function toWorkRule(v) {
+  const id = count(v.id);
+  const n = count(v.n);
+  const versions = count(v.versions);
+  if (id === void 0 || n === void 0 || versions === void 0) return null;
+  if (v.scope !== "firma" && v.scope !== "osoba" || typeof v.text !== "string") return null;
+  const skill = toRuleSkill(v.skill);
+  return {
+    id,
+    scope: v.scope,
+    n,
+    versions,
+    text: v.text,
+    ...skill ? { skill } : {},
+    ...typeof v.updatedAt === "string" ? { updatedAt: v.updatedAt } : {}
+  };
+}
+function toLimits(v) {
+  const out = {};
+  if (!isObject(v)) return out;
+  for (const key of ["workRulesPerPerson", "firmWorkRules", "workRuleChars"]) {
+    const x = v[key];
+    if (typeof x === "number" && Number.isInteger(x) && x >= 0) out[key] = x;
+  }
+  return out;
+}
+function toProposal(v) {
+  const id = count(v.id);
+  const { level, source, status, text, createdAt, quote, sourceNote } = v;
+  if (id === void 0 || typeof text !== "string" || typeof createdAt !== "string") return null;
+  if (level !== "osoba" && level !== "skill" && level !== "firma") return null;
+  if (source !== "auto_memory" && source !== "wypowiedz") return null;
+  if (status !== "nowa" && status !== "przyjeta" && status !== "odrzucona") return null;
+  const skill = toRuleSkill(v.skill);
+  const replacesRuleId = count(v.replacesRuleId);
+  const releaseN = count(v.releaseN);
+  const note = isObject(sourceNote) && typeof sourceNote.file === "string" && typeof sourceNote.text === "string" ? { file: sourceNote.file, text: sourceNote.text } : void 0;
+  return {
+    id,
+    level,
+    text,
+    source,
+    status,
+    createdAt,
+    ...skill ? { skill } : {},
+    ...replacesRuleId !== void 0 ? { replacesRuleId } : {},
+    ...typeof quote === "string" && quote !== "" ? { quote } : {},
+    ...note ? { sourceNote: note } : {},
+    ...releaseN !== void 0 ? { releaseN } : {}
+  };
 }
 function toMeItem(v) {
   const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease, catalogKey } = v;
@@ -830,8 +899,8 @@ function filesOf(list, cwd, home) {
   }
   return kept;
 }
-function tailOf(text, count) {
-  const tail = text.slice(-count);
+function tailOf(text, count2) {
+  const tail = text.slice(-count2);
   return /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
 }
 function buildSnapshot(transcript, { now = /* @__PURE__ */ new Date(), machine = hostname(), cwd = "", home = homedir2() } = {}) {

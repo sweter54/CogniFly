@@ -29,6 +29,7 @@
         <hr />
         <button type="button" class="nav-item" data-go="files" title="Pliki"><span class="icon" aria-hidden="true">▤</span><span class="label">Pliki</span></button>
         <button type="button" class="nav-item" data-go="skills" title="Skille i agenci"><span class="icon" aria-hidden="true">◈</span><span class="label">Skille i agenci</span></button>
+        <button type="button" class="nav-item" data-go="learning" title="Nauka z poprawek"><span class="icon" aria-hidden="true">✎</span><span class="label">Nauka z poprawek</span><span class="count" id="learning-count"></span></button>
         <button type="button" class="nav-item" data-go="settings" title="Ustawienia"><span class="icon" aria-hidden="true">⚙</span><span class="label">Ustawienia</span></button>
       </nav>
     </aside>
@@ -288,6 +289,26 @@
           </section>
           <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
         </div>
+      </section>
+
+      <section id="screen-learning" hidden>
+        <div class="bar">
+          <h1>Nauka z poprawek</h1>
+          <span class="actions">
+            <button type="button" id="learning-review">Przejrzyj w Claude</button>
+            <button type="button" id="learning-refresh" class="secondary">Odśwież</button>
+          </span>
+        </div>
+        <p class="hint">Claude uczy się z Twoich poprawek. Propozycje przyjmujesz albo odrzucasz komendą w Claude; tutaj tylko je widać. Dane pochodzą z CDC.</p>
+        <p id="learning-note" class="hint" role="status" hidden></p>
+        <div class="bar section-bar"><h2>Propozycje <span id="learning-proposals-count" class="badge"></span></h2></div>
+        <ul id="learning-proposals" class="rows learn-list"></ul>
+        <div class="bar section-bar"><h2>Zasady firmy <span id="learning-firm-count" class="muted"></span></h2></div>
+        <p class="hint">Ustala je admin firmy; ładują się przed Twoimi regułami.</p>
+        <ul id="learning-firm" class="rows learn-list"></ul>
+        <div class="bar section-bar"><h2>Moje reguły <span id="learning-mine-count" class="muted"></span></h2></div>
+        <p id="learning-chars" class="hint" hidden></p>
+        <ul id="learning-mine" class="rows learn-list"></ul>
       </section>
 
       <section id="screen-settings" hidden>

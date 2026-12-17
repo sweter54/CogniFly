@@ -103,3 +103,20 @@ export function threadLink(watek: string): string {
   if (!THREAD_PATTERN.test(watek)) throw new AppError('BAD_THREAD');
   return `${CLAUDE_CODE_CONTINUE}?session=${watek}`;
 }
+
+/**
+ * Builds the link that opens Claude Code to review the learning
+ * proposals ("Przejrzyj w Claude").
+ *
+ * Call: `learnLink(folder)`.
+ * Expects: the company folder (validated like for `claudeLink`); the
+ * learning commands work out which company from it.
+ * Output: `claude://code/new?q=/cognifly:naucz&folder=<folder>`, encoded;
+ * the prompt is the fixed command, nothing else reaches it. The person
+ * sends it themself (the command cannot be run by the model).
+ */
+export function learnLink(folder: string): string {
+  const params = new URLSearchParams({ q: '/cognifly:naucz' });
+  if (folder) params.set('folder', folder);
+  return `${CLAUDE_CODE_NEW}?${params.toString().replace(/\+/g, '%20')}`;
+}
