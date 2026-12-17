@@ -525,6 +525,16 @@ describe('agents and releases', () => {
     expect([calls[0]!.init.method, calls[0]!.url, calls[0]!.init.body]).toEqual(['POST', 'https://cdc.example.test/orgs/pilot/agents/agt%2F1/upgrade', '{}']);
   });
 
+  test('upgrade_skill_posts_to_its_upgrade_route_with_an_optional_version', async () => {
+    const { fetchFn, calls } = fake(reply(200, { id: 'skl_1', handle: 'vat', title: 'VAT', catalogVersion: 3, body: 'x' }), reply(200, { id: 'skl_2', handle: 'vat-v2', title: 'VAT' }));
+    expect(await client(fetchFn).upgradeSkill('skl/1')).toEqual({ id: 'skl_1', handle: 'vat', title: 'VAT', catalogVersion: 3 });
+    await client(fetchFn).upgradeSkill('skl_1', 2);
+    expect(calls.map((c) => [c.init.method, c.url, c.init.body])).toEqual([
+      ['POST', 'https://cdc.example.test/orgs/pilot/skills/skl%2F1/upgrade', '{}'],
+      ['POST', 'https://cdc.example.test/orgs/pilot/skills/skl_1/upgrade', '{"version":2}'],
+    ]);
+  });
+
   test('delete_item_deletes_the_kind_route_with_the_id', async () => {
     const { fetchFn, calls } = fake(reply(204));
     await client(fetchFn).deleteItem('skill', 'skl/1');

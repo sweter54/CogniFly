@@ -2222,17 +2222,38 @@ describe('skills and agents', () => {
     }
   });
 
-  it('"Aktualizuj dla firmy": an agent by its upgrade route, a skill by installing the newer version', async () => {
+  it('"Aktualizuj dla firmy": an agent and a skill by their upgrade routes, on the company\'s newest row of the key', async () => {
     const katalog = { ...AGENT, id: 'agt_k', handle: 'ksiegowa-v1', source: 'katalog', catalogKey: 'ksiegowa', catalogVersion: 1 };
     const { c, hw, state } = await running({ rola: 'admin', agents: [AGENT, katalog] });
-    state.cdcAnswer['/upgrade'] = [200, { ...katalog, catalogVersion: 2 }];
-    state.cdcAnswer['/skills/install'] = [201, { id: 'skl_v2', handle: 'vat-v2', title: 'VAT', catalogVersion: 2 }];
+    state.cdcAnswer['/agents/agt_k/upgrade'] = [200, { ...katalog, catalogVersion: 2 }];
     expect(await c.handlers()['skills.upgrade']!({ kind: 'agent', key: 'ksiegowa' })).toMatchObject({ title: 'Księgowa', ok: true });
     expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/agents/agt_k/upgrade', body: {} });
+    const vat = { handle: 'vat', title: 'VAT', scope: 'firma', source: 'katalog', status: 'aktywny', version: 1, catalogKey: 'vat' };
+    state.cdcAnswer['/skills'] = [200, [
+      { ...vat, id: 'skl_v1', catalogVersion: 1 }, { ...vat, id: 'skl_v2', handle: 'vat-v2', catalogVersion: 2 },
+      { ...vat, id: 'skl_x', source: 'heartwood', catalogKey: undefined },
+    ]];
+    state.cdcAnswer['/skills/skl_v2/upgrade'] = [200, { id: 'skl_v2', handle: 'vat-v2', title: 'VAT', catalogVersion: 3 }];
     expect(await c.handlers()['skills.upgrade']!({ kind: 'skill', key: 'vat' })).toMatchObject({ title: 'VAT' });
-    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/skills/install', body: { catalogKey: 'vat' } });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/skills/skl_v2/upgrade', body: {} });
     expect(hw.skillCalls.slice(-2)).toEqual(['', '']);
     await expect(c.handlers()['skills.upgrade']!({ kind: 'agent', key: 'brak' })).rejects.toMatchObject({ code: 'UPGRADE', text: 'Firma nie ma tego agenta. Odśwież listę.' });
+    await expect(c.handlers()['skills.upgrade']!({ kind: 'skill', key: 'brak' })).rejects.toMatchObject({ code: 'UPGRADE', text: 'Firma nie ma tego skilla. Odśwież listę.' });
+    state.cdcAnswer['/skills/skl_v2/upgrade'] = [409, { code: 'CONFLICT', field: 'version' }];
+    await expect(c.handlers()['skills.upgrade']!({ kind: 'skill', key: 'vat' })).rejects.toMatchObject({ code: 'UPGRADE', text: 'Ta wersja jest już zainstalowana w firmie. Odśwież listę.' });
+  });
+
+  it('"Aktualizuj dla firmy" of a skill on a CDC without its upgrade route installs the newer version, as before', async () => {
+    const { c, hw, state } = await running({ rola: 'admin' });
+    state.cdcAnswer['/skills'] = [200, [{ id: 'skl_v1', handle: 'vat', title: 'VAT', scope: 'firma', source: 'katalog', status: 'aktywny', version: 1, catalogKey: 'vat', catalogVersion: 1 }]];
+    state.cdcAnswer['/skills/skl_v1/upgrade'] = [404, { code: 'NOT_FOUND' }];
+    state.cdcAnswer['/skills/install'] = [201, { id: 'skl_v2', handle: 'vat-v2', title: 'VAT', catalogVersion: 2 }];
+    expect(await c.handlers()['skills.upgrade']!({ kind: 'skill', key: 'vat' })).toMatchObject({ title: 'VAT' });
+    expect(state.cdcCalls.slice(-2)).toMatchObject([
+      { method: 'POST', path: '/skills/skl_v1/upgrade', body: {} },
+      { method: 'POST', path: '/skills/install', body: { catalogKey: 'vat' } },
+    ]);
+    expect(hw.skillCalls.at(-1)).toBe('');
   });
 
   it('"Usuń z firmy": a catalog item of the company is deleted in CDC, then everything is downloaded', async () => {

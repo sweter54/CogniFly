@@ -307,28 +307,27 @@ export class SkillsService {
    * then downloads.
    *
    * Call: rpc `skills.upgrade` with `{ kind, key }`.
-   * Expects: the key of an item the company has. An agent is moved with
-   * CDC's `upgrade` (its pinned skills follow); a skill has no upgrade in
-   * CDC, so its latest version is installed next to the old one (the
-   * person gets the newest; the old row stays in CDC until the admin
-   * removes it with "Usuń z firmy" in the app).
+   * Expects: the key of an item the company has. Both kinds are moved
+   * with CDC's `upgrade` of the company's newest row of that key: an
+   * agent's pinned skills follow it; a skill keeps its id, audience and
+   * the people's opt-outs (CDC adds a row of the new version only when an
+   * agent pins the old one, and gives people just the newest). A CDC
+   * without the skill route (404 before its release) gets the old way:
+   * the latest version installed next to the old one.
    * Output: as `installForFirm`.
    * Throws: `RefusalError('UPGRADE')` with CDC's refusal in Polish, also
-   * when the company has no such agent.
+   * when the company has no such item.
    */
   async upgradeForFirm(target: CatalogTarget): Promise<FirmInstallResult> {
     let title: string;
     try {
       const cdc = await this.deps.cdc();
-      if (target.kind === 'skill') {
-        title = (await cdc.installFromCatalog('skill', target.key)).title;
-      } else {
-        const agent = (await cdc.agents())
-          .filter((a) => a.source === 'katalog' && a.scope === 'firma' && (a.catalogKey === target.key || a.catalogKey?.replace(/-v\d+$/, '') === target.key))
-          .sort((a, b) => (b.catalogVersion ?? 0) - (a.catalogVersion ?? 0))[0];
-        if (!agent) throw new RefusalError('UPGRADE', 'Firma nie ma tego agenta. Odśwież listę.');
-        title = (await cdc.upgradeAgent(agent.id)).title;
-      }
+      const row = (await (target.kind === 'skill' ? cdc.skills() : cdc.agents()))
+        .filter((a) => a.source === 'katalog' && a.scope === 'firma' && (a.catalogKey === target.key || a.catalogKey?.replace(/-v\d+$/, '') === target.key))
+        .sort((a, b) => (b.catalogVersion ?? 0) - (a.catalogVersion ?? 0))[0];
+      if (!row) throw new RefusalError('UPGRADE', target.kind === 'skill' ? 'Firma nie ma tego skilla. Odśwież listę.' : 'Firma nie ma tego agenta. Odśwież listę.');
+      if (target.kind === 'agent') title = (await cdc.upgradeAgent(row.id)).title;
+      else title = (await skillUpgrade(cdc, row.id, target.key)).title;
     } catch (e) {
       throw e instanceof RefusalError ? e : new RefusalError('UPGRADE', installError(e));
     }
@@ -639,11 +638,28 @@ export function catalogNote(e: unknown): string {
  * 502 for a package that differs from the catalog; any other as
  * `skillsError`.
  */
+/**
+ * Moves a catalog skill of the company to the latest version.
+ *
+ * Call: `await skillUpgrade(cdc, id, key)`.
+ * Output: CDC's answer to `upgradeSkill`; a CDC without that route (404
+ * or 501, before its release) gets the old way: the latest version
+ * installed next to the old one with `installFromCatalog`.
+ */
+async function skillUpgrade(cdc: CdcClient, id: string, key: string): ReturnType<CdcClient['upgradeSkill']> {
+  try {
+    return await cdc.upgradeSkill(id);
+  } catch (e) {
+    if (e instanceof CdcError && (e.status === 404 || e.status === 501)) return cdc.installFromCatalog('skill', key);
+    throw e;
+  }
+}
+
 export function installError(e: unknown): string {
   if (e instanceof CdcError) {
     const field = e.dane.field;
     if (e.status === 409 && field === 'handle') return 'Nazwa tej pozycji jest już zajęta w firmie (np. przez skill firmy o tej samej nazwie). Zmień nazwę skilla firmy albo poproś MCS o inną nazwę.';
-    if (e.status === 409 && field === 'catalogKey') return 'Ta wersja jest już zainstalowana w firmie. Odśwież listę.';
+    if (e.status === 409 && (field === 'catalogKey' || field === 'version')) return 'Ta wersja jest już zainstalowana w firmie. Odśwież listę.';
     if (e.status === 400 && field === 'catalogKey') return 'Tej pozycji nie ma w katalogu albo firma nie ma do niej dostępu. Odśwież listę.';
     if (e.status === 400 && field === 'tools') return 'Nowa wersja agenta nie ma żadnego z narzędzi, które firma mu zostawiła. Zmień narzędzia agenta w panelu firmy.';
     if (e.status === 400 && field === 'source') return 'Ten agent nie pochodzi z katalogu MCS.';
