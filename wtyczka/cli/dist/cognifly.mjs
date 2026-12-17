@@ -1497,11 +1497,112 @@ function forgetNote(dir, file) {
 
 // cli/lib/zrodlo.mjs
 import { lstatSync as lstatSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname, join as join6, relative } from "node:path";
-var CZAS = 6e4;
-function places(files, kind, handle) {
+import { dirname, join as join6, relative, sep } from "node:path";
+
+// ../wspolne/src/zrodlo.ts
+function places(kind, handle) {
   const name = `moj-${handle}`;
-  return kind === "agent" ? { name, installed: join6(files, ".claude", "agents", `${name}.md`), source: join6(files, "Prywatne", "agenci", `${handle}.md`) } : { name, installed: join6(files, ".claude", "skills", name), source: join6(files, "Prywatne", "skille", handle) };
+  return kind === "agent" ? { name, installed: `.claude/agents/${name}.md`, source: `Prywatne/agenci/${handle}.md` } : { name, installed: `.claude/skills/${name}`, source: `Prywatne/skille/${handle}` };
+}
+var literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function asSource(tree, kind, handle) {
+  const main = kind === "agent" ? "" : "SKILL.md";
+  const out = new Map(tree);
+  const bytes = out.get(main);
+  if (bytes !== void 0) {
+    const text = new TextDecoder().decode(bytes);
+    const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text);
+    if (m) {
+      const front = m[0].replace(new RegExp(`^name:[ \\t]*["']?moj-${literal(handle)}["']?[ \\t]*$`, "m"), `name: ${handle}`);
+      if (front !== m[0]) out.set(main, new TextEncoder().encode(front + text.slice(m[0].length)));
+    }
+  }
+  return out;
+}
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function sameTree(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    const w = b.get(k);
+    if (w === void 0 || !sameBytes(v, w)) return false;
+  }
+  return true;
+}
+function installedRelease(stdout, kind, name) {
+  let j;
+  try {
+    j = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const firms = j?.firms;
+  const items = (Array.isArray(firms) ? firms : []).flatMap((f) => Array.isArray(f?.items) ? f.items : []);
+  const item = items.find((x) => x?.kind === kind && x?.name === name && x?.source === "prywatny");
+  return typeof item?.installed === "number" && Number.isInteger(item.installed) ? item.installed : null;
+}
+async function pinWithSource(ports, item, pin) {
+  const { kind, handle } = item;
+  const p = places(kind, handle);
+  let before = null;
+  let sourceBefore = null;
+  let clean2 = false;
+  try {
+    before = await ports.installed();
+    const t = await ports.read();
+    sourceBefore = t.source;
+    clean2 = before !== null && t.source.size > 0 && sameTree(asSource(t.installed, kind, handle), t.source);
+  } catch {
+  }
+  const out = await pin();
+  if (out?.stan !== "OK" || typeof out.n !== "number") return out;
+  const n = out.n;
+  const sciezka = p.source;
+  const no = (komunikat2) => ({ ...out, zrodlo: { stan: "NIE_PRZYWROCONO", sciezka, komunikat: komunikat2 } });
+  try {
+    await ports.update();
+  } catch {
+  }
+  let after = null;
+  try {
+    after = await ports.installed();
+  } catch {
+  }
+  let now = null;
+  if (after === n) {
+    try {
+      now = await ports.read();
+    } catch {
+    }
+  }
+  if (after !== n || now !== null && now.installed.size === 0) {
+    return no(`Wydanie ${n} jest przypi\u0119te, ale nie uda\u0142o si\u0119 go pobra\u0107 na ten komputer, wi\u0119c \u017Ar\xF3d\u0142o (${sciezka}) zosta\u0142o bez zmian. ${item.retry(n)}`);
+  }
+  const compare = `por\xF3wnaj je z wydaniem ${n} (${p.installed}) i zdecyduj, co zostawi\u0107`;
+  if (now === null) return no(`Nie uda\u0142o si\u0119 odczyta\u0107 \u017Ar\xF3d\u0142a (${sciezka}), wi\u0119c zosta\u0142o bez zmian; ${compare}.`);
+  const target = asSource(now.installed, kind, handle);
+  const current = now.source;
+  if (sameTree(target, current)) return { ...out, zrodlo: { stan: "ZGODNE", sciezka } };
+  if (!clean2 || sourceBefore === null || !sameTree(current, sourceBefore)) {
+    const why = sourceBefore === null ? `Nie uda\u0142o si\u0119 odczyta\u0107 \u017Ar\xF3d\u0142a (${sciezka}) przed przypi\u0119ciem, wi\u0119c zosta\u0142o bez zmian; ${compare}.` : sourceBefore.size === 0 ? `Nie ma \u017Ar\xF3d\u0142a (${sciezka}), wi\u0119c niczego w nim nie zmieniono.` : before === null ? `Heartwood nie pokaza\u0142 tej pozycji przed przypi\u0119ciem, wi\u0119c \u017Ar\xF3d\u0142o (${sciezka}) zosta\u0142o bez zmian; ${compare}.` : `\u0179r\xF3d\u0142o (${sciezka}) ma zmiany spoza wydania ${before}, wi\u0119c zosta\u0142o bez zmian. Nast\u0119pne wydanie zawiera\u0142oby je razem z cofni\u0119t\u0105 zmian\u0105: ${compare}.`;
+    return no(why);
+  }
+  try {
+    await ports.write(target, current);
+  } catch {
+    return no(`Nie uda\u0142o si\u0119 zapisa\u0107 \u017Ar\xF3d\u0142a (${sciezka}), mo\u017Ce by\u0107 zmienione tylko w cz\u0119\u015Bci: ${compare}.`);
+  }
+  return { ...out, zrodlo: { stan: "PRZYWROCONE", sciezka } };
+}
+
+// cli/lib/zrodlo.mjs
+var CZAS = 6e4;
+function places2(files, kind, handle) {
+  const p = places(kind, handle);
+  return { name: p.name, installed: join6(files, ...p.installed.split("/")), source: join6(files, ...p.source.split("/")) };
 }
 function readTree(path) {
   const out = /* @__PURE__ */ new Map();
@@ -1512,78 +1613,30 @@ function readTree(path) {
     } catch {
       return;
     }
-    if (st.isFile()) out.set(relative(path, p), readFileSync3(p));
+    if (st.isFile()) out.set(relative(path, p).split(sep).join("/"), readFileSync3(p));
     else if (st.isDirectory()) for (const e of readdirSync2(p)) walk(join6(p, e));
   };
   walk(path);
   return out;
 }
-function asSource(tree, kind, handle) {
-  const main = kind === "agent" ? "" : "SKILL.md";
-  const out = new Map(tree);
-  const text = out.get(main)?.toString("utf8");
-  if (text !== void 0) {
-    const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text);
-    if (m) {
-      const front = m[0].replace(new RegExp(`^name:[ \\t]*["']?moj-${handle}["']?[ \\t]*$`, "m"), `name: ${handle}`);
-      out.set(main, Buffer.from(front + text.slice(m[0].length), "utf8"));
-    }
-  }
-  return out;
-}
-function sameTree(a, b) {
-  if (a.size !== b.size) return false;
-  for (const [k, v] of a) if (!b.get(k)?.equals(v)) return false;
-  return true;
-}
 function writeTree(source, tree, current) {
-  const at2 = (rel) => rel === "" ? source : join6(source, rel);
+  const at2 = (rel) => rel === "" ? source : join6(source, ...rel.split("/"));
   for (const rel of current.keys()) if (!tree.has(rel)) rmSync2(at2(rel));
   for (const [rel, data] of tree) {
     mkdirSync2(dirname(at2(rel)), { recursive: true });
     writeFileSync4(at2(rel), data);
   }
 }
-async function installedOf(files, env, kind, name) {
-  const r = await run(["skille", "--json"], { cwd: files, env, timeoutMs: CZAS });
-  let j;
-  try {
-    j = JSON.parse(r.out);
-  } catch {
-    return null;
-  }
-  const items = (Array.isArray(j?.firms) ? j.firms : []).flatMap((f) => Array.isArray(f?.items) ? f.items : []);
-  const item = items.find((x) => x?.kind === kind && x?.name === name && x?.source === "prywatny");
-  return item ? { installed: item.installed, released: item.released } : null;
-}
-async function pinWithSource({ files, env, kind, handle, pin }) {
-  const p = places(files, kind, handle);
-  const before = await installedOf(files, env, kind, p.name);
-  const sourceBefore = readTree(p.source);
-  const clean2 = Number.isInteger(before?.installed) && sourceBefore.size > 0 && sameTree(asSource(readTree(p.installed), kind, handle), sourceBefore);
-  const out = await pin();
-  if (out?.stan !== "OK") return out;
-  const sciezka = relative(files, p.source);
-  const again = `/cognifly:naucz-cofnij ${kind} ${handle} ${out.n}`;
-  await run(["skille", "aktualizuj"], { cwd: files, env, timeoutMs: CZAS });
-  const after = await installedOf(files, env, kind, p.name);
-  if (after?.installed !== out.n) {
-    return { ...out, zrodlo: { stan: "NIE_PRZYWROCONO", sciezka, komunikat: `Wydanie ${out.n} jest przypi\u0119te, ale nie uda\u0142o si\u0119 go pobra\u0107 na ten komputer, wi\u0119c \u017Ar\xF3d\u0142o (${sciezka}) zosta\u0142o bez zmian. Powt\xF3rz ${again}.` } };
-  }
-  const target = asSource(readTree(p.installed), kind, handle);
-  const current = readTree(p.source);
-  if (sameTree(target, current)) return { ...out, zrodlo: { stan: "ZGODNE", sciezka } };
-  const compare = `por\xF3wnaj je z wydaniem ${out.n} (${relative(files, p.installed)}) i zdecyduj, co zostawi\u0107`;
-  if (!clean2 || !sameTree(current, sourceBefore)) {
-    const why = sourceBefore.size === 0 ? `Nie ma \u017Ar\xF3d\u0142a (${sciezka}), wi\u0119c niczego w nim nie zmieniono.` : !Number.isInteger(before?.installed) ? `Heartwood nie pokaza\u0142 tej pozycji przed przypi\u0119ciem, wi\u0119c \u017Ar\xF3d\u0142o (${sciezka}) zosta\u0142o bez zmian; ${compare}.` : `\u0179r\xF3d\u0142o (${sciezka}) ma zmiany spoza wydania ${before.installed}, wi\u0119c zosta\u0142o bez zmian. Nast\u0119pne wydanie zawiera\u0142oby je razem z cofni\u0119t\u0105 zmian\u0105: ${compare}.`;
-    return { ...out, zrodlo: { stan: "NIE_PRZYWROCONO", sciezka, komunikat: why } };
-  }
-  try {
-    writeTree(p.source, target, current);
-  } catch {
-    return { ...out, zrodlo: { stan: "NIE_PRZYWROCONO", sciezka, komunikat: `Nie uda\u0142o si\u0119 zapisa\u0107 \u017Ar\xF3d\u0142a (${sciezka}), mo\u017Ce by\u0107 zmienione tylko w cz\u0119\u015Bci: ${compare}.` } };
-  }
-  return { ...out, zrodlo: { stan: "PRZYWROCONE", sciezka } };
+async function pinWithSource2({ files, env, kind, handle, pin }) {
+  const p = places2(files, kind, handle);
+  const ports = {
+    installed: async () => installedRelease((await run(["skille", "--json"], { cwd: files, env, timeoutMs: CZAS })).out, kind, p.name),
+    read: async () => ({ source: readTree(p.source), installed: readTree(p.installed) }),
+    update: () => run(["skille", "aktualizuj"], { cwd: files, env, timeoutMs: CZAS }),
+    write: async (target, current) => writeTree(p.source, target, current)
+  };
+  const out = await pinWithSource(ports, { kind, handle, retry: (n) => `Powt\xF3rz /cognifly:naucz-cofnij ${kind} ${handle} ${n}.` }, pin);
+  return out.zrodlo ? { ...out, zrodlo: { ...out.zrodlo, sciezka: relative(files, p.source) } } : out;
 }
 
 // cli/lib/nauka.mjs
@@ -1726,7 +1779,7 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
     default: {
       if (a.what !== "regula") {
         const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
-        return { firma, ...await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin }) };
+        return { firma, ...await pinWithSource2({ files: folder.files, env, kind: a.what, handle: a.name, pin }) };
       }
       return { firma, ...await call(() => undoRule(client, a.id, a.n)) };
     }

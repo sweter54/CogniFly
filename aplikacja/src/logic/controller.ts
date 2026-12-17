@@ -2075,7 +2075,8 @@ export class Controller {
    * Call: `decide(this.learningDeps(), …)`.
    * Output: the CDC client, the company's Heartwood folder (`''` while
    * it does not run) and the Heartwood client's release, memory
-   * cleanup and download in that folder.
+   * cleanup, list and download in that folder, and the source of a
+   * private item (read and write) for its undo.
    */
   private learningDeps(): DecisionDeps {
     return {
@@ -2084,6 +2085,9 @@ export class Controller {
       release: (folder, handle, kind, note) => this.ports.heartwood.release(folder, handle, kind, note),
       forget: (folder, file) => this.ports.heartwood.forgetMemory(folder, file),
       update: async (name) => this.ports.heartwood.skills(await this.companySessionFolder(), name),
+      list: async () => this.ports.heartwood.skills(await this.companySessionFolder(), null),
+      readSource: (folder, kind, handle) => this.ports.heartwood.readItemSource(folder, kind, handle),
+      writeSource: (folder, kind, handle, files, remove) => this.ports.heartwood.writeItemSource(folder, kind, handle, files, remove),
       log: (line) => this.ports.log?.(line),
     };
   }

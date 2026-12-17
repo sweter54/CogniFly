@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-item-source-read"
+description = "Enables the item_source_read command without any pre-configured scope."
+commands.allow = ["item_source_read"]
+
+[[permission]]
+identifier = "deny-item-source-read"
+description = "Denies the item_source_read command without any pre-configured scope."
+commands.deny = ["item_source_read"]

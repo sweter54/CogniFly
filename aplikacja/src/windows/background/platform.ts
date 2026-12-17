@@ -156,6 +156,8 @@ export const heartwoodPort: HeartwoodPort = {
   itemText: (folder, kind, name) => invoke<unknown>('heartwood_item_text', { folder, kind, name }),
   release: (folder, handle, kind, note) => invoke<{ code: number; stdout: string; stderr: string }>('heartwood_release', { folder, handle, kind, note }),
   forgetMemory: (folder, file) => invoke<{ file: boolean; line: boolean }>('claude_memory_forget', { folder, file }),
+  readItemSource: (folder, kind, handle) => invoke<{ source: Record<string, number[]>; installed: Record<string, number[]> }>('item_source_read', { folder, kind, handle }),
+  writeItemSource: (folder, kind, handle, files, remove) => invoke<unknown>('item_source_write', { folder, kind, handle, files, remove }),
   pickFiles,
 };
 

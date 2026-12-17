@@ -29,6 +29,8 @@
     "allow-heartwood-setting",
     "allow-heartwood-release",
     "allow-claude-memory-forget",
+    "allow-item-source-read",
+    "allow-item-source-write",
     "allow-heartwood-item-text",
     "allow-pick-files",
     "allow-pick-folder",
