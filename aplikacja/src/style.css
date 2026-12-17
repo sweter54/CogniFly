@@ -11,7 +11,7 @@ label { display: grid; gap: 4px; font-weight: 500; }
 input, select { max-width: 100%; font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, CanvasText 6%, Canvas); color: CanvasText; }
 input:focus-visible, select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 button { max-width: 100%; font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
-button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); padding: 5px 12px; font-size: 13px; }
 button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; min-width: 0; }
 #status { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
@@ -41,7 +41,10 @@ body[data-screen="login"] #status { margin: 8px 0; }
 .spacer { flex: 1; }
 .muted { color: var(--muted); font-size: 12px; }
 nav { display: flex; flex-wrap: wrap; gap: 4px; }
-button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; }
+/* Three kinds of button, none of them underlined: filled (primary), outlined (.secondary), plain text (.link). */
+button.link { background: none; border: 0; padding: 3px 8px; margin: 0 -8px; color: var(--accent); }
+button.link:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
 .hint { color: var(--muted); font-size: 13px; }
 .guide { padding-left: 18px; display: grid; gap: 8px; }
 section h1 { margin-bottom: 10px; }
@@ -92,7 +95,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .files-error { color: var(--error); }
 .rows .versions { flex-basis: 100%; margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
 .rows .versions li { display: list-item; border: 0; padding: 0; }
-.rows li button.link { padding: 0; font-size: 12px; }
+.rows li button.link { font-size: 12px; }
 .rows li button.link:first-of-type { margin-left: 0; }
 .tree-bar { flex-wrap: wrap; margin: 0 0 8px; }
 .check { display: flex; gap: 6px; align-items: center; font-weight: 400; }
@@ -146,9 +149,6 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 #detail-note { overflow-wrap: anywhere; }
 /* Empty states: centred, readable, with room around them. */
 #rows-empty, #detail-note { text-align: center; padding: 36px 12px; font-size: 14px; }
-/* "Odśwież" is a quiet action: no frame next to the heading. */
-#refresh, #skills-refresh, #learning-refresh, #company-refresh { padding: 4px 10px; font-size: 13px; border-color: transparent; }
-#refresh:hover, #skills-refresh:hover, #learning-refresh:hover, #company-refresh:hover { border-color: var(--line); }
 .panes[data-detail="false"] #detail-note { display: block; }
 #detail-goto { margin: 0 0 10px; }
 #menu-toggle { display: none; }
@@ -279,7 +279,7 @@ body[data-busy="true"] .action-btn { opacity: .55; pointer-events: none; }
 .task .description.muted { white-space: normal; }
 .task .action-list { margin: 8px 0 10px; }
 .task .description[data-folded="true"] { max-height: 4.6em; overflow: hidden; }
-.description-toggle { margin: 0 0 8px; font-size: 12px; }
+.description-toggle { margin: 0 0 8px -8px; font-size: 12px; }
 
 /* company list: an unavailable company is grayed out and says why */
 .companies li[data-ready="false"]:not([data-active="true"]) { opacity: .45; filter: grayscale(1); background: color-mix(in srgb, var(--line) 25%, transparent); }
