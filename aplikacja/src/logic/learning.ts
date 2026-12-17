@@ -15,7 +15,7 @@ import {
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { shortDate } from './actions.js';
 import { cdcFailure, readWithRetry } from './cdc-session.js';
-import { errorCode, LoginRequiredError, RefusalError } from './errors.js';
+import { errorCode, LoginRequiredError, planLimitText, RefusalError } from './errors.js';
 
 /** Polish names of the levels of a proposal. */
 export const LEVEL_LABEL: Record<WorkRuleProposal['level'], string> = { osoba: 'Moja reguła', skill: 'Mój skill', firma: 'Zasada firmy' };
@@ -204,8 +204,7 @@ export function learningError(e: unknown): string {
   if (e instanceof RefusalError && e.text) return e.text;
   if (!(e instanceof CdcError)) return 'Nie udało się odczytać nauki z poprawek. Spróbuj ponownie.';
   if (e.code === 'PLAN_LIMIT') {
-    const limit = typeof e.dane.limit === 'number' ? ` (${e.dane.limit})` : '';
-    return `CDC odmówił: przekroczony limit planu firmy${limit}. Limity ustawia MCS w Platformie.`;
+    return planLimitText(e.dane.limit);
   }
   if (e.code === 'NOT_IN_PLAN') return 'Plan firmy nie obejmuje nauki z poprawek.';
   if (e.status === 404) return 'CDC tej firmy nie ma jeszcze nauki z poprawek.';

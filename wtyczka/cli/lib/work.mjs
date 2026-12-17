@@ -108,7 +108,7 @@ export async function summary(deps, deadline) {
     const g = classifyTasks(tasks, sub);
     const linia = summaryLine({
       doWziecia: g.doWziecia.length, doAkceptacji: g.doAkceptacji.length, zwrocone: g.zwrocone.length,
-      alarmy: g.alarmy.length, nieprzeczytane: inboxState.unread,
+      alarmy: g.alarmy.length, doPoprawy: g.doPoprawy.length, nieprzeczytane: inboxState.unread,
     });
     return { stan: 'OK', linia };
   } catch (e) {

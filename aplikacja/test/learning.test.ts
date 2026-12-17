@@ -84,7 +84,7 @@ describe('readLearning', () => {
   it('shows a 403 PLAN_LIMIT refusal with its limit', async () => {
     const limit = () => Promise.reject(new CdcError(403, { code: 'PLAN_LIMIT', dane: { limit: 3, kind: 'workRulesPerPerson' } }));
     const v = await readLearning(async () => client(limit, async () => []));
-    expect(v.note).toBe('CDC odmówił: przekroczony limit planu firmy (3). Limity ustawia MCS w Platformie.');
+    expect(v.note).toBe('Osiągnięto limit planu firmy (3). Zmienia go administrator firmy w Platformie.');
   });
 
   it('shows why there is no CDC client instead of failing', async () => {

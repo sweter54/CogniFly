@@ -1,7 +1,11 @@
 // Sections of the inbox sidebar (pure rules, no DOM): which tasks each
-// section shows, the counters, which section a task is found in, and
+// section shows (Nowe and Alarmy come from `classifyTasks`, the rule set of
+// the tray and the session hook too, so the same word means the same number
+// there; Alarmy also lists returned tasks; Do akceptacji also lists what the
+// person waits on, the tray counts only what they must accept), the counters, which section a task is found in, and
 // whether the selected task is still visible after a refresh.
 import type { Task } from '@cognifly/wspolne/api';
+import { classifyTasks } from '@cognifly/wspolne/podsumowanie';
 import { isFinished } from './inbox-view.js';
 
 /** Sections of the sidebar that list tasks. */
@@ -17,11 +21,6 @@ export const FOCUS_ORDER: readonly SectionId[] = ['nowe', 'moje', 'do_akceptacji
 
 const SECTIONS = Object.keys(SECTION_TITLES) as SectionId[];
 
-/** True when `sub` is the owner, the requester or the acceptor of the task. */
-function hasRole(task: Task, sub: string | null): boolean {
-  return sub !== null && (task.ownerSub === sub || task.requester === sub || task.acceptorSub === sub);
-}
-
 /**
  * Tells whether a task belongs to a section.
  *
@@ -35,10 +34,14 @@ export function inSection(section: SectionId, task: Task, sub: string | null): b
   if (isFinished(task)) return false;
   switch (section) {
     case 'wszystkie': return true;
-    case 'nowe': return task.state === 'wolne' && (task.candidates.length === 0 || (sub !== null && task.candidates.includes(sub)));
     case 'moje': return task.state === 'w_trakcie' && sub !== null && task.ownerSub === sub;
+    case 'nowe': return sub === null ? task.state === 'wolne' && task.candidates.length === 0 : classifyTasks([task], sub).doWziecia.length > 0;
+    // The acceptor's tasks (`classifyTasks`) and the ones the person asked for and waits on.
     case 'do_akceptacji': return task.state === 'do_akceptacji' && sub !== null && (task.acceptorSub === sub || task.requester === sub);
-    case 'alarmy': return (task.alarm !== undefined || task.returned !== undefined) && hasRole(task, sub);
+    case 'alarmy': {
+      const g = classifyTasks([task], sub ?? '');
+      return g.alarmy.length > 0 || g.zwrocone.length > 0;
+    }
   }
 }
 

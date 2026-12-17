@@ -5,6 +5,7 @@
 import { CdcError, refusalOf, type CdcAgent, type ReleaseTarget } from '@cognifly/wspolne/cdc';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
 import { AGENT_NAME_PATTERN } from './claude-link.js';
+import { planLimitText } from './errors.js';
 import type { HwBrowse, HwInfo, HwStatus } from './heartwood.js';
 import { readJson, writeJson, type KeyValueStore } from './storage.js';
 import { clip } from './text.js';
@@ -445,10 +446,8 @@ export function skillsError(e: unknown): string {
   const dane = e.dane;
   if (e.status === 403 && dane.reason === 'ADMIN_ONLY') return 'Pozycje firmy zmienia admin firmy.';
   switch (e.code) {
-    case 'PLAN_LIMIT': {
-      const limit = typeof dane.limit === 'number' ? ` (${dane.limit})` : '';
-      return `Plan firmy nie pozwala na więcej aktywnych pozycji tego rodzaju${limit}. Wyłącz inną i spróbuj ponownie.`;
-    }
+    case 'PLAN_LIMIT':
+      return planLimitText(dane.limit);
     case 'NOT_IN_PLAN':
       return 'Firma nie ma planu, który to obejmuje.';
     case 'SOURCE_UNAVAILABLE':

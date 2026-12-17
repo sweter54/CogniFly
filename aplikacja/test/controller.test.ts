@@ -542,6 +542,26 @@ describe('Controller', () => {
     expect(listReads(ports)).toBe(2);
   });
 
+  it('a refusal that shows the list is out of date (someone took the task) refreshes the list', async () => {
+    const { c, ports, state } = setup({ tasks: [task(1)] });
+    await c.start();
+    state.cdcAnswer['/take'] = [409, { powod: 'ZAJETE', wlasciciel: 'Ania' }];
+    state.tasks = [task(1, 'w_trakcie', { version: 12, ownerSub: 'sub-ania' })];
+    await expect(c.handlers()['inbox.take']!({ id: id(1) })).rejects.toMatchObject({ code: 'ZAJETE' });
+    await vi.waitFor(() => expect(c.current().tasks[0]!.state).toBe('w_trakcie'));
+    expect(listReads(ports)).toBe(2);
+  });
+
+  it('two changes of one task run one after the other, not at the same time', async () => {
+    const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    await c.start();
+    const h = c.handlers();
+    const first = h['task.release']!({ id: id(1), to: 'sub-ania' });
+    const second = h['task.release']!({ id: id(1), note: 'Nie mój obszar' });
+    await Promise.allSettled([first, second]);
+    expect(state.cdcCalls.map((x) => x.path)).toEqual([`/tasks/${id(1)}/release`, `/tasks/${id(1)}/release`]);
+  });
+
   it('release: hand over to a sub, or give up with a reason; checks before sending', async () => {
     const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
     await c.start();
@@ -2213,7 +2233,7 @@ describe('skills and agents', () => {
       state.cdcAnswer['/me/items'] = [200, { items: [] }];
       const view = await c.handlers()['learning.list']!({}) as LearningView;
       expect(view.proposals).toEqual([]);
-      expect(view.note).toBe('CDC odmówił: przekroczony limit planu firmy (3). Limity ustawia MCS w Platformie.');
+      expect(view.note).toBe('Osiągnięto limit planu firmy (3). Zmienia go administrator firmy w Platformie.');
     });
 
     it('"Przyjmij" accepts in CDC, then removes the note from Claude\'s memory in the company folder', async () => {

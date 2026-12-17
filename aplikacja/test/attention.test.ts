@@ -88,7 +88,7 @@ describe('attentionQueue', () => {
       task(2, 'wolne', 'Weź'),
       task(3, 'do_akceptacji', 'Sprawdź', { candidates: [], acceptorSub: ME }),
       task(4, 'wolne', 'Wróciło', { candidates: ['x'], requester: ME, returned: { note: 'n', by: 'x', at: '' } }),
-      task(5, 'w_trakcie', 'Utknęło', { candidates: [], ownerSub: 'x', alarm: { kind: 'utknelo', at: '' } }),
+      task(5, 'w_trakcie', 'Utknęło', { candidates: [], ownerSub: 'x', requester: ME, alarm: { kind: 'utknelo', at: '' } }),
       task(6, 'zrobione', 'Gotowe', { alarm: { kind: 'termin', at: '' } }),
     ];
     const items = attentionQueue(view({ tasks }));
@@ -98,7 +98,7 @@ describe('attentionQueue', () => {
   });
 
   it('a task in several groups is listed once, in its most urgent place', () => {
-    const t = task(1, 'wolne', 'A', { alarm: { kind: 'nikt_nie_wzial', at: '' } });
+    const t = task(1, 'wolne', 'A', { requester: ME, alarm: { kind: 'nikt_nie_wzial', at: '' } });
     expect(attentionTasks([t], ME).map((x) => x.group)).toEqual(['alarm']);
   });
 

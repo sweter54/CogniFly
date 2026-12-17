@@ -41,26 +41,20 @@ const MESSAGES: Record<string, string> = {
   BRAK_DOSTEPU: 'Brak dostępu do tej firmy lub zadania.',
   NIE_ZNALEZIONO: 'Nie znaleziono zadania.',
   ZLY_STAN: 'Niedozwolona zmiana stanu.',
-  ZLY_POWOD: 'Podaj krótki powód (do 200 znaków).',
-  ZLA_OSOBA: 'Wybierz osobę z listy.',
-  BRAK_NADAWCY: 'Tego zadania nie da się odrzucić — nie ma nadawcy.',
-  BRAK_OSOBY: 'Tej osoby nie ma w firmie.',
-  KONFLIKT: 'Zadanie zmieniło się w międzyczasie — odśwież listę.',
   BAD_THREAD: 'Nieprawidłowy wątek Claude.',
   TooManyRequestsException: 'Za dużo prób. Odczekaj kilka minut.',
   LimitExceededException: 'Za dużo prób. Odczekaj kilka minut.',
-  TIMEOUT: 'Aplikacja nie odpowiada. Spróbuj ponownie.',
+  TIMEOUT: 'Aplikacja nie odpowiada. Jeśli to była zmiana, odśwież listę, zanim spróbujesz ponownie: mogła się udać.',
+  TRANSPORT: 'Okno nie połączyło się z aplikacją w tle. Zamknij i otwórz CogniFly ponownie.',
+  BAD_REQUEST: 'Aplikacja nie zrozumiała tej czynności. Odśwież listę i spróbuj ponownie.',
+  BAD_RESPONSE: 'Odpowiedź serwera jest nieczytelna. Spróbuj ponownie za chwilę.',
+  IDENTITY_OFF: 'Aplikacja nie zna adresu Platformy. Zainstaluj aktualną wersję CogniFly.',
   VAULT_ERROR: 'Brak dostępu do Pęku kluczy.',
   VAULT_UNAVAILABLE: 'Pęk kluczy jest niedostępny.',
   CLAUDE_NOT_FOUND: 'Nie znaleziono aplikacji Claude. Zainstaluj Claude na Maca i spróbuj ponownie.',
   BAD_TASK_ID: 'Nieprawidłowy identyfikator zadania.',
   BAD_AGENT: 'Nieprawidłowa nazwa agenta.',
   BAD_COMPANY: 'Nie należysz do tej firmy.',
-  ZLE_REPO: 'Podaj repozytorium w postaci właściciel/nazwa.',
-  ZLY_PR: 'Podaj numer PR (liczba).',
-  ZLI_RECENZENCI: 'Wybierz co najmniej jedną osobę z firmy.',
-  BRAK_PR: 'Nie ma takiego PR (albo CogniFly go nie widzi).',
-  PR_ZAMKNIETY: 'Ten PR jest już zamknięty.',
   NO_WORK_FOLDER: 'Najpierw wybierz folder pracy.',
   UNSENT_FILES: 'Masz niewysłane zmiany w plikach firmy. Po tej czynności zostaną w folderze i nie zostaną wysłane, dopóki Heartwood nie zsynchronizuje go znowu. Wyślij je na ekranie Pliki albo powtórz czynność w ciągu 15 s, by kontynuować mimo to.',
   BAD_FOLDER: 'Tego folderu nie można użyć. Wybierz folder na tym Macu (pełna ścieżka).',
@@ -82,6 +76,8 @@ const MESSAGES: Record<string, string> = {
 export function messageFor(e: unknown): string {
   if (e instanceof RpcError && e.detail) return e.detail;
   const code = e instanceof RpcError ? e.code : 'UNEXPECTED';
+  const http = /^HTTP_(\d{3})$/.exec(code);
+  if (http && !MESSAGES[code]) return `Serwer odpowiedział błędem ${http[1]}. Spróbuj ponownie za chwilę.`;
   return MESSAGES[code] ?? `Coś poszło nie tak (${code}).`;
 }
 
