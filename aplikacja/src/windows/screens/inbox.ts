@@ -189,11 +189,13 @@ export function mountInbox(call: Call): InboxScreen {
 
   /**
    * One line of the notification list.
-   * Call: `notificationItem(entry)`. Expects: an unread entry.
-   * Output: the `<li>` (title as text); a task entry shows its task,
-   * any entry can be marked read.
+   * Call: `notificationItem(entry, task)`. Expects: an unread entry and
+   * its task when it is in the view.
+   * Output: the `<li>` (title as text, plus the task's state now: the
+   * event may be older than the task's state); a task entry shows its
+   * task, any entry can be marked read.
    */
-  function notificationItem(n: CdcNotification): HTMLLIElement {
+  function notificationItem(n: CdcNotification, task?: Task): HTMLLIElement {
     const li = document.createElement('li');
     const read = button('Przeczytane', 'secondary');
     read.addEventListener('click', () => void report(async () => {
@@ -201,7 +203,9 @@ export function mountInbox(call: Call): InboxScreen {
       render(await call('inbox.get', {}));
       return { text: '', kind: 'ok' };
     }));
-    li.append(el('span', n.title), read);
+    li.append(el('span', n.title));
+    if (task) li.append(el('span', `Teraz: ${STATE_BADGES[task.state]}`, 'muted'));
+    li.append(read);
     if (n.taskId) {
       const show = button('Pokaż zadanie', 'secondary');
       show.addEventListener('click', () => highlight(n.taskId!));
@@ -334,7 +338,7 @@ export function mountInbox(call: Call): InboxScreen {
     byId('section-title').textContent = SECTION_TITLES[section];
     const showNotes = section === 'nowe' && next.notifications.length > 0;
     byId('notifications-title').hidden = !showNotes;
-    byId('notifications').replaceChildren(...(showNotes ? next.notifications.map(notificationItem) : []));
+    byId('notifications').replaceChildren(...(showNotes ? next.notifications.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...visible.map(row));
     if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was

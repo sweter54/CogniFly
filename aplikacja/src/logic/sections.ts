@@ -9,7 +9,7 @@ export type SectionId = 'moje' | 'nowe' | 'do_akceptacji' | 'alarmy' | 'wszystki
 
 /** Polish section names. */
 export const SECTION_TITLES: Record<SectionId, string> = {
-  moje: 'Moje', nowe: 'Nowe', do_akceptacji: 'Do akceptacji', alarmy: 'Alarmy', wszystkie: 'Wszystkie', zakonczone: 'Zakończone',
+  moje: 'Moje', nowe: 'Nowe', do_akceptacji: 'Do akceptacji', alarmy: 'Alarmy', wszystkie: 'Aktywne', zakonczone: 'Zakończone',
 };
 
 /** Order in which the app looks for the section of a task it must show. */

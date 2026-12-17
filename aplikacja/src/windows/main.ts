@@ -25,12 +25,15 @@ const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'learning', 'set
  *
  * Call: `renderHeader(view)` on every view change.
  * Expects: main.html header markup.
- * Output: none; sidebar and logout show only when logged in; the
+ * Output: none; sidebar, logout and the active company chip show only when logged in; the
  * banner shows why work is stopped (logged in only).
  */
 function renderHeader(view: InboxView): void {
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
+  const chip = byId('company-chip');
+  chip.textContent = view.company;
+  chip.hidden = !view.loggedIn || view.company === '';
   const banner = byId('blocked');
   banner.textContent = view.loggedIn ? (view.blocked ?? '') : '';
   banner.hidden = !view.loggedIn || !view.blocked;
