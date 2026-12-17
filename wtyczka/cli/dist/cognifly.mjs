@@ -1383,12 +1383,18 @@ async function undoItem(client, kind, handle, n) {
   await client.pinItemRelease(kind, item.id, older.n);
   return { stan: "OK", uchwyt: handle, n: older.n, poprzednio: pinned };
 }
-async function undoRule(client, id) {
+async function undoRule(client, id, n) {
   const me = await client.meWorkRules();
   const rule = [...me.firma, ...me.osoba].find((r) => r.id === id);
   if (!rule) return { stan: "NIE_ZNALEZIONO", komunikat: TEXTS2.NIE_ZNALEZIONO({}) };
+  if (n !== void 0) {
+    if (!Number.isInteger(n) || n < 1 || n > rule.versions) {
+      return { stan: "NIE_MA_WERSJI", komunikat: `Regu\u0142a ${id} nie ma wersji ${n} (s\u0105: 1\u2013${rule.versions}).` };
+    }
+    return { stan: "OK", regula: await client.pinWorkRule(id, n), poprzednio: rule.n };
+  }
   if (rule.n <= 1) return { stan: "NIE_MA_WCZESNIEJSZEJ", komunikat: NO_EARLIER };
-  return { stan: "OK", regula: await client.pinWorkRule(id, rule.n - 1) };
+  return { stan: "OK", regula: await client.pinWorkRule(id, rule.n - 1), poprzednio: rule.n };
 }
 
 // cli/lib/heartwood.mjs
@@ -1669,11 +1675,13 @@ function naukaArgs(poz, opcje) {
     return { sub, id: Number(rest[0]) };
   }
   const [what, name] = rest;
-  if (rest.length === 2 && what === "regula" && NUMBER.test(name)) return { sub, what, id: Number(name) };
+  if ((rest.length === 2 || rest.length === 3 && NUMBER.test(rest[2])) && what === "regula" && NUMBER.test(name)) {
+    return { sub, what, id: Number(name), ...rest[2] ? { n: Number(rest[2]) } : {} };
+  }
   if ((rest.length === 2 || rest.length === 3 && NUMBER.test(rest[2])) && (what === "skill" || what === "agent") && HANDLE.test(name)) {
     return { sub, what, name: HANDLE.exec(name)[1], ...rest[2] ? { n: Number(rest[2]) } : {} };
   }
-  throw bad("U\u017Cycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (tak\u017Ce agent <nazwa> [wydanie]).");
+  throw bad("U\u017Cycie: cofnij regula <numer> [wersja] albo cofnij skill <nazwa> [wydanie] (tak\u017Ce agent <nazwa> [wydanie]).");
 }
 function refusal(e) {
   if (e instanceof Stan) return { stan: e.stan, ...e.dane };
@@ -1776,7 +1784,7 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
         const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
         return { firma, ...await pinWithSource2({ files: folder.files, env, kind: a.what, handle: a.name, pin }) };
       }
-      return { firma, ...await call(() => undoRule(client, a.id)) };
+      return { firma, ...await call(() => undoRule(client, a.id, a.n)) };
     }
   }
 }

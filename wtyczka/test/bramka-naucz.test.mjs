@@ -117,6 +117,14 @@ describe('bramka nauki: zaproponuj --zrodlo auto_memory', () => {
     expect(decide([typed('naucz-podsumuj'), expansion(), said('połącz 2 i 3'), said('ok, wyślij')], send)).toBeNull();
   });
 
+  it('/cognifly:naucz-przyjmij A po szkicu: wysyłka przechodzi, przyjęcie dopiero po komendzie z numerem z CDC', () => {
+    const t = [typed('naucz-podsumuj'), expansion(), said('ok'), typed('naucz-przyjmij', 'A'), expansion()];
+    expect(decide(t, send)).toBeNull();
+    const after = [...t, ...ran(send, proposed(6))];
+    expect(decide(after, `${CLI} nauka przyjmij 6`)).toMatch(/\/cognifly:naucz-przyjmij 6/);
+    expect(decide([...after, typed('naucz-przyjmij', '6'), expansion()], `${CLI} nauka przyjmij 6`)).toBeNull();
+  });
+
   it('bez --zrodlo auto_memory odmowa (cytat z wersji 2 wypada w etapie 1)', () => {
     const t = [typed('naucz-podsumuj')];
     expect(decide(t, `${CLI} nauka zaproponuj --zrodlo wypowiedz <<'EOF'\n[]\nEOF`)).toMatch(/auto_memory/);

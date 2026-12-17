@@ -122,7 +122,10 @@ describe('undo', () => {
     const pin = vi.fn(async (_id: number, n: number) => ({ id: 7, scope: 'osoba' as const, n, versions: 3, text: 't' }));
     const me = { firma: [], osoba: [{ id: 7, scope: 'osoba' as const, n: 3, versions: 3, text: 't' }, { id: 8, scope: 'osoba' as const, n: 1, versions: 1, text: 'u' }], limits: {} };
     const c = client({ meWorkRules: async () => me, pinWorkRule: pin });
-    expect(await undoRule(c, 7)).toMatchObject({ stan: 'OK', regula: { n: 2 } });
+    expect(await undoRule(c, 7)).toMatchObject({ stan: 'OK', regula: { n: 2 }, poprzednio: 3 });
+    expect(await undoRule(c, 8, 1)).toMatchObject({ stan: 'OK', regula: { n: 1 }, poprzednio: 1 });
+    expect(await undoRule(c, 7, 4)).toEqual({ stan: 'NIE_MA_WERSJI', komunikat: 'Reguła 7 nie ma wersji 4 (są: 1–3).' });
+    expect(pin.mock.calls).toEqual([[7, 2], [8, 1]]);
     expect(await undoRule(c, 8)).toMatchObject({ stan: 'NIE_MA_WCZESNIEJSZEJ' });
     expect(await undoRule(c, 9)).toMatchObject({ stan: 'NIE_ZNALEZIONO' });
   });

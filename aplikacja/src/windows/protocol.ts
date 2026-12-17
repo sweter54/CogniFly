@@ -135,8 +135,8 @@ export interface Methods {
   'learning.decide': { params: { id: number; decision: 'przyjmij' | 'odrzuc' }; result: ActionResult };
   /** "Usuń" a rule (as `/cognifly:naucz-usun`). */
   'learning.deleteRule': { params: { id: number }; result: ActionResult };
-  /** "Cofnij" a rule to its previous version (as `/cognifly:naucz-cofnij regula`). */
-  'learning.undoRule': { params: { id: number }; result: ActionResult };
+  /** "Cofnij" a rule to its previous version, or pin version `n` (as `/cognifly:naucz-cofnij regula <id> [n]`). */
+  'learning.undoRule': { params: { id: number; n?: number }; result: ActionResult };
   /** "Cofnij" a private skill or agent to its previous release, then download it (as `/cognifly:naucz-cofnij skill`). */
   'learning.undoItem': { params: { kind: 'skill' | 'agent'; handle: string }; result: ActionResult };
   /** "Przejrzyj w Claude": a new session in the company folder with `/cognifly:naucz` typed in. */

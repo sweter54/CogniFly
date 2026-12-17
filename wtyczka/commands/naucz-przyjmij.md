@@ -6,7 +6,11 @@ disable-model-invocation: true
 
 Osoba wpisała `/cognifly:naucz-przyjmij $ARGUMENTS`: przyjmuje propozycje o numerach `$ARGUMENTS`.
 
-Gdy zamiast numerów są litery (A, B…) pozycji szkicu z `/cognifly:naucz-podsumuj`, niczego nie wywołuj: wyjaśnij, że szkic nie jest jeszcze w CDC, a numery do przyjęcia nada CDC po wysłaniu.
+**Litery zamiast numerów** (A, B…) to pozycje szkicu z `/cognifly:naucz-podsumuj` w tej rozmowie, których nie ma jeszcze w CDC: osoba chce je wysłać i przyjąć.
+- Wyślij tylko te pozycje szkicu, w ich ostatniej uzgodnionej postaci: jedno polecenie `nauka zaproponuj --zrodlo auto_memory` z listą JSON na stdin, dokładnie jak w kroku 5 `/cognifly:naucz-podsumuj`. Nie wywołuj teraz `nauka przyjmij`.
+- Pokaż przejście z liter na numery CDC (np. „A → propozycja 6”) z tekstem z odpowiedzi (już zamaskowanym) i podaj dokładną komendę do wpisania: `/cognifly:naucz-przyjmij <numery>`. Przyjęcie wymaga numeru z CDC, który osoba widziała (bramka zgody), więc to drugi, osobny krok.
+- Gdy w tej rozmowie nie ma szkicu z tymi literami, niczego nie wywołuj i powiedz to jednym zdaniem.
+- Gdy obok liter są numery, wyślij tylko litery jak wyżej i poproś osobę, żeby wpisała `/cognifly:naucz-przyjmij` jeszcze raz z samymi numerami (starymi i nowymi).
 
 1. **Propozycje poziomu `skill`** (sprawdź je w liście, którą już widziałeś w tej sesji): przyjęcie to nowe wydanie prywatnego skilla albo agenta osoby.
    - Najpierw zmień jego źródło w Heartwood tak, żeby zawierało tekst propozycji: skill w `Prywatne/skille/<nazwa bez moj->/SKILL.md`, agent w `Prywatne/agenci/<nazwa bez moj->.md` (folder firmy).

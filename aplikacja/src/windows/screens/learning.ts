@@ -91,6 +91,7 @@ function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
   li.append(meta);
   if (ask) {
     const list: [string, () => void][] = [['Usuń', () => ask({ kind: 'deleteRule', rule: r, firm })]];
+    if (r.n < r.versions) list.unshift([`Przywróć wersję ${r.n + 1}`, () => ask({ kind: 'redoRule', rule: r, firm })]);
     if (r.n > 1) list.unshift(['Cofnij', () => ask({ kind: 'undoRule', rule: r, firm })]);
     li.append(actions(list));
   }
@@ -189,6 +190,8 @@ export function mountLearning(call: Call): LearningScreen {
           ? await call('learning.deleteRule', { id: action.rule.id }, CHANGE_WAIT_MS)
           : action.kind === 'undoRule'
             ? await call('learning.undoRule', { id: action.rule.id }, CHANGE_WAIT_MS)
+            : action.kind === 'redoRule'
+              ? await call('learning.undoRule', { id: action.rule.id, n: action.rule.n + 1 }, CHANGE_WAIT_MS)
             : await call('learning.undoItem', { kind: action.item.kind, handle: action.item.handle }, CHANGE_WAIT_MS);
       setStatus(out.text, out.ok ? 'ok' : 'error');
     } catch (e) {

@@ -235,7 +235,7 @@ describe('przyjmij i odrzuc', () => {
   });
 
   it('złe numery: ZLE_PARAMETRY bez sieci', async () => {
-    for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['cofnij', 'skill', 'a', 'x'], ['cofnij', 'regula', '7', '2'], ['nieznane']]) {
+    for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['cofnij', 'skill', 'a', 'x'], ['cofnij', 'regula', '7', 'x'], ['cofnij', 'regula', '7', '2', '3'], ['nieznane']]) {
       expect((await cli(['nauka', ...a])).json.stan, a.join(' ')).toBe('ZLE_PARAMETRY');
     }
     expect(cdc.log).toHaveLength(0);
@@ -322,7 +322,10 @@ describe('usun i cofnij', () => {
     trasy[`POST ${ORG}/work-rules/7/pin`] = (r) => ({ status: 200, body: rule({ n: r.body.n, versions: 3 }) });
     expect((await cli(['nauka', 'cofnij', 'regula', '7'])).json).toMatchObject({ stan: 'OK', regula: { id: 7, n: 2 } });
     expect((await cli(['nauka', 'cofnij', 'regula', '9'])).json).toMatchObject({ stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: 'Nie ma wcześniejszej wersji.' });
-    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 2 }]);
+    // the way back: a given version, also a newer one; one that does not exist is refused without a change
+    expect((await cli(['nauka', 'cofnij', 'regula', '7', '3'])).json).toMatchObject({ stan: 'OK', regula: { id: 7, n: 3 }, poprzednio: 3 });
+    expect((await cli(['nauka', 'cofnij', 'regula', '7', '4'])).json).toMatchObject({ stan: 'NIE_MA_WERSJI', komunikat: 'Reguła 7 nie ma wersji 4 (są: 1–3).' });
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 2 }, { n: 3 }]);
   });
 
   it('cofnij skill: przypina wydanie sprzed przypiętego (nazwa z moj- albo bez)', async () => {

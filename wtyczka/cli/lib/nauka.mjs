@@ -60,11 +60,13 @@ export function naukaArgs(poz, opcje) {
     return { sub, id: Number(rest[0]) };
   }
   const [what, name] = rest;
-  if (rest.length === 2 && what === 'regula' && NUMBER.test(name)) return { sub, what, id: Number(name) };
+  if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && what === 'regula' && NUMBER.test(name)) {
+    return { sub, what, id: Number(name), ...(rest[2] ? { n: Number(rest[2]) } : {}) };
+  }
   if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && (what === 'skill' || what === 'agent') && HANDLE.test(name)) {
     return { sub, what, name: HANDLE.exec(name)[1], ...(rest[2] ? { n: Number(rest[2]) } : {}) };
   }
-  throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
+  throw bad('Użycie: cofnij regula <numer> [wersja] albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
 }
 
 /**
@@ -194,7 +196,7 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
         const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
         return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin })) };
       }
-      return { firma, ...(await call(() => undoRule(client, a.id))) };
+      return { firma, ...(await call(() => undoRule(client, a.id, a.n))) };
     }
   }
 }

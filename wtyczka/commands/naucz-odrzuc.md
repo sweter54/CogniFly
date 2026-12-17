@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Osoba wpisała `/cognifly:naucz-odrzuc $ARGUMENTS`: odrzuca propozycje o numerach `$ARGUMENTS`.
 
-Gdy zamiast numerów są litery (A, B…) pozycji szkicu z `/cognifly:naucz-podsumuj`, niczego nie wywołuj: wyjaśnij, że szkic nie jest jeszcze w CDC; pozycję pomija się, mówiąc o tym przed wysłaniem.
+Gdy zamiast numerów są litery (A, B…) pozycji szkicu z `/cognifly:naucz-podsumuj` w tej rozmowie, niczego nie wywołuj: tych pozycji nie ma jeszcze w CDC, więc po prostu usuń je ze szkicu (notatki zostają) i pokaż, które pozycje zostały, razem z dokładnymi słowami do wysłania reszty (np. „napisz »wyślij A, C« albo wpisz `/cognifly:naucz-przyjmij A C`”).
 
 1. Uruchom dokładnie jedno polecenie (te same numery, bez łączenia z innymi poleceniami):
 
