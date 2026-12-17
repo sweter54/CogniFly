@@ -73,6 +73,24 @@ export function claudeLink(taskId: string, folder: string, title?: string, agent
 }
 
 /**
+ * Builds the link that opens Claude Code with an agent, without a task.
+ *
+ * Call: `agentLink(folder, 'ksiegowa')`.
+ * Expects: the company folder (validated like for `claudeLink`) and an
+ * agent name on disk.
+ * Output: `claude://code/new?q=@agent-<name> &folder=<folder>`, encoded;
+ * the person writes the rest of the prompt.
+ * Throws: `AppError('BAD_AGENT')` for a name outside
+ * `AGENT_NAME_PATTERN`.
+ */
+export function agentLink(folder: string, agent: string): string {
+  if (!AGENT_NAME_PATTERN.test(agent)) throw new AppError('BAD_AGENT');
+  const params = new URLSearchParams({ q: `@agent-${agent} ` });
+  if (folder) params.set('folder', folder);
+  return `${CLAUDE_CODE_NEW}?${params.toString().replace(/\+/g, '%20')}`;
+}
+
+/**
  * Builds the link that reopens an existing Claude Desktop thread.
  *
  * Call: `threadLink(watek)`.

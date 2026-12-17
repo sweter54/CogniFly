@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-heartwood-item-text"
+description = "Enables the heartwood_item_text command without any pre-configured scope."
+commands.allow = ["heartwood_item_text"]
+
+[[permission]]
+identifier = "deny-heartwood-item-text"
+description = "Denies the heartwood_item_text command without any pre-configured scope."
+commands.deny = ["heartwood_item_text"]

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CdcError } from '@cognifly/wspolne/cdc';
 import type { HwBrowse, HwStatus } from '../src/logic/heartwood.js';
 import {
-  agentChoices, agentOptions, agentRows, companyFolderReady, diskName, hasUnsent, hasUpdates, parseSkillsList, readDefaultAgent,
+  agentChoices, agentOptions, companyFolderReady, diskName, hasUnsent, hasUpdates, isOff, parseSkillsList, readDefaultAgent,
   reportLines, skillsError, sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent,
 } from '../src/logic/skills.js';
 import { memoryStore } from '../src/logic/storage.js';
@@ -24,6 +24,29 @@ describe('parseSkillsList', () => {
     expect(out.foreign).toEqual([{ name: 'aws-cdk', kind: 'skill', origin: 'lokalny' }]);
     expect(out.notice).toContain('brak adresu CDC');
     expect(out.warnings).toEqual(['uwaga jedna linia']);
+  });
+
+  it('reads the fields of a current client', () => {
+    const [r] = parseSkillsList(list([row('faktury', {
+      kind: 'skill', id: 'skl_1', description: '  Sprawdza\tfaktury.\r\nDruga linia.\u0007 ', off: false, requiredBy: ['ksiegowa', '../x', 5],
+      ref: 'mcs/faktury', note: 'Nowe kroki', releasedBy: 'Michał R.',
+    })]))!.rows;
+    expect(r).toMatchObject({
+      id: 'skl_1', description: 'Sprawdza faktury.\nDruga linia.', off: false, requiredBy: ['ksiegowa'], ref: 'mcs/faktury',
+      note: 'Nowe kroki', releasedBy: 'Michał R.',
+    });
+  });
+
+  it('tolerates an older client without the new fields', () => {
+    const [r] = parseSkillsList(list([row('a')]))!.rows;
+    expect(r).toMatchObject({ id: null, description: null, off: null, requiredBy: [], ref: null, note: null, releasedBy: null });
+  });
+
+  it('drops new fields of a wrong shape', () => {
+    const [r] = parseSkillsList(list([row('a', { id: 'a/b c', off: 'tak', ref: '../x', description: 7, requiredBy: 'a' })]))!.rows;
+    expect(r).toMatchObject({ id: null, off: null, ref: null, description: null, requiredBy: [] });
+    const long = parseSkillsList(list([row('a', { description: 'x'.repeat(5000) })]))!.rows[0]!;
+    expect(Array.from(long.description!).length).toBe(1024);
   });
 
   it('drops rows with an unknown state, source or an unsafe name', () => {
@@ -63,12 +86,6 @@ describe('agents', () => {
     expect(diskName(cdc('ksiegowa', 'firma'))).toBe('ksiegowa');
   });
 
-  it('marks an agent on disk only when installed and not to be removed', () => {
-    const rows = parseSkillsList(list([row('ksiegowa'), row('moj-a', { state: 'do usunięcia' }), row('b', { installed: null, state: 'nowy' })]))!.rows;
-    const out = agentRows([cdc('ksiegowa', 'firma'), cdc('a', 'osoba'), cdc('b', 'firma')], rows);
-    expect(out.map((a) => [a.disk, a.onDisk])).toEqual([['ksiegowa', true], ['moj-a', false], ['b', false]]);
-  });
-
   it('offers ready and downloadable agents, not removed ones or skills', () => {
     const rows = parseSkillsList(list([
       row('zeta'), row('alfa', { state: 'do aktualizacji' }), row('nowy-a', { state: 'nowy', installed: null }),
@@ -82,6 +99,19 @@ describe('agents', () => {
   it('knows when something can be downloaded', () => {
     expect(hasUpdates(parseSkillsList(list([row('a')]))!.rows)).toBe(false);
     expect(hasUpdates(parseSkillsList(list([row('a'), row('b', { state: 'nowy', installed: null })]))!.rows)).toBe(true);
+  });
+
+  it('an item turned off waits for "Pobierz" only while it is still on disk', () => {
+    const rows = (over: Record<string, unknown>) => parseSkillsList(list([row('a', { id: 'agt_a', off: true, ...over })]))!.rows;
+    expect(hasUpdates(rows({ installed: null, state: 'nowy' }))).toBe(false);
+    expect(hasUpdates(rows({ installed: 1 }))).toBe(true);
+    expect(hasUpdates(rows({ installed: 1, requiredBy: ['b'] }))).toBe(false);
+    expect(isOff(rows({ requiredBy: ['b'] })[0]!)).toBe(false);
+  });
+
+  it('does not offer an agent the person turned off', () => {
+    const rows = parseSkillsList(list([row('a', { off: true, id: 'agt_a' }), row('b', { off: false, id: 'agt_b' })]))!.rows;
+    expect(agentChoices(rows).map((c) => c.name)).toEqual(['b']);
   });
 });
 

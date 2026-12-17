@@ -43,6 +43,12 @@ export interface HeartwoodPort {
    * rejects with a code.
    */
   skills(folder: string, update: string | null): Promise<{ code: number; stdout: string }>;
+  /**
+   * Reads an installed skill or agent of a company folder (text without
+   * its header, cut, and a skill's files); rejects with a code
+   * (`NOT_FOUND`, `BAD_REQUEST`).
+   */
+  itemText(folder: string, kind: 'skill' | 'agent', name: string): Promise<unknown>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }

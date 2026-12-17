@@ -9,6 +9,7 @@ import type { HeartwoodPort, HwInfo, HwReply, HwRequest } from '../src/logic/hea
 import type { FetchFn } from '../src/logic/http.js';
 import { memoryStore } from '../src/logic/storage.js';
 import type { InboxView } from '../src/windows/protocol.js';
+import type { SkillsView } from '../src/logic/skills-service.js';
 import { rpcClient, rpcServer, RpcError } from '../src/logic/rpc.js';
 import { jwt, memoryBus, memoryVault, STATUS_REPLY } from './helpers.js';
 
@@ -75,6 +76,9 @@ function fakeHeartwood() {
     skillCalls: [] as (string | null)[],
     /** Folder of each `skills` call, in order. */
     skillFolders: [] as string[],
+    /** Answer of `itemText` (an `Error` rejects with its message as the code). */
+    itemText: { text: 'Treść', truncated: false, files: ['SKILL.md'], more: false } as unknown,
+    itemCalls: [] as [string, string, string][],
     /** Folder of each `call`, in order. */
     callFolders: [] as string[],
   };
@@ -91,6 +95,11 @@ function fakeHeartwood() {
       hw.skillFolders.push(folder);
       hw.skillCalls.push(update);
       return hw.skills;
+    }),
+    itemText: vi.fn(async (folder: string, kind: string, name: string) => {
+      hw.itemCalls.push([folder, kind, name]);
+      if (hw.itemText instanceof Error) throw hw.itemText.message;
+      return hw.itemText;
     }),
     pickFiles: vi.fn(async () => hw.picked),
   };
@@ -880,7 +889,7 @@ describe('Controller', () => {
       const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       const v = await c.start();
       expect(ports.heartwood.info).toHaveBeenCalledWith('pilot', '');
-      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'info', 'pickFiles', 'skills']);
+      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'info', 'itemText', 'pickFiles', 'skills']);
       expect(v.files.info).toEqual({ state: 'running', root: ROOT, custom: false, company: 'pilot' });
       expect(hw.callFolders[0]).toBe(ROOT);
     });
@@ -1949,20 +1958,74 @@ describe('skills and agents', () => {
     expect(new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).searchParams.get('folder')).toBe(FOLDER);
   });
 
-  it('lists the screen from the client and CDC, and joins the agent with the disk', async () => {
-    const { c, hw } = await running();
-    const view = await c.handlers()['skills.list']!({}) as { ready: boolean; list: { rows: unknown[] }; agents: { disk: string; onDisk: boolean }[] };
+  it('lists the gallery from the client, with the notes of CDC and the agent status', async () => {
+    const { c, hw, state } = await running({
+      stdout: LIST([{ name: 'ksiegowa', kind: 'agent', source: 'firma', installed: 1, released: 1, state: 'aktualny', id: 'agt_1', description: 'Księguje.', off: false, requiredBy: [] }]),
+    });
+    state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'agent', id: 'agt_1', handle: 'ksiegowa', scope: 'firma', source: 'heartwood', n: 1, note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'], off: false }] }];
+    const view = await c.handlers()['skills.list']!({}) as SkillsView;
     expect(view.ready).toBe(true);
-    expect(view.list.rows).toHaveLength(1);
-    expect(view.agents).toMatchObject([{ disk: 'ksiegowa', onDisk: true }]);
+    expect(view.items).toMatchObject([{
+      name: 'ksiegowa', tab: 'firma', description: 'Księguje.', note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'],
+      toggle: { on: true, lockedBy: [] }, status: { id: 'agt_1', on: true, canEdit: true },
+    }]);
+    expect(view.cdcNote).toBeNull();
     expect(hw.skillCalls.at(-1)).toBeNull();
+  });
+
+  it('keeps the gallery from the client when CDC does not answer', async () => {
+    const { c, state } = await running();
+    state.cdcDown = true;
+    const view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(view.items.map((i) => i.name)).toEqual(['ksiegowa']);
+    expect(view.cdcNote).toMatch(/^Bez notatek/);
+  });
+
+  it('"U mnie" asks CDC and then brings the disk in line for that item', async () => {
+    const { c, hw, state } = await running({ stdout: 'skill faktury: usunięty.\n' });
+    state.cdcAnswer['/off'] = [[204, undefined], [204, undefined]];
+    expect(await c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).toEqual({ ok: true, report: ['skill faktury: usunięty.'] });
+    await c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: false });
+    expect(state.cdcCalls.slice(-2).map((x) => [x.method, x.path])).toEqual([['PUT', '/me/items/skill/skl_1/off'], ['DELETE', '/me/items/skill/skl_1/off']]);
+    expect(hw.skillCalls.slice(-2)).toEqual(['faktury', 'faktury']);
+  });
+
+  it('"U mnie" refusals are Polish and leave the disk alone', async () => {
+    const { c, hw, state } = await running();
+    const calls = hw.skillCalls.length;
+    state.cdcAnswer['/off'] = [[404, { code: 'NOT_FOUND' }], [400, { code: 'BAD_REQUEST', reason: 'OWN_ITEM' }], [403, { code: 'FORBIDDEN', reason: 'PERSON_ONLY' }]];
+    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ code: 'ITEM_OFF', text: 'Nie dostajesz już tej pozycji. Odśwież listę.' });
+    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.' });
+    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.' });
+    expect(hw.skillCalls.length).toBe(calls);
+    for (const bad of [{ kind: 'x', id: 'a', name: 'a', off: true }, { kind: 'skill', id: 'a/b', name: 'a', off: true }, { kind: 'skill', id: 'a', name: '../a', off: true }, { kind: 'skill', id: 'a', name: 'a', off: 'tak' }]) {
+      await expect(c.handlers()['skills.setOff']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+  });
+
+  it('reads the preview from the company folder; an item not on disk says to download it', async () => {
+    const { c, hw } = await running();
+    expect(await c.handlers()['skills.text']!({ kind: 'skill', name: 'faktury' })).toEqual({ text: 'Treść', truncated: false, files: ['SKILL.md'], more: false });
+    expect(hw.itemCalls.at(-1)).toEqual([COMPANY_ROOT, 'skill', 'faktury']);
+    hw.itemText = new Error('NOT_FOUND');
+    await expect(c.handlers()['skills.text']!({ kind: 'agent', name: 'moj-a' })).rejects.toMatchObject({ code: 'NOT_ON_DISK', text: 'Pobierz, żeby zobaczyć treść.' });
+    await expect(c.handlers()['skills.text']!({ kind: 'skill', name: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('opens Claude in the company folder with the agent', async () => {
+    const { c, ports } = await running();
+    await c.handlers()['skills.openAgent']!({ name: 'ksiegowa' });
+    const url = new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]);
+    expect(url.searchParams.get('folder')).toBe(COMPANY_ROOT);
+    expect(url.searchParams.get('q')).toBe('@agent-ksiegowa ');
+    await expect(c.handlers()['skills.openAgent']!({ name: 'x y' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 
   it('shows only a note while the company folder does not run', async () => {
     const { c, hw } = setup({ workFolder: FOLDER });
     hw.state = 'no_service';
     await c.start();
-    expect(await c.handlers()['skills.list']!({})).toMatchObject({ ready: false, list: null, agents: [] });
+    expect(await c.handlers()['skills.list']!({})).toMatchObject({ ready: false, list: null, items: [], disabled: [] });
     expect(hw.skillCalls).toEqual([]);
   });
 

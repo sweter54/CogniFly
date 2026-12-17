@@ -2,16 +2,18 @@
 // Heartwood client and the daemon, ask CDC and shape the answers for the
 // windows. The controller wires the dependencies; refusals become
 // `RefusalError` with a Polish text, nothing else reaches a window.
-import type { CdcAgent, CdcClient, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
+import { CdcError, type CdcAgent, type CdcClient, type CdcMeItem, type ReleaseFile, type ReleasePreview, type ReleaseTarget } from '@cognifly/wspolne/cdc';
 import { AppError, RefusalError, errorCode } from './errors.js';
+import { disabledAgents, galleryItems, type DisabledAgent, type GalleryItem } from './gallery.js';
 import { hwError, type HwBrowse, type HwReply, type HwRequest, type HwStatus, parseBrowse } from './heartwood.js';
 import type { KeyValueStore } from './storage.js';
 import {
-  agentChoices, agentRows, companyFolderReady, hasUnsent, parseSkillsList, readDefaultAgent, reportLines, skillsError,
-  sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent, type AgentChoice, type AgentRow, type SkillsList,
+  agentChoices, companyFolderReady, hasUnsent, parseSkillsList, readDefaultAgent, reportLines, skillsError,
+  sourceLocations, sourcesOfLevel, unsentPaths, writeDefaultAgent, type AgentChoice, type SkillsList,
   type SourceRow,
 } from './skills.js';
 import type { HwInfo } from './heartwood.js';
+import { clip } from './text.js';
 
 /** Shown instead of the screen while the company's files are not running. */
 export const NOT_READY_NOTE = 'Folder plików firmy nie jest gotowy. Otwórz „Pliki”: tam jest napisane, czego brakuje (folder firmy albo uruchomiona usługa Heartwood).';
@@ -26,13 +28,31 @@ export interface SkillsView {
   /** Why something is missing (not ready, the client failed), or `null`. */
   note: string | null;
   list: SkillsList | null;
-  agents: AgentRow[];
-  /** Why the agents are missing (CDC refused or is not reachable), or `null`. */
-  agentsNote: string | null;
+  /** Cards of the gallery (from the client's list). */
+  items: GalleryItem[];
+  /** Agents turned off for everyone that the person may turn on again. */
+  disabled: DisabledAgent[];
+  /** Why CDC's part is missing (notes, who released, switches for everyone), or `null`. */
+  cdcNote: string | null;
   sources: SourceView[];
   /** The agent last chosen for this company, if still usable. */
   defaultAgent: string | null;
 }
+
+/** What the preview shows of an installed item. */
+export interface ItemText {
+  /** The main file without its header, at most 20 000 characters. */
+  text: string;
+  /** The text was cut. */
+  truncated: boolean;
+  /** Files of a skill (`[]` for an agent). */
+  files: string[];
+  /** There are more files than listed. */
+  more: boolean;
+}
+
+/** An item to turn off or on for the person. */
+export interface OffTarget { kind: 'skill' | 'agent'; id: string; name: string }
 
 /** The agent choice at a task. */
 export interface ChoicesView { ready: boolean; choices: AgentChoice[]; defaultAgent: string | null }
@@ -50,6 +70,8 @@ export interface SkillsDeps {
   hwCall(req: HwRequest): Promise<HwReply>;
   /** The Heartwood client's `skille` in the company folder; rejects with a code. */
   runSkills(update: string | null): Promise<{ code: number; stdout: string }>;
+  /** Reads an installed item from the company folder (`heartwood_item_text`); rejects with a code. */
+  readItem(kind: 'skill' | 'agent', name: string): Promise<unknown>;
   /** CDC client of the company; throws a `RefusalError` when tasks are not in CDC. */
   cdc(): Promise<CdcClient>;
   log?(line: string): void;
@@ -183,20 +205,71 @@ export class SkillsService {
    */
   async view(): Promise<SkillsView> {
     const company = this.deps.company();
-    const none = { list: null, agents: [], agentsNote: null, sources: [], defaultAgent: null };
+    const none = { list: null, items: [], disabled: [], cdcNote: null, sources: [], defaultAgent: null };
     if (!(await this.ready())) return { ready: false, note: NOT_READY_NOTE, ...none };
     const [{ list, note }, status] = await Promise.all([this.clientList(), this.deps.status()]);
-    let agents: AgentRow[] = [];
-    let agentsNote: string | null = null;
+    let agents: CdcAgent[] = [];
+    let me: CdcMeItem[] = [];
+    let cdcNote: string | null = null;
     try {
-      agents = agentRows(await (await this.deps.cdc()).agents(), list?.rows ?? []);
+      const cdc = await this.deps.cdc();
+      [agents, me] = await Promise.all([cdc.agents(), cdc.meItems().catch(() => [])]);
     } catch (e) {
-      agentsNote = e instanceof RefusalError ? (e.text ?? 'Nie można odczytać agentów.') : skillsError(e);
+      const why = e instanceof RefusalError ? (e.text ?? 'CDC nie odpowiada.') : skillsError(e);
+      cdcNote = `Bez notatek do wydań i przełączników dla całej firmy: ${why}`;
     }
+    const sources = await this.sources(status);
+    const items = galleryItems(list?.rows ?? [], me, agents, sources);
     return {
-      ready: true, note, list, agents, agentsNote, sources: await this.sources(status),
+      ready: true, note, list, items, disabled: disabledAgents(agents, items), cdcNote, sources,
       defaultAgent: this.usableDefault(list, company),
     };
+  }
+
+  /**
+   * Turns a company or MCS item off or on for the person, then brings
+   * the disk in line.
+   *
+   * Call: rpc `skills.setOff` with `{ kind, id, name, off }`.
+   * Expects: the CDC id and the name on disk of a card (the Rust side
+   * checks the name again).
+   * Output: the client's report of `skille aktualizuj <name>`.
+   * Throws: `RefusalError` with a Polish text when CDC refuses (the
+   * disk is then left alone) or the client cannot run.
+   */
+  async setOff(target: OffTarget, off: boolean): Promise<{ ok: boolean; report: string[] }> {
+    if (!(await this.ready())) throw new RefusalError('NOT_READY', NOT_READY_NOTE);
+    try {
+      await (await this.deps.cdc()).setItemOff(target.kind, target.id, off);
+    } catch (e) {
+      throw e instanceof RefusalError ? e : new RefusalError('ITEM_OFF', offError(e));
+    }
+    return this.update(target.name);
+  }
+
+  /**
+   * Reads what an installed item says, for its preview.
+   *
+   * Call: rpc `skills.text` with `{ kind, name }`.
+   * Expects: the name on disk of a card.
+   * Output: the text without its header (cut) and the skill's files.
+   * Throws: `RefusalError('NOT_ON_DISK')` when the item is not on disk,
+   * `RefusalError('ITEM_TEXT')` when it cannot be read.
+   */
+  async text(kind: 'skill' | 'agent', name: string): Promise<ItemText> {
+    if (!(await this.ready())) throw new RefusalError('NOT_READY', NOT_READY_NOTE);
+    let raw: unknown;
+    try {
+      raw = await this.deps.readItem(kind, name);
+    } catch (e) {
+      const code = errorCode(hwError(e));
+      if (code === 'NOT_FOUND') throw new RefusalError('NOT_ON_DISK', 'Pobierz, żeby zobaczyć treść.');
+      this.deps.log?.(`skills text: ${code}`);
+      throw new RefusalError('ITEM_TEXT', 'Nie udało się odczytać treści z dysku.');
+    }
+    const out = parseItemText(raw);
+    if (!out) throw new RefusalError('ITEM_TEXT', 'Nie udało się odczytać treści z dysku.');
+    return out;
   }
 
   /**
@@ -342,6 +415,50 @@ export class SkillsService {
       throw e instanceof RefusalError ? e : new RefusalError('RELEASE', skillsError(e));
     }
   }
+}
+
+/** Longest preview text kept (the Rust side cuts to the same). */
+const TEXT_CHARS = 20_000;
+/** Most files of a skill listed. */
+const FILES_MAX = 200;
+
+/**
+ * Reads the answer of `heartwood_item_text`.
+ *
+ * Call: `parseItemText(value)`.
+ * Output: the preview, cut again to its limits; `null` when the answer
+ * has no text.
+ */
+export function parseItemText(v: unknown): ItemText | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.text !== 'string') return null;
+  const files = (Array.isArray(r.files) ? r.files : []).filter((f): f is string => typeof f === 'string').map((f) => clip(f, 200));
+  const chars = Array.from(r.text);
+  return {
+    text: chars.length > TEXT_CHARS ? chars.slice(0, TEXT_CHARS).join('') : r.text,
+    truncated: r.truncated === true || chars.length > TEXT_CHARS,
+    files: files.slice(0, FILES_MAX),
+    more: r.more === true || files.length > FILES_MAX,
+  };
+}
+
+/**
+ * Polish text of a refused "U mnie" switch.
+ *
+ * Call: `offError(e)` in a `catch`.
+ * Output: the text for 404 (the person does not get the item), 400
+ * `OWN_ITEM` and `REQUIRED`, 403 `PERSON_ONLY`; any other failure as
+ * `skillsError`.
+ */
+export function offError(e: unknown): string {
+  if (e instanceof CdcError) {
+    if (e.status === 404) return 'Nie dostajesz już tej pozycji. Odśwież listę.';
+    if (e.status === 400 && e.dane.reason === 'OWN_ITEM') return 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.';
+    if (e.status === 400 && e.dane.reason === 'REQUIRED') return 'Firma wymaga tej pozycji, więc nie można jej wyłączyć.';
+    if (e.status === 403 && (e.dane.reason === 'PERSON_ONLY' || e.code === 'PERSON_ONLY')) return 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.';
+  }
+  return skillsError(e);
 }
 
 /**
