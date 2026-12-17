@@ -225,14 +225,18 @@ export function mountInbox(call: Call): InboxScreen {
       render(await call('inbox.get', {}));
       return { text: '', kind: 'ok' };
     }));
-    li.append(el('span', n.title));
-    if (task) li.append(el('span', isFinished(task) ? 'Już zakończone ✓' : `Stan: ${STATE_BADGES[task.state]}`, 'muted')); // an old event must not contradict the task's state
-    li.append(read);
-    if (n.taskId) {
-      const show = button('Pokaż zadanie', 'secondary');
-      show.addEventListener('click', () => highlight(n.taskId!));
-      li.insertBefore(show, read);
+    const text = n.taskId ? document.createElement('button') : el('div', '');
+    if (text instanceof HTMLButtonElement) {
+      text.type = 'button';
+      text.title = 'Pokaż zadanie';
+      text.addEventListener('click', () => highlight(n.taskId!)); // the text itself opens the task: one button less on a narrow row
     }
+    text.className = 'note-text';
+    text.append(el('span', n.title, 'note-title'));
+    if (task) text.append(el('span', isFinished(task) ? 'Już zakończone ✓' : `Stan: ${STATE_BADGES[task.state]}`, 'muted')); // an old event must not contradict the task's state
+    const actions = el('div', '', 'note-actions');
+    actions.append(read);
+    li.append(text, actions);
     return li;
   }
 
@@ -396,7 +400,10 @@ export function mountInbox(call: Call): InboxScreen {
     const showNotes = section === 'nowe' && loose.length > 0;
     const listed = notesExpanded ? loose : loose.slice(0, NOTES_SHOWN);
     byId('notifications-head').hidden = !showNotes;
-    byId('notifications-more').textContent = !showNotes ? '' : `Nieprzeczytane: ${loose.length}${next.unread > next.notifications.length ? ` (pokazuję najnowsze; na serwerze jest ich ${next.unread})` : ''}`;
+    byId('notifications-title').textContent = `Powiadomienia (${loose.length})`;
+    const olderOnServer = showNotes && next.unread > next.notifications.length;
+    byId('notifications-more').hidden = !olderOnServer;
+    byId('notifications-more').textContent = olderOnServer ? `Pokazuję najnowsze; na serwerze jest ich ${next.unread}.` : '';
     byId('notifications').replaceChildren(...(showNotes ? listed.map((n) => notificationItem(n, taskOf(n))) : []));
     const expand = byId<HTMLButtonElement>('notifications-expand');
     expand.hidden = !showNotes || loose.length <= NOTES_SHOWN;

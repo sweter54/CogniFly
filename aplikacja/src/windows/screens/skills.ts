@@ -715,9 +715,9 @@ export function mountSkills(call: Call): SkillsScreen {
     byId('skill-detail-news').hidden = false;
     byId('skill-detail-news-title').textContent = i.version === null ? 'Co nowego' : `Co nowego w wersji ${i.version}`;
     const note = byId('skill-detail-note');
-    note.textContent = i.note ?? 'Brak notatki do tego wydania.';
+    note.textContent = i.note ?? 'Brak notatki do tej wersji.';
     note.className = i.note === null ? 'detail-note muted' : 'detail-note';
-    byId('skill-detail-by').textContent = `Wydał(a): ${i.releasedBy ?? '—'}`;
+    byId('skill-detail-by').textContent = `Opublikował(a): ${i.releasedBy ?? '—'}`;
     drawActions(v, i);
     drawAdmin(v, i);
     void readPreview(i);

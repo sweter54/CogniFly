@@ -336,7 +336,7 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
   byId('files-waiting').hidden = model.waiting.length === 0;
   byId('waiting-title').textContent = `Czeka na wysłanie (${model.waiting.length})`;
   byId('files-waiting-list').replaceChildren(...model.waiting.map((w) => waitingItem(ctx, w)));
-  byId('files-send-all').replaceChildren(sendButton(ctx, 'Wyślij wszystko teraz', {}));
+  byId('files-send-all').replaceChildren(...(model.waiting.length > 1 ? [sendButton(ctx, 'Wyślij wszystko teraz', {})] : [])); // with one file the row's own button is the same action
   // An open task picker keeps its tree; the other changes wait until it closes.
   if (!document.querySelector('#files-issue-tree select')) {
     const redraw = (): void => draw(ctx, model, root);
