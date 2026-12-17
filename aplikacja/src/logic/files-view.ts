@@ -19,6 +19,8 @@ export interface SpaceRow {
   /** The local copy has every change the server has. */
   synced: boolean;
   unsent: number;
+  /** `local/server` sequence numbers of the space (for the advanced list); absent when not known. */
+  seq?: string;
 }
 
 /** Everything the "Pliki" screen draws. */
@@ -184,6 +186,7 @@ export function filesViewModel(files: FilesView): FilesModel {
     ready: s !== null,
     spaces: (s?.spaces ?? []).map((sp) => ({
       label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: unsent.get(sp.space) ?? sp.unsent,
+      seq: `${sp.lastSeq}/${sp.serverSeq ?? '—'}`,
     })),
     untracked: untrackedRows(s),
     conflicts: conflictRows(s),

@@ -27,7 +27,7 @@ import { isFinished } from './inbox-view.js';
 import {
   checkReply, fileCounts, NO_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
   conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
-  type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwRequest, type HwStatus, type HwWorkFiles,
+  type HeartwoodPort, type HwAdopted, type HwBrowse, type HwInfo, type HwReply, type HwSettingName, type HwRequest, type HwStatus, type HwWorkFiles,
 } from './heartwood.js';
 import type { FetchFn } from './http.js';
 import { clearSeen, loadSeen, notificationBody, pickNewNotifications, saveSeen } from './notify.js';
@@ -40,6 +40,8 @@ import { autosaveFailed, autosaveText, parseAutosave, parseThreads, savedStateLa
 export const POLL_INTERVAL_MS = 60_000;
 
 /** Longest accepted space or topic name (the daemon checks more). */
+/** Minutes accepted for each setting of the Heartwood client (the client's own ranges). */
+const SETTING_RANGES: Readonly<Record<string, readonly [number, number]>> = { 'edit-prompt-delay': [1, 60], 'lock-release-after': [15, 1440] };
 const MAX_NAME = 200;
 /** Most `work-files` pages read for one task (100 versions each). */
 const MAX_WORK_PAGES = 20;
@@ -317,6 +319,7 @@ export class Controller {
       'task.openInClaude': (p) => this.guarded(() => this.openInClaude(taskIdParam(p), field(p, 'newThread') === true, titleParam(p), optionalText(p, 'agent'))),
       'config.pickFolder': (p) => this.pickFolder(text(p, 'current')),
       'config.setWorkFolder': (p) => this.setWorkFolder(text(p, 'path')),
+      'heartwood.setting': (p) => this.changeSetting(text(p, 'name'), field(p, 'mins')),
       'people.list': async () => ({ people: await this.api().people() }),
       'people.allowed': (p) => this.peopleAllowed(taskIdParam(p), field(p, 'purpose') === 'acceptors' ? 'acceptors' : 'candidates'),
       'session.logout': async (p) => {
@@ -1201,6 +1204,27 @@ export class Controller {
     const level = parseBrowse(await this.hwCall({ cmd: 'files', ...params }));
     if (!level) throw new AppError('BAD_RESPONSE');
     return level;
+  }
+
+  /**
+   * Changes one setting of the Heartwood client for the active company's folder.
+   *
+   * Call: rpc `heartwood.setting`.
+   * Expects: `name` `edit-prompt-delay` or `lock-release-after`, `mins` a
+   * whole number of minutes (the client clamps; the app only passes
+   * what is in range).
+   * Output: the files view read again (the daemon's answer now carries the value).
+   * Throws: `BAD_REQUEST` for an unknown name or a number out of range,
+   * `NO_ROOT` before the folder is known, `SETTING_FAILED` when the client refuses.
+   */
+  private async changeSetting(name: string, mins: unknown): Promise<FilesView> {
+    const range = SETTING_RANGES[name];
+    if (!range || typeof mins !== 'number' || !Number.isInteger(mins) || mins < range[0] || mins > range[1]) throw new AppError('BAD_REQUEST');
+    const root = this.view.files.info.root;
+    if (root === '') throw new AppError('NO_ROOT');
+    const done = await this.ports.heartwood.setting(root, name as HwSettingName, mins).catch(() => ({ code: 1, stdout: '' }));
+    if (done.code !== 0) throw new AppError('SETTING_FAILED');
+    return this.refreshFiles(this.session.epoch());
   }
 
   /**

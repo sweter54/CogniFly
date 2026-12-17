@@ -164,6 +164,7 @@ pub fn run() {
             heartwood::heartwood_info,
             heartwood::heartwood_call,
             heartwood::skills::heartwood_skills,
+            heartwood::skills::heartwood_setting,
             heartwood::item_text::heartwood_item_text
         ])
         .setup(|app| {

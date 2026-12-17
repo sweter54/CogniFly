@@ -7,7 +7,7 @@ import type { Licence } from '../logic/company-rows.js';
 import type { LearningView } from '../logic/learning.js';
 import type { ChoicesView, FirmInstallResult, ItemText, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
-import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
+import type { FilesView, HwAdopted, HwBrowse, HwSettingName, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
 /** Window labels (must match tauri.conf.json and capabilities). */
 export const WINDOWS = { background: 'background', main: 'main' } as const;
@@ -147,6 +147,7 @@ export interface Methods {
   'notifications.read': { params: { ids: string[] }; result: { ok: true } };
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
   'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
+  'heartwood.setting': { params: { name: HwSettingName; mins: number }; result: FilesView };
   'people.list': { params: Record<string, never>; result: { people: Person[] } };
   /** Who the task may go to: `subs` of the allowed people, or `null` when CDC does not narrow it (the whole company list applies). */
   'people.allowed': { params: { id: string; purpose: 'acceptors' | 'candidates' }; result: { subs: string[] | null } };

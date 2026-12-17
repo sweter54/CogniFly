@@ -8,6 +8,7 @@ import { isFinished, STATE_BADGES, taskMark, taskMeta } from '../../logic/inbox-
 import { peopleCache, personLabel } from '../../logic/people-cache.js';
 import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
+import { filesViewModel, syncSummary } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
 import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
@@ -311,6 +312,36 @@ export function mountInbox(call: Call): InboxScreen {
       } else note.textContent = 'Wybierz zadanie z listy.';
     }
     panes.dataset.detail = String(task !== undefined || lostId !== null);
+    renderTiles(next, task === undefined && lostId === null && section === 'moje');
+  }
+
+  /**
+   * Draws the four summary tiles shown in "Moje" while no task is open:
+   * what to do, what waits for acceptance, alarms, and the files state.
+   * Call: `renderTiles(view, show)`. Output: none; hidden when `show` is false.
+   */
+  function renderTiles(next: InboxView, show: boolean): void {
+    const box = byId('tiles');
+    box.hidden = !show;
+    byId('detail-note').hidden = show || byId('detail-note').hidden;
+    if (!show) return;
+    const counts = sectionCounts(next.tasks, next.sub);
+    const sum = syncSummary(filesViewModel(next.files));
+    const tile = (value: string, label: string, state: string, go: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tile';
+      b.dataset.state = state;
+      b.append(el('span', value, 'tile-value'), el('span', label, 'tile-label'));
+      b.addEventListener('click', go);
+      return b;
+    };
+    box.replaceChildren(
+      tile(String(counts.moje), 'Moje do zrobienia', counts.moje > 0 ? 'info' : 'ok', () => select('moje')),
+      tile(String(counts.do_akceptacji), 'Czeka na akceptację', counts.do_akceptacji > 0 ? 'info' : 'ok', () => select('do_akceptacji')),
+      tile(String(counts.alarmy), 'Alarmy', counts.alarmy > 0 ? 'alarm' : 'ok', () => select('alarmy')),
+      tile(sum.state === 'ok' ? '✓' : sum.state === 'busy' ? '↑' : '!', sum.text, sum.state, () => document.querySelector<HTMLElement>('#sidebar [data-go="files"]')?.click()),
+    );
   }
 
   /**

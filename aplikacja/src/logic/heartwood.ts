@@ -44,6 +44,8 @@ export interface HeartwoodPort {
    * rejects with a code.
    */
   skills(folder: string, update: string | null): Promise<{ code: number; stdout: string }>;
+  /** Changes one setting of the Heartwood client (`edit-prompt-delay` 1-60, `lock-release-after` 15-1440 minutes); rejects with a code. */
+  setting(folder: string, name: HwSettingName, mins: number): Promise<{ code: number; stdout: string }>;
   /**
    * Reads an installed skill or agent of a company folder (text without
    * its header, cut, and a skill's files); rejects with a code
@@ -53,6 +55,9 @@ export interface HeartwoodPort {
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }
+
+/** Settings of the Heartwood client the app can change. */
+export type HwSettingName = 'edit-prompt-delay' | 'lock-release-after';
 
 /** One selected space. */
 export interface HwSpace { space: string; folder: string; lastSeq: number; serverSeq: number | null; unsent: number }
@@ -95,6 +100,8 @@ export interface HwStatus {
   issues: HwIssue[];
   /** Changes waiting to be sent, including edits the daemon holds back while a file is open. */
   unsent: HwUnsent[];
+  /** Seconds after which the daemon asks about a file it saw saved without Office (`null` for an older daemon). */
+  editPromptDelaySecs: number | null;
   /** Why the daemon paused its sync (an access reason code), or `null` while it runs. */
   paused: string | null;
 }
@@ -212,6 +219,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   NOT_LOCAL: 'Tej przestrzeni nie ma na tym komputerze.',
   NO_ROOT: 'Folder plików tej firmy jest jeszcze niedostępny — utwórz go poleceniem: heartwood init --org <firma>.',
   OPEN_FAILED: 'Nie udało się pokazać folderu w Finderze.',
+  SETTING_FAILED: 'Heartwood nie przyjął ustawienia.',
   TASK_NOT_LOCKABLE: 'Do tego zadania nie można teraz dołączyć plików.',
   NOT_COPY: 'To nie jest kopia konfliktu.',
 };
@@ -239,7 +247,7 @@ export function parseStatus(v: unknown): HwStatus | null {
   const unsent = optionalRows(o.unsent, (x) => texts(x, ['space', 'path', 'op']) as HwUnsent | null);
   if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues || !unsent) return null;
   const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
-  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, unsent, paused };
+  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, unsent, editPromptDelaySecs: isCount(o.editPromptDelaySecs) ? o.editPromptDelaySecs : null, paused };
 }
 
 /**

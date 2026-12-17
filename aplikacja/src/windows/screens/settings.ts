@@ -5,6 +5,7 @@ import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
 import { byId, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
 import type { CompanyFolders } from './company-list.js';
+import { mountHwSettings } from './hw-settings.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -16,7 +17,7 @@ export interface SettingsScreen {
   load(): Promise<void>;
   /** Shows the current folder (after it changed elsewhere). */
   showFolder(path: string): void;
-  /** Draws the spaces copied to this computer (from a view's files part). */
+  /** Draws the advanced part: spaces copied to this computer and the daemon's parameters (from a view's files part). */
   showSpaces(files: FilesView, company: string): void;
 }
 
@@ -73,6 +74,7 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
 export function mountSettings(call: Call, changeAccount: () => void, showFolders: (folders: CompanyFolders) => void): SettingsScreen {
   const folder = byId('work-folder');
   const spaces = mountSyncSpaces(call);
+  const hw = mountHwSettings(call);
   const screen: SettingsScreen = {
     async load() {
       const account = await call('account.get', {});
@@ -84,6 +86,7 @@ export function mountSettings(call: Call, changeAccount: () => void, showFolders
     },
     showSpaces(files, company) {
       spaces.render(files, company);
+      hw.render(files);
     },
   };
   // The company folders hang under the work folder: redraw them after it changed.

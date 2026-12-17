@@ -26,6 +26,7 @@
     "allow-heartwood-info",
     "allow-heartwood-call",
     "allow-heartwood-skills",
+    "allow-heartwood-setting",
     "allow-heartwood-item-text",
     "allow-pick-files",
     "allow-pick-folder",

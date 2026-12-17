@@ -513,3 +513,29 @@ details.market-extra > summary { padding-top: 10px; cursor: pointer; font-size: 
 .learn-list details { margin-top: 4px; font-size: 12px; }
 .learn-list details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .learn-list code.command { user-select: all; }
+
+/* Summary tiles of "Moje" while no task is open. */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 8px 4px; }
+.tiles[hidden] { display: none; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; background: transparent; color: CanvasText; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.tile:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.tile-value { font-size: 22px; font-weight: 600; line-height: 1.1; }
+.tile-label { color: var(--muted); overflow-wrap: anywhere; }
+.tile[data-state="info"] .tile-value, .tile[data-state="busy"] .tile-value { color: var(--accent); }
+.tile[data-state="alarm"] .tile-value, .tile[data-state="off"] .tile-value { color: var(--error); }
+.tile[data-state="ok"] .tile-value { color: var(--ok); }
+
+/* Advanced part of Settings: parameter fields and sub-headings. */
+.sync-details h3 { margin: 16px 0 6px; font-size: 14px; }
+.settings-form { display: flex; flex-direction: column; gap: 8px; }
+.settings-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.settings-form input[type="number"] { max-width: 260px; }
+
+/* Company switch in the header: the chip opens a menu of the person's companies. */
+.company-switch { position: relative; display: inline-block; }
+.company-switch .chip { border: 0; cursor: pointer; }
+.company-menu { position: absolute; z-index: 10; top: calc(100% + 6px); left: 0; min-width: 14rem; margin: 0; padding: 4px; list-style: none; background: Canvas; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
+.company-menu[hidden] { display: none; }
+.company-menu button { display: block; width: 100%; text-align: left; padding: 6px 10px; background: transparent; color: CanvasText; border: 0; border-radius: 6px; font-size: 13px; }
+.company-menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.company-menu button:disabled { color: var(--muted); cursor: default; }
