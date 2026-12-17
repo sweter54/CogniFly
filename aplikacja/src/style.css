@@ -234,11 +234,14 @@ body[data-screen="login"] #app > main { grid-column: 1; }
 .login-logo { transition: width .3s, height .3s, margin .3s; }
 #screen-login:not([data-step="start"]) .login-logo { width: 44px; height: 44px; margin-bottom: 12px; }
 #screen-login:not([data-step="start"]) h1 { font-size: 20px; }
-#screen-login:not([data-step="start"]) p { margin-bottom: 18px; }
+#screen-login:not([data-step="start"]) p { margin-bottom: 16px; }
 #screen-login .folder-choice { flex-direction: column; align-items: stretch; gap: 10px; margin: 0 0 20px; }
 #screen-login .folder-choice code { flex: none; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; overflow-wrap: anywhere; }
-#screen-login .guide { text-align: left; padding-left: 20px; margin: 0 0 24px; gap: 10px; font-size: 14px; color: var(--muted); }
-#screen-login .guide strong { color: CanvasText; }
+#screen-login .guide { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 0; text-align: left; }
+#screen-login .guide li { display: grid; gap: 1px; padding: 8px 2px; border-top: 1px solid var(--line); font-size: 14px; }
+#screen-login .guide li:last-child { border-bottom: 1px solid var(--line); }
+#screen-login .guide strong { color: CanvasText; font-weight: 600; }
+#screen-login .guide span { color: var(--muted); font-size: 13px; }
 #screen-login #status { text-align: center; }
 .dots { display: flex; justify-content: center; gap: 8px; list-style: none; padding: 0; margin: 8px 0 0; }
 .dots li { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--line) 80%, transparent); transition: background .2s, transform .2s; }
