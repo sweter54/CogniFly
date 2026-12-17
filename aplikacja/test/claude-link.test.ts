@@ -47,6 +47,10 @@ describe('cleanSessionTitle', () => {
     expect(cleanSessionTitle('Zrób „to” i "tamto" <b>x</b>')).toBe('Zrób to i tamto bx/b');
   });
 
+  it('removes_invisible_format_characters_that_could_hide_an_instruction', () => {
+    expect(cleanSessionTitle('Faktu\u200Bry\u202E \u{E0049}\u{E0067}x')).toBe('Faktury x');
+  });
+
   it('is_cut_to_80_characters_and_empty_stays_empty', () => {
     expect(cleanSessionTitle('a'.repeat(200))).toHaveLength(80);
     expect(cleanSessionTitle('  \n ')).toBe('');

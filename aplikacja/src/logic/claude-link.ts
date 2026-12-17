@@ -31,13 +31,14 @@ export const MAX_TITLE = 80;
  *
  * Call: `cleanSessionTitle(text)`.
  * Expects: any text (the task title, or what the person typed).
- * Output: one line: control characters and quotes (`„ ” “ "`) and
+ * Output: one line: control and invisible format characters and quotes (`„ ” “ "`) and
  * angle brackets removed, spaces collapsed, at most `MAX_TITLE`
  * characters; empty when nothing is left.
  */
 export function cleanSessionTitle(raw: string): string {
   return raw
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\p{Cf}+/gu, '') // invisible format characters (bidi, zero-width, tags) could hide an instruction
     .replace(/[„”“"<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

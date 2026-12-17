@@ -262,6 +262,10 @@ describe('taskFolderName', () => {
 
   it('keeps a plain description', () => expect(named('Oferta dla Acme')).toBe(`Oferta dla Acme (${ID})`));
 
+  it('removes invisible format characters (a spoofed name)', () => {
+    expect(named('Fak\u202Etura\u200B A')).toBe(`Faktura A (${ID})`);
+  });
+
   it('removes forbidden and control characters and collapses spaces', () => {
     expect(named('Raport: Q3/Q4 \\ "final"? <a|b>*')).toBe(`Raport Q3-Q4 - final ab (${ID})`);
     expect(named('PR #10 (repo sweter54/CogniFly)')).toBe(`PR #10 (repo sweter54-CogniFly) (${ID})`);

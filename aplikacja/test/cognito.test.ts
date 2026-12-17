@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext } from '../src/logic/cognito.js';
+import { confirmEmailCode, refreshTokens, revokeRefreshToken, startEmailLogin, type CognitoContext } from '../src/logic/cognito.js';
 import { CognitoError, NetworkError } from '../src/logic/errors.js';
 import { header, scriptedFetch, type Scripted } from './helpers.js';
 
@@ -92,6 +92,14 @@ describe('confirmEmailCode', () => {
   it('reports another challenge instead of a wrong code', async () => {
     const { c } = ctx([{ status: 200, body: { ChallengeName: 'SELECT_CHALLENGE', Session: 'S2' } }]);
     await expect(confirmEmailCode(c, pending, '123456')).rejects.toMatchObject({ code: 'UNEXPECTED_CHALLENGE', detail: 'SELECT_CHALLENGE' });
+  });
+});
+
+describe('revokeRefreshToken', () => {
+  it('sends RevokeToken with the token and the client id', async () => {
+    const { c, calls } = ctx([{ status: 200, body: {} }]);
+    await revokeRefreshToken(c, 'R1');
+    expect(calls[0]!.body).toEqual({ Token: 'R1', ClientId: 'klient1' });
   });
 });
 

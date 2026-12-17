@@ -39,7 +39,10 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "https://*.execute-api.*.amazonaws.com/*"
+          "url": "https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com/*"
+        },
+        {
+          "url": "https://a2hjmzbju3.execute-api.eu-central-1.amazonaws.com/*"
         },
         {
           "url": "https://cognito-idp.*.amazonaws.com/"
@@ -57,7 +60,7 @@
           "url": "https://github.com/*"
         },
         {
-          "url": "https://*.execute-api.*.amazonaws.com/panel/firma/*"
+          "url": "https://wrnzaptvv6.execute-api.eu-central-1.amazonaws.com/panel/firma/*"
         }
       ]
     },

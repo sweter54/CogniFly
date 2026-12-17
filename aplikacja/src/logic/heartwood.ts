@@ -743,14 +743,14 @@ const TASK_NAME_MAX = 60;
  * Call: `taskFolderName(task)`.
  * Expects: a task with a checked id; any description.
  * Output: the description in NFC, `/` and `\` turned into `-`, without
- * `:*?"<>|` and control
- * characters, spaces collapsed, leading `.`/`~`/`$`/`-` and trailing
+ * `:*?"<>|`, control and invisible format
+ * characters (bidi, zero-width), spaces collapsed, leading `.`/`~`/`$`/`-` and trailing
  * `-` dropped (hidden
  * or ignored names), cut to 60 code points without a trailing space,
  * then ` (<id>)`; only `(<id>)` when nothing is left.
  */
 export function taskFolderName(task: { id: string; title: string }): string {
-  const clean = task.title.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
+  const clean = task.title.normalize('NFC').replace(/[/\\]/g, '-').replace(/[:*?"<>|\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? ' ' : ''));
   const flat = clean.replace(/\s+/g, ' ').replace(/^[\s.~$-]+/, '').replace(/[\s-]+$/, '');
   const head = cutName(escapeReserved(cutName(flat)));
   return head ? `${head} (${task.id})` : `(${task.id})`;

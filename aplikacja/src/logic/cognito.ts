@@ -182,6 +182,19 @@ export async function refreshTokens(ctx: CognitoContext, refreshToken: string): 
 }
 
 /**
+ * Revokes a refresh token at Cognito (a logout that ends the session
+ * server-side too; the access tokens issued from it stop refreshing).
+ *
+ * Call: `await revokeRefreshToken(ctx, refreshToken)`.
+ * Expects: the stored refresh token.
+ * Output: none.
+ * Throws: `CognitoError`, `NetworkError` (the caller logs out anyway).
+ */
+export async function revokeRefreshToken(ctx: CognitoContext, refreshToken: string): Promise<void> {
+  await callCognito(ctx, 'RevokeToken', { Token: refreshToken, ClientId: ctx.clientId });
+}
+
+/**
  * Converts a Cognito `AuthenticationResult` into `Tokens`.
  *
  * Call: `tokensFromResult(result, nowMs, previousRefresh?)`.

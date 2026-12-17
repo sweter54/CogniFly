@@ -1873,12 +1873,22 @@ function localAutosave(kat, sub) {
   if (sub === "stan") return autosaveStatus(kat);
   return setAutosave(kat, sub === "wlacz");
 }
+async function uniewaznijSesje(kat, env) {
+  try {
+    const sesja = czytaj(kat, "sesja.json");
+    const konf = wczytajKonfiguracje(env);
+    if (typeof sesja?.refreshToken !== "string" || !konf.klientCognito) return;
+    await cognito(punktCognito(konf, env), "RevokeToken", { Token: sesja.refreshToken, ClientId: konf.klientCognito }, AbortSignal.timeout(3e3));
+  } catch {
+  }
+}
 async function wykonaj(argv, env = process.env, stdin = void 0) {
   const { poz, opcje } = parsuj(argv);
   const polecenie = poz[0];
   const kat = katalog(env);
   try {
     if (polecenie === "wyloguj") {
+      await uniewaznijSesje(kat, env);
       zapomnijDostep(kat);
       return wyloguj(kat);
     }

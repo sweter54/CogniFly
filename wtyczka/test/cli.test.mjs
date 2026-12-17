@@ -105,6 +105,16 @@ describe('logowanie', () => {
     expect((await cli(['kod', '--kod', '1'])).json.stan).toBe('WYMAGA_LOGOWANIA');
   });
 
+  it('wyloguj unieważnia refresh token w Cognito, a przy odmowie i tak czyści pliki', async () => {
+    mkdirSync(kat, { mode: 0o700, recursive: true });
+    zapiszSesje(Date.now() + 1e6);
+    const widziane = [];
+    cogHandler = (r) => { widziane.push({ op: op(r), body: r.body }); return { status: 400, body: { __type: 'NotAuthorizedException' } }; };
+    expect((await cli(['wyloguj'])).json.stan).toBe('WYLOGOWANO');
+    expect(widziane).toEqual([{ op: 'RevokeToken', body: { Token: TOK.refresh, ClientId: 'KLIENT1' } }]);
+    expect(existsSync(sesjaPlik())).toBe(false);
+  });
+
   it('wyloguj usuwa pliki, takze gdy nic nie ma', async () => {
     expect((await cli(['wyloguj'])).json).toEqual({ stan: 'WYLOGOWANO' });
     mkdirSync(kat, { mode: 0o700, recursive: true });
