@@ -264,17 +264,24 @@ export async function undoItem(client: CdcClient, kind: 'skill' | 'agent', handl
 }
 
 /**
- * Pins the version before the pinned one of a rule.
+ * Pins the version before the pinned one of a rule, or version `n` when
+ * given (also a newer one: the way back after an undo).
  *
- * Call: `await undoRule(client, 7)`.
- * Output: `{stan: 'OK', regula}`, `NIE_ZNALEZIONO` or
- * `NIE_MA_WCZESNIEJSZEJ`.
+ * Call: `await undoRule(client, 7, n?)`.
+ * Output: `{stan: 'OK', regula, poprzednio}`, `NIE_ZNALEZIONO`,
+ * `NIE_MA_WCZESNIEJSZEJ` or `NIE_MA_WERSJI`.
  * Throws: CDC failures.
  */
-export async function undoRule(client: CdcClient, id: number): Promise<Outcome & { regula?: WorkRule }> {
+export async function undoRule(client: CdcClient, id: number, n?: number): Promise<Outcome & { regula?: WorkRule }> {
   const me = await client.meWorkRules();
   const rule = [...me.firma, ...me.osoba].find((r) => r.id === id);
   if (!rule) return { stan: 'NIE_ZNALEZIONO', komunikat: TEXTS.NIE_ZNALEZIONO!({}) };
+  if (n !== undefined) {
+    if (!Number.isInteger(n) || n < 1 || n > rule.versions) {
+      return { stan: 'NIE_MA_WERSJI', komunikat: `Reguła ${id} nie ma wersji ${n} (są: 1–${rule.versions}).` };
+    }
+    return { stan: 'OK', regula: await client.pinWorkRule(id, n), poprzednio: rule.n };
+  }
   if (rule.n <= 1) return { stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: NO_EARLIER };
-  return { stan: 'OK', regula: await client.pinWorkRule(id, rule.n - 1) };
+  return { stan: 'OK', regula: await client.pinWorkRule(id, rule.n - 1), poprzednio: rule.n };
 }

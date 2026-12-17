@@ -210,14 +210,25 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
   });
 
+  it('podsumowanie najpierw sprawdza folder firmy, a dopiero potem czyta notatki', () => {
+    const sum = read('commands', 'naucz-podsumuj.md');
+    expect(sum.indexOf('nauka lista')).toBeLessThan(sum.indexOf('Przeczytaj katalog pamięci'));
+    expect(sum).toMatch(/Zanim otworzysz jakąkolwiek notatkę/);
+    expect(sum).toMatch(/`POZA_FOLDEREM_FIRMY` albo `HEARTWOOD_NIEDOSTEPNY`, zakończ tutaj[^\n]*nie czytaj żadnych notatek/);
+  });
+
   it('szkic podsumowania oznacza pozycje literami; numery do przyjęcia nadaje CDC po wysłaniu', () => {
     const sum = read('commands', 'naucz-podsumuj.md');
     expect(sum).toMatch(/literami A, B, C…, nigdy liczbami/);
     expect(sum).toMatch(/Numery do przyjęcia i odrzucenia nada CDC po wysłaniu/);
     expect(sum).toMatch(/A → propozycja 12/);
-    for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
-      expect(read('commands', `${name}.md`), name).toMatch(/zamiast numerów są litery \(A, B…\)[^\n]*niczego nie wywołuj/);
-    }
+    expect(read('commands', 'naucz-odrzuc.md')).toMatch(/zamiast numerów są litery \(A, B…\)[^\n]*niczego nie wywołuj[^\n]*usuń je ze szkicu/);
+    const przyjmij = read('commands', 'naucz-przyjmij.md');
+    expect(przyjmij).toMatch(/Litery zamiast numerów/);
+    expect(przyjmij).toMatch(/Wyślij tylko te pozycje szkicu/);
+    expect(przyjmij).toMatch(/Nie wywołuj teraz `nauka przyjmij`/);
+    expect(przyjmij).toMatch(/to drugi, osobny krok/);
+    expect(sum).toMatch(/napisz »wyślij A, C« albo wpisz `\/cognifly:naucz-przyjmij A C`/);
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc', 'naucz-usun', 'naucz-cofnij']) {
       expect(read('commands', `${name}.md`), name).toContain('`HEARTWOOD_NIEDOSTEPNY`');
     }

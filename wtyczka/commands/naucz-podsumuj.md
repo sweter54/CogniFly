@@ -5,21 +5,21 @@ disable-model-invocation: true
 
 Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłeś się w tej firmie, do zasobów firmy. Twoje notatki (auto memory) leżą tylko na tym komputerze, w katalogu pamięci tej sesji: w folderze firmy to `<folder firmy>/.claude/memory/` (indeks `MEMORY.md` i pliki tematów).
 
-1. **Przeczytaj katalog pamięci**: `MEMORY.md` i pliki tematów, do których prowadzi.
-2. **Sprawdź, co już obowiązuje i co czeka.** Uruchom dokładnie jedno polecenie, bez łączenia z innymi:
+1. **Najpierw sprawdź folder firmy i to, co już obowiązuje i czeka.** Zanim otworzysz jakąkolwiek notatkę, uruchom dokładnie jedno polecenie, bez łączenia z innymi:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka lista
    ```
 
-   Przy skillach przyda się też `heartwood skille --json` (pola `kind`, `id`, `name`, `source`).
+   Gdy `stan` to `POZA_FOLDEREM_FIRMY` albo `HEARTWOOD_NIEDOSTEPNY`, zakończ tutaj (patrz koniec tej instrukcji) i nie czytaj żadnych notatek. Przy skillach przyda się też `heartwood skille --json` (pola `kind`, `id`, `name`, `source`).
+2. **Przeczytaj katalog pamięci**: `MEMORY.md` i pliki tematów, do których prowadzi.
 3. **Ułóż szkic listy propozycji, oznaczając pozycje literami A, B, C…, nigdy liczbami.** Numery (te, które wpisuje się w `/cognifly:naucz-przyjmij` i `/cognifly:naucz-odrzuc`) nadaje dopiero CDC po wysłaniu, a liczby są już zajęte przez obowiązujące reguły i wcześniejsze propozycje. Nad szkicem napisz wprost: „To szkic: litery oznaczają pozycje do omówienia. Numery do przyjęcia i odrzucenia nada CDC po wysłaniu”. Na każdej pozycji:
    - połącz powtórzenia, także z regułami, które już obowiązują: wtedy propozycja ma `zastepuje: <numer reguły>`;
    - pomiń to, co jest tylko stanem chwili (np. „plik X jest otwarty”, „zadanie Y czeka”) i to, co już jest regułą albo czekającą propozycją;
    - tekst to jedno zdanie w trybie polecenia, a dane klientów zastąp symbolami (`<klient>`, `<NIP>`, `<kwota>`, `<e-mail>`, `<konto>`);
    - poziom: `skill`, gdy poprawka dotyczy prywatnego skilla albo agenta osoby (`source: prywatny` w `heartwood skille --json`); `osoba` dla pozostałych reguł pracy tej osoby (przy skillu firmy także z polem `skill`); `firma`, gdy to zasada całej firmy (przyjmuje ją admin);
    - przy każdej propozycji pokaż notatkę źródłową: nazwę pliku tematu i jego pełną treść, żeby osoba widziała, z czego powstała.
-4. **Poczekaj na osobę.** Pokaż szkic i zapytaj, co poprawić, połączyć albo pominąć (po literach, np. „połącz A i C, pomiń B”). Poprawiaj szkic w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania. Gdy osoba wpisze teraz `/cognifly:naucz-przyjmij` albo `naucz-odrzuc` z numerem, wyjaśnij jednym zdaniem, że szkic nie jest jeszcze w CDC, i zapytaj, czy wysłać.
+4. **Poczekaj na osobę.** Pokaż szkic i zapytaj, co poprawić, połączyć albo pominąć (po literach, np. „połącz A i C, pomiń B”). Poprawiaj szkic w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania. Szkic zakończ dokładnymi słowami do wpisania, z literami z tego szkicu, np.: „Żeby wysłać, napisz »wyślij A, C« albo wpisz `/cognifly:naucz-przyjmij A C`. Wyślę te pozycje i podam ich numery z CDC; przyjmiesz je potem komendą `/cognifly:naucz-przyjmij <numery>`”. Gdy osoba wpisze teraz `/cognifly:naucz-przyjmij` albo `naucz-odrzuc` z liczbą zamiast litery, wyjaśnij jednym zdaniem, że szkic nie jest jeszcze w CDC, i podaj te same słowa.
 5. **Wyślij** całą zatwierdzoną listę jednym poleceniem, dokładnie w tej postaci (lista JSON w heredoc z `'EOF'`):
 
    ```
@@ -39,4 +39,4 @@ Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu
 
 Polecenia osoby z wcześniejszej części rozmowy (np. „usuń notatkę 1”) dotyczyły notatek, które były wtedy; nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę. Gdy osoba chce pominąć notatkę, pomiń ją w liście i zostaw plik. Notatkę bez wysyłki usuwa się tylko wtedy, gdy osoba w swojej ostatniej wiadomości wprost każe ją usunąć i podaje nazwę pliku; bez nazwy pliku bramka to zablokuje.
 
-Gdy `stan` to `POZA_FOLDEREM_FIRMY`, powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i zapytaj osobę, czy wysłać tę samą listę jeszcze raz.
+Gdy `stan` to `POZA_FOLDEREM_FIRMY` (w kroku 1 albo przy wysyłce), powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i poproś osobę, żeby spróbowała jeszcze raz (w kroku 1: wpisała komendę ponownie; przy wysyłce: czy wysłać tę samą listę jeszcze raz).

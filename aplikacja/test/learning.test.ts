@@ -38,8 +38,8 @@ describe('learningView', () => {
 
   it('shows the company rules and the person\'s own with the limit counters', () => {
     const v = learningView(RULES, [], null);
-    expect(v.firm).toEqual([{ id: 1, text: 'Kwoty zawsze z groszami.', version: '', n: 1 }]);
-    expect(v.mine).toEqual([{ id: 7, text: RULES.osoba[0]!.text, skill: 'pisma', version: 'wersja 2 z 3', n: 2 }]);
+    expect(v.firm).toEqual([{ id: 1, text: 'Kwoty zawsze z groszami.', version: '', n: 1, versions: 1 }]);
+    expect(v.mine).toEqual([{ id: 7, text: RULES.osoba[0]!.text, skill: 'pisma', version: 'wersja 2 z 3', n: 2, versions: 3 }]);
     expect([v.mineCount, v.firmCount, v.charLimit]).toEqual(['1 z 3', '1', 300]);
   });
 
@@ -177,6 +177,9 @@ describe('decisions (buttons)', () => {
     });
     expect(await deleteRule(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 usunięta; nie będzie się już ładować.' });
     expect(await undoRuleVersion(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 wróciła do wersji 1.' });
+    expect(await undoRuleVersion(deps, 7, 2)).toEqual({ ok: true, text: 'Reguła 7 wróciła do wersji 2.' });
+    expect(await undoRuleVersion(deps, 7, 5)).toEqual({ ok: false, text: 'Reguła 7 nie ma wersji 5 (są: 1–2).' });
+    expect(pin.mock.calls).toEqual([[7, 1], [7, 2]]);
     expect(await undoItemRelease(deps, 'skill', 'pisma')).toEqual({ ok: true, text: 'Skill pisma wrócił do wydania 1. Pobrano nową wersję skilla na dysk.' });
     expect(pinItem).toHaveBeenCalledWith('skill', 'skl_1', 1);
     expect(calls.update).toEqual(['']);
@@ -221,6 +224,10 @@ describe('decisions (buttons)', () => {
     expect(accept.lines[0]).toBe(`„${MEMORY.text}”`);
     expect(accept.lines.join(' ')).toContain('feedback_faktury.md');
     expect(confirmation({ kind: 'undoRule', rule: v.mine![0]!, firm: false }).lines[1]).toBe('Wróci jej poprzednia wersja (1); obecna zostaje w CDC.');
+    const back = confirmation({ kind: 'redoRule', rule: { ...v.mine![0]!, n: 1, versions: 2 }, firm: true });
+    expect(back.title).toBe(`Przywrócić wersję 2 reguły ${v.mine![0]!.id}?`);
+    expect(back.lines.slice(1)).toEqual(['Wróci jej nowsza wersja (2); obecna (1) zostaje w CDC.', 'To zasada firmy: zmiana dotyczy wszystkich.']);
+    expect(back.button).toBe('Przywróć');
     expect(confirmation({ kind: 'deleteRule', rule: v.firm![0]!, firm: true }).lines).toContain('To zasada firmy: zniknie u wszystkich.');
     expect(confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'ksiegowa', n: 3 } }).title).toBe('Cofnąć agenta ksiegowa?');
     const agent = learningView(null, [{ ...SAID, skill: { kind: 'agent', id: 'agt_1' } }], null).proposals![0]!;

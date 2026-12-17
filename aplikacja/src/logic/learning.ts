@@ -56,6 +56,8 @@ export interface RuleRow {
   version: string;
   /** Pinned version (undo goes to `n - 1`, so only from 2 up). */
   n: number;
+  /** Highest version (a newer one than `n` can be pinned back). */
+  versions: number;
 }
 
 /** One private skill or agent of the person (undo goes back one release). */
@@ -175,7 +177,7 @@ function proposalRow(p: WorkRuleProposal, names: Map<string, string>): ProposalR
  */
 function ruleRow(r: WorkRule): RuleRow {
   return {
-    id: r.id, text: r.text, n: r.n, version: r.versions > 1 ? `wersja ${r.n} z ${r.versions}` : '',
+    id: r.id, text: r.text, n: r.n, versions: r.versions, version: r.versions > 1 ? `wersja ${r.n} z ${r.versions}` : '',
     ...(r.skill ? { skill: r.skill.handle ?? r.skill.id } : {}),
   };
 }
@@ -407,16 +409,17 @@ export async function deleteRule(deps: DecisionDeps, id: number): Promise<Action
 
 /**
  * Takes a rule back to its previous version (button "Cofnij", like
- * `/cognifly:naucz-cofnij regula <id>`).
+ * `/cognifly:naucz-cofnij regula <id>`), or pins version `n` (button
+ * "Przywróć wersję", like `/cognifly:naucz-cofnij regula <id> <n>`).
  *
- * Call: `await undoRuleVersion(deps, 7)`.
+ * Call: `await undoRuleVersion(deps, 7, n?)`.
  * Output: `{ok, text}`; the first version cannot go back.
  * Throws: `RefusalError` without a CDC client; `LoginRequiredError`.
  */
-export async function undoRuleVersion(deps: DecisionDeps, id: number): Promise<ActionResult> {
+export async function undoRuleVersion(deps: DecisionDeps, id: number, n?: number): Promise<ActionResult> {
   const client = await deps.cdc();
   try {
-    const r = await undoRule(client, id);
+    const r = await undoRule(client, id, n);
     if (r.stan !== 'OK' || !r.regula) return { ok: false, text: r.komunikat ?? 'Nie udało się.' };
     return { ok: true, text: `Reguła ${id} wróciła do wersji ${r.regula.n}.` };
   } catch (e) {
@@ -449,6 +452,7 @@ export type LearningAction =
   | { kind: 'decide'; decision: Decision; proposal: ProposalRow }
   | { kind: 'deleteRule'; rule: RuleRow; firm: boolean }
   | { kind: 'undoRule'; rule: RuleRow; firm: boolean }
+  | { kind: 'redoRule'; rule: RuleRow; firm: boolean }
   | { kind: 'undoItem'; item: ItemRow };
 
 /** What the confirmation window says. */
@@ -488,6 +492,12 @@ export function confirmation(a: LearningAction): Confirmation {
         title: `Cofnąć regułę ${a.rule.id}?`,
         lines: [`„${a.rule.text}”`, `Wróci jej poprzednia wersja (${a.rule.n - 1}); obecna zostaje w CDC.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
         button: 'Cofnij',
+      };
+    case 'redoRule':
+      return {
+        title: `Przywrócić wersję ${a.rule.n + 1} reguły ${a.rule.id}?`,
+        lines: [`„${a.rule.text}”`, `Wróci jej nowsza wersja (${a.rule.n + 1}); obecna (${a.rule.n}) zostaje w CDC.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
+        button: 'Przywróć',
       };
     case 'undoItem':
       return {
