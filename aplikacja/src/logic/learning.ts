@@ -63,8 +63,15 @@ export interface RuleRow {
   versions: number;
 }
 
-/** One private skill or agent of the person (undo goes back one release). */
-export interface ItemRow { kind: 'skill' | 'agent'; handle: string; /** Pinned release, `null` when CDC did not say. */ n: number | null }
+/** One private skill or agent of the person (undo goes back one release, redo forward one). */
+export interface ItemRow {
+  kind: 'skill' | 'agent';
+  handle: string;
+  /** Pinned release, `null` when CDC did not say. */
+  n: number | null;
+  /** Highest release, `null` when its releases could not be read. */
+  latest: number | null;
+}
 
 /** Everything the "Nauka z poprawek" screen shows. */
 export interface LearningView {
@@ -94,10 +101,12 @@ export interface LearningView {
  * Call: `await readLearning(() => controller.cdcClient())`.
  * Expects: the company's CDC client source; it throws a `RefusalError`
  * when the company's tasks are not in CDC.
- * Output: the view. The two reads run side by side, each repeated once
+ * Output: the view. The reads run side by side, each repeated once
  * when CDC does not answer (it may be waking up); what was read is
  * shown and `note` says why the rest is missing (both reasons when
- * they differ).
+ * they differ). The releases of each private item are read after the
+ * items, side by side; an item whose releases could not be read only
+ * loses its "Przywróć wydanie" button (`latest: null`).
  * Throws: anything that is not a CDC failure or a refusal (e.g. the
  * `LoginRequiredError` of an ended session, which the window shows as
  * an error; the next poll logs out).
@@ -113,7 +122,7 @@ export async function readLearning(cdc: () => Promise<CdcClient>, admin = false)
   const [rules, proposals, items] = await Promise.allSettled([
     readWithRetry(() => client.meWorkRules()),
     readWithRetry(() => client.workRuleProposals('nowa')),
-    readWithRetry(() => client.meItems()),
+    readWithRetry(() => client.meItems()).then(async (all) => ({ all, latest: await latestReleases(client, all) })),
   ]);
   for (const r of [rules, proposals, items]) {
     if (r.status === 'rejected' && !(r.reason instanceof CdcError)) throw r.reason;
@@ -125,21 +134,44 @@ export async function readLearning(cdc: () => Promise<CdcClient>, admin = false)
     rules.status === 'fulfilled' ? rules.value : null,
     proposals.status === 'fulfilled' ? proposals.value : null,
     notes.length ? [...new Set(notes)].join(' ') : null,
-    items.status === 'fulfilled' ? items.value : null,
+    items.status === 'fulfilled' ? items.value.all : null,
     admin,
+    items.status === 'fulfilled' ? items.value.latest : undefined,
   );
+}
+
+/**
+ * Highest release of each of the person's private items.
+ *
+ * Call: `await latestReleases(client, items)`.
+ * Expects: `GET /me/items`; only the items with scope `osoba` are read.
+ * Output: `kind:id` → highest release, `null` when its releases could
+ * not be read (or there are none). The reads run side by side.
+ * Throws: `LoginRequiredError` (an ended session is not a failed read).
+ */
+async function latestReleases(client: CdcClient, items: CdcMeItem[]): Promise<Map<string, number | null>> {
+  const own = items.filter((i) => i.scope === 'osoba');
+  const read = await Promise.allSettled(own.map((i) => client.itemReleases(i.kind, i.id)));
+  return new Map(own.map((i, k) => {
+    const r = read[k]!;
+    if (r.status === 'rejected' && r.reason instanceof LoginRequiredError) throw r.reason;
+    const top = r.status === 'fulfilled' && r.value.length > 0 ? Math.max(...r.value.map((x) => x.n)) : null;
+    return [`${i.kind}:${i.id}`, top];
+  }));
 }
 
 /**
  * Shapes CDC's answers for the window.
  *
- * Call: `learningView(rules, proposals, note)`.
+ * Call: `learningView(rules, proposals, note, items?, admin?, latest?)`.
  * Expects: `GET /me/work-rules` and the proposals, either `null` when
- * not read.
- * Output: the view; only proposals with status `nowa` are listed.
+ * not read; `latest`: `kind:id` → highest release of a private item.
+ * Output: the view; only proposals with status `nowa` are listed; an
+ * item missing from `latest` has `latest: null`.
  */
 export function learningView(
   rules: MeWorkRules | null, proposals: WorkRuleProposal[] | null, note: string | null, items: CdcMeItem[] | null = null, admin = false,
+  latest: Map<string, number | null> = new Map(),
 ): LearningView {
   const own = items === null ? null : items.filter((i) => i.scope === 'osoba');
   const names = new Map((own ?? []).map((i) => [`${i.kind}:${i.id}`, i.handle]));
@@ -150,7 +182,7 @@ export function learningView(
     mineCount: rules === null ? '' : counter(rules.osoba.length, rules.limits.workRulesPerPerson),
     firmCount: rules === null ? '' : counter(rules.firma.length, rules.limits.firmWorkRules),
     charLimit: rules?.limits.workRuleChars ?? null,
-    items: own === null ? null : own.map((i) => ({ kind: i.kind, handle: i.handle, n: i.n ?? null })).sort((a, b) => a.handle.localeCompare(b.handle)),
+    items: own === null ? null : own.map((i) => ({ kind: i.kind, handle: i.handle, n: i.n ?? null, latest: latest.get(`${i.kind}:${i.id}`) ?? null })).sort((a, b) => a.handle.localeCompare(b.handle)),
     admin,
     note,
   };
@@ -475,36 +507,41 @@ function sourcePorts(deps: DecisionDeps, folder: string, kind: 'skill' | 'agent'
 }
 
 /**
- * Sentence about the source after an undo.
+ * Sentence about the source after an undo (or a redo, `redo`).
  *
- * Call: `sourceText(r.zrodlo)`.
+ * Call: `sourceText(r.zrodlo, redo)`.
  */
-function sourceText(z: SourceResult | undefined): string {
+function sourceText(z: SourceResult | undefined, redo: boolean): string {
   if (!z) return '';
-  if (z.stan === 'PRZYWROCONE') return `Pobrano je na dysk i przywrócono źródło (${z.sciezka}), więc następne wydanie nie wróci do cofniętej zmiany.`;
+  if (z.stan === 'PRZYWROCONE') {
+    return redo
+      ? `Pobrano je na dysk i przywrócono źródło (${z.sciezka}) do tego wydania.`
+      : `Pobrano je na dysk i przywrócono źródło (${z.sciezka}), więc następne wydanie nie wróci do cofniętej zmiany.`;
+  }
   if (z.stan === 'ZGODNE') return `Pobrano je na dysk; źródło (${z.sciezka}) już mu odpowiada.`;
   return z.komunikat ?? `Źródło (${z.sciezka}) zostało bez zmian.`;
 }
 
 /**
  * Takes a private skill or agent back to its previous release (button
- * "Cofnij", like `/cognifly:naucz-cofnij skill <name>`), downloads it and
- * brings its source in Heartwood back to it.
+ * "Cofnij", like `/cognifly:naucz-cofnij skill <name>`), or pins release
+ * `n` (button "Przywróć wydanie", like `/cognifly:naucz-cofnij skill
+ * <name> <n>`), downloads it and brings its source in Heartwood to it.
  *
- * Call: `await undoItemRelease(deps, 'skill', 'pisma')`.
+ * Call: `await undoItemRelease(deps, 'skill', 'pisma', n?)`.
  * Output: `{ok, text}`. Like the CLI (`@cognifly/wspolne/zrodlo`): the
  * source is overwritten only when it held exactly the release installed
  * before; else it stays and the text says why and what to do.
  * Throws: `RefusalError` without a CDC client; `LoginRequiredError`.
  */
-export async function undoItemRelease(deps: DecisionDeps, kind: 'skill' | 'agent', handle: string): Promise<ActionResult> {
+export async function undoItemRelease(deps: DecisionDeps, kind: 'skill' | 'agent', handle: string, n?: number): Promise<ActionResult> {
   const client = await deps.cdc();
   const folder = await deps.folder();
   // the command downloads and restores together; a download elsewhere first would make the source look edited
   const retry = (n: number): string => `Powtórz w Claude: /cognifly:naucz-cofnij ${kind} ${handle} ${n} (nie pobieraj go wcześniej na ekranie Skille i agenci: komenda sama je pobierze i przywróci źródło).`;
   let r: Outcome & { zrodlo?: SourceResult };
   try {
-    r = await pinWithSource(sourcePorts(deps, folder, kind, handle), { kind, handle, retry }, () => undoItem(client, kind, handle));
+    r = await pinWithSource(sourcePorts(deps, folder, kind, handle), { kind, handle, retry }, () => undoItem(client, kind, handle, n));
   } catch (e) {
     return { ok: false, text: failText(e) };
   }
@@ -512,7 +549,7 @@ export async function undoItemRelease(deps: DecisionDeps, kind: 'skill' | 'agent
   const done = `${kind === 'agent' ? 'Agent' : 'Skill'} ${handle} wrócił do wydania ${String(r.n)}.`;
   if (!folder) return { ok: false, text: `${done} ${FOLDER_DOWN} Źródło (${places(kind, handle).source}) zostało bez zmian; gdy folder zadziała, ${retry(Number(r.n)).replace(/^P/, 'p')}` };
   // the undo is in CDC either way; a source left as it was is shown as a problem: the next release would bring the change back
-  return { ok: r.zrodlo?.stan !== 'NIE_PRZYWROCONO', text: `${done} ${sourceText(r.zrodlo)}`.trim() };
+  return { ok: r.zrodlo?.stan !== 'NIE_PRZYWROCONO', text: `${done} ${sourceText(r.zrodlo, n !== undefined)}`.trim() };
 }
 
 /** A change the person asks for on the screen, before it is confirmed. */
@@ -521,7 +558,23 @@ export type LearningAction =
   | { kind: 'deleteRule'; rule: RuleRow; firm: boolean }
   | { kind: 'undoRule'; rule: RuleRow; firm: boolean }
   | { kind: 'redoRule'; rule: RuleRow; firm: boolean }
-  | { kind: 'undoItem'; item: ItemRow };
+  | { kind: 'undoItem'; item: ItemRow }
+  | { kind: 'redoItem'; item: ItemRow; n: number };
+
+/**
+ * Buttons of a private skill or agent.
+ *
+ * Call: `itemButtons(item)`.
+ * Output: `[label, action]` pairs: "Cofnij" from release 2 up (or when
+ * CDC gave no release), "Przywróć wydanie n+1" when a newer release
+ * than the pinned one is known.
+ */
+export function itemButtons(i: ItemRow): [string, LearningAction][] {
+  const list: [string, LearningAction][] = [];
+  if (i.n === null || i.n > 1) list.push(['Cofnij', { kind: 'undoItem', item: i }]);
+  if (i.n !== null && i.latest !== null && i.n < i.latest) list.push([`Przywróć wydanie ${i.n + 1}`, { kind: 'redoItem', item: i, n: i.n + 1 }]);
+  return list;
+}
 
 /** What the confirmation window says. */
 export interface Confirmation { title: string; lines: string[]; button: string }
@@ -575,6 +628,15 @@ export function confirmation(a: LearningAction): Confirmation {
           `Źródło w Heartwood (${places(a.item.kind, a.item.handle).source}) wróci do tego wydania, jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.`,
         ],
         button: 'Cofnij',
+      };
+    case 'redoItem':
+      return {
+        title: `Przywrócić wydanie ${a.n} ${what(a.item.kind)} ${a.item.handle}?`,
+        lines: [
+          `CDC przypnie nowsze wydanie (${a.n})${a.item.n !== null ? ` zamiast obecnego (${a.item.n})` : ''}, a aplikacja pobierze je na dysk. Obecne zostaje w CDC.`,
+          `Źródło w Heartwood (${places(a.item.kind, a.item.handle).source}) wróci do tego wydania na tych samych zasadach co przy „Cofnij”: jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.`,
+        ],
+        button: 'Przywróć',
       };
   }
 }

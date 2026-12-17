@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CdcError, type CdcClient, type MeWorkRules, type WorkRuleProposal } from '@cognifly/wspolne/cdc';
 import {
-  confirmation, decide, deleteRule, learningError, learningView, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps,
+  confirmation, decide, deleteRule, itemButtons, learningError, learningView, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps, type ItemRow,
 } from '../src/logic/learning.js';
 import { LoginRequiredError, RefusalError } from '../src/logic/errors.js';
 
@@ -243,7 +243,7 @@ describe('decisions (buttons)', () => {
     expect(back.lines.slice(1)).toEqual(['Wróci jej nowsza wersja (2); obecna (1) zostaje w CDC.', 'To zasada firmy: zmiana dotyczy wszystkich.']);
     expect(back.button).toBe('Przywróć');
     expect(confirmation({ kind: 'deleteRule', rule: v.firm![0]!, firm: true }).lines).toContain('To zasada firmy: zniknie u wszystkich.');
-    expect(confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'ksiegowa', n: 3 } }).title).toBe('Cofnąć agenta ksiegowa?');
+    expect(confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'ksiegowa', n: 3, latest: 3 } }).title).toBe('Cofnąć agenta ksiegowa?');
     const agent = learningView(null, [{ ...SAID, skill: { kind: 'agent', id: 'agt_1' } }], null).proposals![0]!;
     expect(confirmation({ kind: 'decide', decision: 'przyjmij', proposal: agent }).lines[1]).toMatch(/^Aplikacja wyda nową wersję Twojego agenta agt_1 /);
   });
@@ -256,9 +256,69 @@ describe('private items on the screen', () => {
       { kind: 'agent' as const, id: 'agt_1', handle: 'ksiegowa', scope: 'firma' as const, source: 'heartwood' as const, n: 5 },
     ];
     const v = learningView(RULES, [{ ...SAID, skill: { kind: 'skill', id: 'skl_1' } }], null, items, true);
-    expect(v.items).toEqual([{ kind: 'skill', handle: 'pisma', n: 2 }]);
+    expect(v.items).toEqual([{ kind: 'skill', handle: 'pisma', n: 2, latest: null }]);
     expect(v.proposals![0]!.skill).toBe('pisma');
     expect(v.admin).toBe(true);
+    expect(learningView(null, null, null, items, false, new Map([['skill:skl_1', 4]])).items).toEqual([{ kind: 'skill', handle: 'pisma', n: 2, latest: 4 }]);
+  });
+
+  it('reads the releases of each own item side by side; a failed one only hides its newer release', async () => {
+    const items = [
+      { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 1 },
+      { kind: 'agent' as const, id: 'agt_1', handle: 'asystent', scope: 'osoba' as const, source: 'heartwood' as const, n: 2 },
+      { kind: 'skill' as const, id: 'skl_9', handle: 'nowy', scope: 'osoba' as const, source: 'heartwood' as const },
+      { kind: 'skill' as const, id: 'skl_2', handle: 'firmowy', scope: 'firma' as const, source: 'heartwood' as const, n: 1 },
+    ];
+    let open = 0;
+    let most = 0;
+    const releases = vi.fn(async (_kind: string, id: string) => {
+      open += 1;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 5));
+      open -= 1;
+      if (id === 'agt_1') throw new CdcError(500, { code: 'BLAD' });
+      return id === 'skl_9' ? [] : [{ n: 1, pinned: true }, { n: 3, pinned: false }, { n: 2, pinned: false }];
+    });
+    const c = { ...client(async () => RULES, async () => []), meItems: async () => items, itemReleases: releases } as unknown as CdcClient;
+    const v = await readLearning(async () => c);
+    expect(v.items).toEqual([
+      { kind: 'agent', handle: 'asystent', n: 2, latest: null },
+      { kind: 'skill', handle: 'nowy', n: null, latest: null },
+      { kind: 'skill', handle: 'pisma', n: 1, latest: 3 },
+    ]);
+    expect(v.note).toBeNull();
+    expect(v.mine).toHaveLength(1);
+    expect(releases.mock.calls.map((x) => x[1]).sort()).toEqual(['agt_1', 'skl_1', 'skl_9']);
+    expect(most).toBe(3);
+  });
+
+  it('an ended session while reading the releases is passed on', async () => {
+    const items = [{ kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 1 }];
+    const c = { ...client(async () => RULES, async () => []), meItems: async () => items, itemReleases: () => Promise.reject(new LoginRequiredError()) } as unknown as CdcClient;
+    await expect(readLearning(async () => c)).rejects.toBeInstanceOf(LoginRequiredError);
+  });
+
+  it('"Przywróć wydanie n+1" shows only when a newer release than the pinned one is known', () => {
+    const row = (n: number | null, latest: number | null): ItemRow => ({ kind: 'skill', handle: 'pisma', n, latest });
+    const labels = (i: ItemRow): string[] => itemButtons(i).map(([label]) => label);
+    expect(labels(row(1, 3))).toEqual(['Przywróć wydanie 2']);
+    expect(labels(row(2, 3))).toEqual(['Cofnij', 'Przywróć wydanie 3']);
+    expect(labels(row(3, 3))).toEqual(['Cofnij']);
+    expect(labels(row(2, null))).toEqual(['Cofnij']);
+    expect(labels(row(null, 3))).toEqual(['Cofnij']);
+    expect(labels(row(1, 1))).toEqual([]);
+    expect(itemButtons(row(2, 3))[1]![1]).toEqual({ kind: 'redoItem', item: row(2, 3), n: 3 });
+  });
+
+  it('the confirmation of "Przywróć wydanie" says what CDC, the app and the source do', () => {
+    const c = confirmation({ kind: 'redoItem', item: { kind: 'skill', handle: 'pisma', n: 1, latest: 3 }, n: 2 });
+    expect(c.title).toBe('Przywrócić wydanie 2 skilla pisma?');
+    expect(c.lines).toEqual([
+      'CDC przypnie nowsze wydanie (2) zamiast obecnego (1), a aplikacja pobierze je na dysk. Obecne zostaje w CDC.',
+      'Źródło w Heartwood (Prywatne/skille/pisma) wróci do tego wydania na tych samych zasadach co przy „Cofnij”: jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.',
+    ]);
+    expect(c.button).toBe('Przywróć');
+    expect(confirmation({ kind: 'redoItem', item: { kind: 'agent', handle: 'asystent', n: 2, latest: 3 }, n: 3 }).title).toBe('Przywrócić wydanie 3 agenta asystent?');
   });
 });
 
@@ -272,13 +332,14 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
   const list = (installed: number): string => JSON.stringify({ firms: [{ org: 'pilot', items: [{ kind: 'skill', name: 'moj-notatki-dnia', source: 'prywatny', installed, released: 2 }] }] });
 
   /** Deps around a company folder in memory: CDC pins, the client downloads, the source is read and written. */
-  function folder(source: string, installed: string, opts: { download?: string; folder?: string } = {}) {
-    const disk = { source: { 'SKILL.md': bytes(source) } as Record<string, number[]>, installed: { 'SKILL.md': bytes(installed) } as Record<string, number[]>, n: 2 };
+  function folder(source: string, installed: string, opts: { download?: string; folder?: string; pinned?: number } = {}) {
+    const pinned = opts.pinned ?? 2;
+    const disk = { source: { 'SKILL.md': bytes(source) } as Record<string, number[]>, installed: { 'SKILL.md': bytes(installed) } as Record<string, number[]>, n: pinned, next: pinned };
     const calls = { list: 0, update: [] as string[], writes: [] as unknown[][], pins: [] as unknown[][], log: [] as string[] };
     const c = {
-      meItems: async () => [{ kind: 'skill', id: 'skl_1', handle: 'notatki-dnia', scope: 'osoba', source: 'heartwood', n: 2 }],
-      itemReleases: async () => [{ n: 2, pinned: true }, { n: 1, pinned: false }],
-      pinItemRelease: async (...a: unknown[]) => { calls.pins.push(a); },
+      meItems: async () => [{ kind: 'skill', id: 'skl_1', handle: 'notatki-dnia', scope: 'osoba', source: 'heartwood', n: pinned }],
+      itemReleases: async () => [{ n: 2, pinned: pinned === 2 }, { n: 1, pinned: pinned === 1 }],
+      pinItemRelease: async (...a: unknown[]) => { calls.pins.push(a); disk.next = a[2] as number; },
     } as unknown as CdcClient;
     const deps: DecisionDeps = {
       cdc: async () => c,
@@ -289,7 +350,7 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
         calls.update.push(name);
         if (opts.download === undefined) return { code: 1, stdout: '' };
         disk.installed = { 'SKILL.md': bytes(opts.download) };
-        disk.n = 1;
+        disk.n = disk.next;
         return { code: 0, stdout: '' };
       },
       list: async () => { calls.list++; return { code: 0, stdout: list(disk.n) }; },
@@ -309,6 +370,24 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
     expect(calls.pins).toEqual([['skill', 'skl_1', 1]]);
     expect(calls.update).toEqual(['']);
     expect(calls.writes.map((w) => [...w.slice(0, 3), w[4]])).toEqual([['/Users/m/Heartwood/pilot', 'skill', 'notatki-dnia', []]]);
+  });
+
+  it('"Przywróć wydanie 2" after the undo pins 2, downloads it and writes release 2 back to the source', async () => {
+    const { deps, disk, calls } = folder(R1, inst(R1), { download: inst(R2), pinned: 1 });
+    expect(await undoItemRelease(deps, 'skill', 'notatki-dnia', 2)).toEqual({
+      ok: true, text: 'Skill notatki-dnia wrócił do wydania 2. Pobrano je na dysk i przywrócono źródło (Prywatne/skille/notatki-dnia) do tego wydania.',
+    });
+    expect(text(disk.source['SKILL.md'])).toBe(R2);
+    expect(calls.pins).toEqual([['skill', 'skl_1', 2]]);
+  });
+
+  it('a redo that could not be downloaded names the release to repeat with', async () => {
+    const { deps, calls } = folder(R1, inst(R1), { pinned: 1 });
+    expect((await undoItemRelease(deps, 'skill', 'notatki-dnia', 2)).text).toBe(
+      'Skill notatki-dnia wrócił do wydania 2. Wydanie 2 jest przypięte, ale nie udało się go pobrać na ten komputer, więc źródło (Prywatne/skille/notatki-dnia) zostało bez zmian. Powtórz w Claude: /cognifly:naucz-cofnij skill notatki-dnia 2 (nie pobieraj go wcześniej na ekranie Skille i agenci: komenda sama je pobierze i przywróci źródło).',
+    );
+    expect(calls.pins).toEqual([['skill', 'skl_1', 2]]);
+    expect((await undoItemRelease(deps, 'skill', 'notatki-dnia', 5)).text).toBe('Nie ma wydania 5 (są: 1, 2).');
   });
 
   it('removes only the files it read that release 1 does not have', async () => {
@@ -353,7 +432,7 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
   });
 
   it('the confirmation names the source', () => {
-    const c = confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'asystent', n: 3 } });
+    const c = confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'asystent', n: 3, latest: 3 } });
     expect(c.lines).toEqual([
       'CDC przypnie wydanie sprzed obecnego (3), a aplikacja pobierze je na dysk.',
       'Źródło w Heartwood (Prywatne/agenci/asystent.md) wróci do tego wydania, jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.',

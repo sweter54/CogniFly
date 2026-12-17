@@ -2299,6 +2299,41 @@ describe('skills and agents', () => {
       expect(out.text).toContain('Wydanie 1 jest przypięte, ale nie udało się go pobrać');
     });
 
+    it('"Przywróć wydanie" pins the newer release n; a bad n is refused', async () => {
+      const { c, state } = await running();
+      state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'skill', id: 'skl_1', handle: 'pisma', scope: 'osoba', source: 'heartwood', n: 1 }] }];
+      state.cdcAnswer['/skills/skl_1/releases'] = [200, [{ n: 1, pinned: true }, { n: 2, pinned: false }]];
+      state.cdcAnswer['/pin'] = [200, {}];
+      const out = await c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'pisma', n: 2 }) as ActionResult;
+      expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', body: { n: 2 } });
+      expect(out.text).toMatch(/^Skill pisma wrócił do wydania 2\. .*\/cognifly:naucz-cofnij skill pisma 2 /);
+      const before = state.cdcCalls.length;
+      for (const n of [0, -1, 1.5, '2', null]) {
+        await expect(c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'pisma', n })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      }
+      expect(state.cdcCalls.length).toBe(before);
+    });
+
+    it('reads the releases of each private item; one that fails only loses its latest release', async () => {
+      const { c, state } = await running();
+      state.cdcAnswer['/me/work-rules'] = [200, RULES];
+      state.cdcAnswer['/work-rule-proposals'] = [200, []];
+      state.cdcAnswer['/me/items'] = [200, { items: [
+        { kind: 'skill', id: 'skl_1', handle: 'pisma', scope: 'osoba', source: 'heartwood', n: 1 },
+        { kind: 'skill', id: 'skl_2', handle: 'umowy', scope: 'osoba', source: 'heartwood', n: 2 },
+        { kind: 'skill', id: 'skl_3', handle: 'firmowy', scope: 'firma', source: 'heartwood', n: 1 },
+      ] }];
+      state.cdcAnswer['/skills/skl_1/releases'] = [200, [{ n: 1, pinned: true }, { n: 3, pinned: false }, { n: 2, pinned: false }]];
+      state.cdcAnswer['/skills/skl_2/releases'] = [500, { code: 'BLAD' }];
+      const before = state.cdcCalls.length;
+      const view = await c.handlers()['learning.list']!({}) as LearningView;
+      expect(view.items).toEqual([{ kind: 'skill', handle: 'pisma', n: 1, latest: 3 }, { kind: 'skill', handle: 'umowy', n: 2, latest: null }]);
+      expect(view.note).toBeNull();
+      expect(view.firm).toMatchObject([{ id: 1 }]);
+      // the company's item is not read
+      expect(state.cdcCalls.slice(before).filter((x) => x.path.endsWith('/releases')).map((x) => x.path).sort()).toEqual(['/skills/skl_1/releases', '/skills/skl_2/releases']);
+    });
+
     it('"Przejrzyj w Claude" opens a new session in the company folder with /cognifly:naucz', async () => {
       const { c, ports, hw } = await running();
       await c.handlers()['learning.review']!({});
