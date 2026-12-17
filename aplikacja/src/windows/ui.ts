@@ -129,6 +129,20 @@ const STATUS_MS = 5000;
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
+ * Marks a sidebar item as the open one, for the eye and for screen readers.
+ *
+ * Call: `markCurrent(item, item.dataset.go === screen)`.
+ * Expects: a `.nav-item`.
+ * Output: none; `data-active` drives the look, `aria-current="page"` is set
+ * on the open item and removed from the others.
+ */
+export function markCurrent(item: HTMLElement, current: boolean): void {
+  item.dataset.active = String(current);
+  if (current) item.setAttribute('aria-current', 'page');
+  else item.removeAttribute('aria-current');
+}
+
+/**
  * Shows a status line.
  *
  * Call: `setStatus(text, 'error')`; empty text clears it.

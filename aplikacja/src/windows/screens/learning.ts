@@ -27,7 +27,8 @@ type Ask = (action: LearningAction) => void;
 function actions(list: [string, () => void][]): HTMLElement {
   const row = el('div', '', 'learn-actions');
   list.forEach(([label, run], i) => {
-    const b = button(label, i === 0 ? undefined : 'secondary');
+    const danger = label === 'Usuń';
+    const b = button(label, danger ? 'secondary danger' : i === 0 ? undefined : 'secondary');
     b.addEventListener('click', run);
     row.append(b);
   });
@@ -176,6 +177,7 @@ export function mountLearning(call: Call): LearningScreen {
     byId('learn-title').textContent = c.title;
     byId('learn-lines').replaceChildren(...c.lines.map((line) => el('p', line)));
     byId('learn-confirm').textContent = c.button;
+    byId('learn-confirm').classList.toggle('danger', action.kind === 'deleteRule');
     dlg.showModal();
   };
 

@@ -11,7 +11,7 @@ import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, 
 import { filesViewModel, syncSummary } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
-import { button, byId, copyText, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, flasher, markCurrent, messageFor, setStatus, type Call } from '../ui.js';
 import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
 
@@ -274,7 +274,7 @@ export function mountInbox(call: Call): InboxScreen {
   function renderSidebar(counts: Record<SectionId, number>, unread: number): void {
     for (const b of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
       const id = b.dataset.section as SectionId;
-      b.dataset.active = String(id === section);
+      markCurrent(b, id === section);
       b.dataset.attention = counts[id] + unread > 0 && id === 'nowe' ? 'true' : counts[id] > 0 && id === 'alarmy' ? 'alarm' : 'false';
       const total = id === 'nowe' ? counts[id] + unread : counts[id]; // one number: unread notifications and free tasks
       (b.querySelector('.count') as HTMLElement).textContent = total > 0 ? String(total) : '';
