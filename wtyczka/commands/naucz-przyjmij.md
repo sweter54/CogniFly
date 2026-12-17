@@ -25,7 +25,7 @@ Osoba wpisała `/cognifly:naucz-przyjmij $ARGUMENTS`: przyjmuje propozycje o num
    - `OK`: przyjęta; przy regule jej numer i tekst, przy skillu numer wydania (`wydanie`). Po przyjęciu skilla pokaż osobie, co zmieniłeś w źródle, i uruchom `heartwood skille aktualizuj`.
    - `WYDANO_BEZ_PRZYJECIA`: pokaż `komunikat` dosłownie (wydanie jest zrobione, przyjęcie trzeba powtórzyć tą samą komendą).
    - `NIE_WYDANO`, `ZRODLO_BEZ_ZMIAN` i inne: pokaż `komunikat` i `linie`; propozycja czeka dalej.
-4. **Notatki pamięci sprząta samo CLI**, tylko po decyzji potwierdzonej przez CDC: przy wyniku `OK` pole `pamiec` mówi, którą notatkę usunęło (`plik`, `usunieto`, `linia` w `MEMORY.md`); powiedz to osobie jednym zdaniem. Przy `pamiec.blad` powiedz, że decyzja jest zapisana w CDC, a notatki nie udało się usunąć. Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci, także gdy wcześniej w rozmowie była o tym mowa.
+4. **Notatki pamięci sprząta samo CLI**, tylko po decyzji potwierdzonej przez CDC: przy wyniku `OK` pole `pamiec` mówi, którą notatkę usunęło (`plik`, `usunieto`, `linia` w `MEMORY.md`); powiedz to osobie jednym zdaniem. Przy `pamiec.zostaje` notatka zostaje, bo z tej samej notatki czekają jeszcze propozycje o tych numerach; zniknie po decyzji o ostatniej z nich. Przy `pamiec.blad` powiedz, że decyzja jest zapisana w CDC, a notatki nie udało się usunąć. Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci, także gdy wcześniej w rozmowie była o tym mowa.
 
 Gdy `stan` całego polecenia to `HEARTWOOD_NIEDOSTEPNY`, `BLAD_SIECI` albo `CDC_NIEDOSTEPNE`, nic nie zmieniono: pokaż `komunikat` i poproś osobę, żeby wpisała komendę jeszcze raz (jedna wpisana komenda pozwala na jedno wywołanie).
 

@@ -292,6 +292,8 @@ export type WorkRuleProposalStatus = 'nowa' | 'przyjeta' | 'odrzucona';
 export interface WorkRuleProposal {
   /** The `N` of `/cognifly:naucz-przyjmij N`. */
   id: number;
+  /** Its author (an admin also sees `firma` proposals of others). */
+  sub?: string;
   level: 'osoba' | 'skill' | 'firma';
   skill?: WorkRuleSkill;
   replacesRuleId?: number;
@@ -864,6 +866,7 @@ function toProposal(v: Record<string, unknown>): WorkRuleProposal | null {
     ? { file: sourceNote.file, text: sourceNote.text } : undefined;
   return {
     id, level, text, source, status, createdAt,
+    ...(typeof v.sub === 'string' && v.sub !== '' ? { sub: v.sub } : {}),
     ...(skill ? { skill } : {}),
     ...(replacesRuleId !== undefined ? { replacesRuleId } : {}),
     ...(typeof quote === 'string' && quote !== '' ? { quote } : {}),

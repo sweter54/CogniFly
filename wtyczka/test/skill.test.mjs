@@ -199,6 +199,7 @@ describe('komendy nauki z poprawek', () => {
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
       const cmd = read('commands', `${name}.md`);
       expect(cmd, name).toMatch(/Notatki pamięci sprząta samo CLI/);
+      expect(cmd, name).toMatch(/Przy `pamiec.zostaje` notatka zostaje[^\n]*zniknie po decyzji o ostatniej/);
       expect(cmd, name).toContain('`pamiec`');
       expect(cmd, name).toMatch(/Sam nie usuwaj ani nie zmieniaj plików w katalogu pamięci/);
       expect(cmd, name).not.toContain('propozycja.notatka.plik');
@@ -207,6 +208,7 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
     expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
     expect(sum).toMatch(/nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę/);
+    expect(sum).toMatch(/gdy z jednej notatki powstaje kilka pozycji, powiedz to przy nich/);
     expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
   });
 

@@ -605,6 +605,7 @@ function toProposal(v) {
     source,
     status,
     createdAt,
+    ...typeof v.sub === "string" && v.sub !== "" ? { sub: v.sub } : {},
     ...skill ? { skill } : {},
     ...replacesRuleId !== void 0 ? { replacesRuleId } : {},
     ...typeof quote === "string" && quote !== "" ? { quote } : {},

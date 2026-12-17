@@ -136,6 +136,15 @@ describe('decisions (buttons)', () => {
     expect(refused.calls.forget).toEqual([]);
   });
 
+  it('a note shared with a proposal that still waits stays after the decision', async () => {
+    const other = { ...MEMORY, id: 11 };
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [MEMORY, other], rejectWorkRuleProposal: async () => ({ ...MEMORY, status: 'odrzucona' as const }) });
+    expect(await decide(deps, 'odrzuc', 9)).toEqual({
+      ok: true, text: 'Propozycja 9 odrzucona. Notatka feedback_faktury.md zostaje w pamięci Claude: z tej samej notatki czeka jeszcze propozycja 11.',
+    });
+    expect(calls.forget).toEqual([]);
+  });
+
   it('rejecting cleans the note too; without the company folder it says the note stayed', async () => {
     const { deps, calls } = decisionDeps({ workRuleProposals: async () => [MEMORY], rejectWorkRuleProposal: async () => ({ ...MEMORY, status: 'odrzucona' as const }) }, '');
     expect(await decide(deps, 'odrzuc', 9)).toEqual({ ok: true, text: 'Propozycja 9 odrzucona. Folder firmy nie działa: notatki feedback_faktury.md nie usunięto z pamięci Claude.' });

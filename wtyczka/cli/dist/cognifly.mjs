@@ -719,6 +719,7 @@ function toProposal(v) {
     source,
     status,
     createdAt,
+    ...typeof v.sub === "string" && v.sub !== "" ? { sub: v.sub } : {},
     ...skill ? { skill } : {},
     ...replacesRuleId !== void 0 ? { replacesRuleId } : {},
     ...typeof quote === "string" && quote !== "" ? { quote } : {},
@@ -1339,8 +1340,12 @@ function codeOf(e) {
 }
 async function decideProposal(deps, sub, id, byId) {
   const r = await decideOnly(deps, sub, id, byId);
+  const p = byId.get(id);
+  if (r.stan === "OK" && p) byId.set(id, { ...p, status: sub === "przyjmij" ? "przyjeta" : "odrzucona" });
   const file = r.stan === "OK" ? r.propozycja?.notatka?.file : void 0;
   if (file === void 0) return r;
+  const zostaje = [...byId.values()].filter((q) => q.id !== id && q.status === "nowa" && q.sourceNote?.file === file && (!p?.sub || !q.sub || q.sub === p.sub)).map((q) => q.id).sort((a, b) => a - b);
+  if (zostaje.length) return { ...r, pamiec: { plik: file, zostaje } };
   try {
     const out = await deps.forget(file);
     return { ...r, pamiec: { plik: file, usunieto: out.file, linia: out.line } };
