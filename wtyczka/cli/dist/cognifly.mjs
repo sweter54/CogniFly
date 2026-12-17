@@ -1241,6 +1241,153 @@ async function clearSnapshots(deps) {
   return { stan: "OK", usunieto };
 }
 
+// ../wspolne/src/nauka.ts
+var TEXTS2 = {
+  LIMIT: (d) => `Osi\u0105gni\u0119to limit firmy (${String(d.rodzaj)}: ${String(d.limit)}).`,
+  ROZSTRZYGNIETA: (d) => `Propozycja jest ju\u017C ${d.status === "odrzucona" ? "odrzucona" : "przyj\u0119ta"}.`,
+  REGULA_USUNIETA: () => "Regu\u0142a, kt\xF3r\u0105 propozycja zast\u0119puje, zosta\u0142a w mi\u0119dzyczasie usuni\u0119ta; propozycja czeka dalej.",
+  TYLKO_ADMIN: () => "To mo\u017Ce zrobi\u0107 tylko admin firmy.",
+  TYLKO_OSOBA: () => "Nauka dzia\u0142a tylko z kontem osoby, nie urz\u0105dzenia.",
+  NIE_ZNALEZIONO: () => "Nie ma takiej propozycji albo regu\u0142y (albo nie jest Twoja).",
+  BRAK_PLANU: () => "Firma nie ma planu w Platformie: nauka jest niedost\u0119pna.",
+  PLATFORMA_NIEDOSTEPNA: () => "CDC nie mo\u017Ce teraz sprawdzi\u0107 limit\xF3w w Platformie; spr\xF3buj za chwil\u0119.",
+  ZLE_POLE: (d) => `CDC odrzuci\u0142o pole ${String(d.pole)}.`
+};
+var NO_EARLIER = "Nie ma wcze\u015Bniejszej wersji.";
+function learningRefusal(e) {
+  if (!(e instanceof CdcError) || e.status === 0 || e.status === 401) return null;
+  const d = e.dane ?? {};
+  const str2 = (v) => typeof v === "string" ? v : void 0;
+  let out;
+  if (e.code === "PLAN_LIMIT") out = { stan: "LIMIT", rodzaj: str2(d.kind) ?? "", limit: d.limit };
+  else if (e.code === "NOT_IN_PLAN") out = { stan: "BRAK_PLANU" };
+  else if (e.code === "SOURCE_UNAVAILABLE") out = { stan: "PLATFORMA_NIEDOSTEPNA" };
+  else if (e.status === 409 && d.reason === "DECIDED") out = { stan: "ROZSTRZYGNIETA", status: str2(d.status) ?? "" };
+  else if (e.status === 409 && d.reason === "RULE_DELETED") out = { stan: "REGULA_USUNIETA" };
+  else if (e.status === 403 && d.reason === "ADMIN_ONLY") out = { stan: "TYLKO_ADMIN" };
+  else if (e.status === 403 && d.reason === "PERSON_ONLY") out = { stan: "TYLKO_OSOBA" };
+  else if (e.status === 404) out = { stan: "NIE_ZNALEZIONO" };
+  else if (e.status === 400 && str2(d.field)) out = { stan: "ZLE_POLE", pole: d.field };
+  else return { stan: "BLAD", kod: `HTTP_${e.status}`, ...str2(e.code) ? { cdc: e.code } : {} };
+  return { ...out, komunikat: TEXTS2[out.stan](out) };
+}
+function proposalView(p) {
+  return {
+    id: p.id,
+    poziom: p.level,
+    tekst: p.text,
+    stan: p.status,
+    ...p.skill ? { skill: p.skill } : {},
+    ...p.replacesRuleId ? { zastepuje: p.replacesRuleId } : {},
+    ...p.sourceNote ? { notatka: p.sourceNote } : {},
+    ...p.releaseN ? { wydanie: p.releaseN } : {}
+  };
+}
+function parseRelease(code, stdout, stderr) {
+  if (code === 0) {
+    let j;
+    try {
+      j = JSON.parse(stdout.trim().split("\n").pop() ?? "");
+    } catch {
+      j = void 0;
+    }
+    const id = typeof j?.id === "string" ? j.id : null;
+    if (j && typeof j.n === "number" && typeof j.unchanged === "boolean") return { ok: true, n: j.n, id, unchanged: j.unchanged };
+    if (j && j.unchanged === true) return { ok: true, n: null, id, unchanged: true };
+  }
+  const linie = (stderr || stdout).split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 20);
+  return { ok: false, linie: linie.length ? linie : ["heartwood skille wydaj nie odpowiedzia\u0142."] };
+}
+function refuse(deps, e) {
+  return learningRefusal(e) ?? deps.refusal(e);
+}
+async function acceptSkill(deps, p) {
+  const { client } = deps;
+  const items = await client.meItems();
+  const item = items.find((x) => x.kind === p.skill.kind && x.id === p.skill.id && x.scope === "osoba");
+  if (!item) return { id: p.id, stan: "BRAK_SKILLA", komunikat: "Nie ma Twojego prywatnego skilla tej propozycji w CDC." };
+  const r = await deps.release({ handle: item.handle, kind: item.kind, note: p.text });
+  if (!r.ok) return { id: p.id, stan: "NIE_WYDANO", linie: r.linie, komunikat: "Nie wydano skilla; propozycja czeka dalej." };
+  if (r.id && r.id !== p.skill.id) return { id: p.id, stan: "BLAD", kod: "INNY_SKILL" };
+  if (r.unchanged) {
+    const rel = typeof r.n === "number" ? (await client.itemReleases(item.kind, item.id)).find((x) => x.n === r.n) : void 0;
+    if (rel?.note?.trim() !== p.text.trim()) {
+      return { id: p.id, stan: "ZRODLO_BEZ_ZMIAN", komunikat: "\u0179r\xF3d\u0142o nie zmieni\u0142o si\u0119; popraw skill i powt\xF3rz." };
+    }
+  }
+  try {
+    const { proposal } = await client.acceptWorkRuleProposal(p.id, r.n ?? void 0);
+    return { id: p.id, stan: "OK", propozycja: proposalView(proposal), wydanie: r.n, uchwyt: item.handle };
+  } catch (e) {
+    const why = refuse(deps, e);
+    if (why.stan === "ROZSTRZYGNIETA" && why.status === "przyjeta") return { id: p.id, stan: "OK", propozycja: proposalView(p), wydanie: r.n, uchwyt: item.handle };
+    return {
+      id: p.id,
+      stan: "WYDANO_BEZ_PRZYJECIA",
+      wydanie: r.n,
+      przyczyna: why,
+      komunikat: `Wydano wersj\u0119 ${String(r.n)}, przyj\u0119cie w CDC nie powiod\u0142o si\u0119, powt\xF3rz /cognifly:naucz-przyjmij ${p.id}.`
+    };
+  }
+}
+function codeOf(e) {
+  const c = typeof e === "string" ? e : e instanceof Error ? e.message : "";
+  return /^[A-Z_]{1,40}$/.test(c) ? c : "NIE_USUNIETO";
+}
+async function decideProposal(deps, sub, id, byId) {
+  const r = await decideOnly(deps, sub, id, byId);
+  const file = r.stan === "OK" ? r.propozycja?.notatka?.file : void 0;
+  if (file === void 0) return r;
+  try {
+    const out = await deps.forget(file);
+    return { ...r, pamiec: { plik: file, usunieto: out.file, linia: out.line } };
+  } catch (e) {
+    return { ...r, pamiec: { plik: file, blad: codeOf(e) } };
+  }
+}
+async function decideOnly(deps, sub, id, byId) {
+  const { client } = deps;
+  const p = byId.get(id);
+  if (!p) return { id, ...refuse(deps, new CdcError(404)) };
+  const want = sub === "przyjmij" ? "przyjeta" : "odrzucona";
+  if (p.status === want) return { id, stan: "OK", propozycja: proposalView(p), juz: true };
+  if (p.status !== "nowa") return { id, ...refuse(deps, new CdcError(409, { dane: { reason: "DECIDED", status: p.status } })) };
+  if (sub === "przyjmij" && p.level === "skill" && p.skill) return acceptSkill(deps, { ...p, skill: p.skill });
+  try {
+    if (sub === "odrzuc") return { id, stan: "OK", propozycja: proposalView(await client.rejectWorkRuleProposal(id)) };
+    const { proposal, rule } = await client.acceptWorkRuleProposal(id);
+    return { id, stan: "OK", propozycja: proposalView(proposal), ...rule ? { regula: rule } : {} };
+  } catch (e) {
+    const why = refuse(deps, e);
+    if (why.stan === "ROZSTRZYGNIETA" && why.status === want) return { id, stan: "OK", propozycja: proposalView(p), juz: true };
+    return { id, ...why };
+  }
+}
+async function undoItem(client, kind, handle, n) {
+  const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === "osoba");
+  if (!item) return { stan: "NIE_ZNALEZIONO", komunikat: `Nie ma Twojego prywatnego ${kind === "agent" ? "agenta" : "skilla"} \u201E${handle}\u201D.` };
+  const releases = await client.itemReleases(kind, item.id);
+  const pinned = releases.find((r) => r.pinned)?.n ?? item.n ?? 0;
+  if (n !== void 0) {
+    if (!releases.some((r) => r.n === n)) {
+      return { stan: "NIE_MA_WYDANIA", komunikat: `Nie ma wydania ${n} (s\u0105: ${releases.map((r) => r.n).sort((a, b) => a - b).join(", ")}).` };
+    }
+    await client.pinItemRelease(kind, item.id, n);
+    return { stan: "OK", uchwyt: handle, n, poprzednio: pinned };
+  }
+  const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
+  if (!older) return { stan: "NIE_MA_WCZESNIEJSZEJ", komunikat: NO_EARLIER };
+  await client.pinItemRelease(kind, item.id, older.n);
+  return { stan: "OK", uchwyt: handle, n: older.n, poprzednio: pinned };
+}
+async function undoRule(client, id) {
+  const me = await client.meWorkRules();
+  const rule = [...me.firma, ...me.osoba].find((r) => r.id === id);
+  if (!rule) return { stan: "NIE_ZNALEZIONO", komunikat: TEXTS2.NIE_ZNALEZIONO({}) };
+  if (rule.n <= 1) return { stan: "NIE_MA_WCZESNIEJSZEJ", komunikat: NO_EARLIER };
+  return { stan: "OK", regula: await client.pinWorkRule(id, rule.n - 1) };
+}
+
 // cli/lib/heartwood.mjs
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -1288,20 +1435,7 @@ async function companyFolder(cwd, env, timeoutMs) {
 async function release(files, { handle, kind, note }, env) {
   const args = ["skille", "wydaj", handle, ...kind === "agent" ? ["--agent"] : [], "--notatka", note, "--json"];
   const r = await run(args, { cwd: files, env, timeoutMs: 6e4 });
-  if (r.code === 0) {
-    let j;
-    try {
-      j = JSON.parse(r.out.trim().split("\n").pop());
-    } catch {
-      j = void 0;
-    }
-    if (j && typeof j.n === "number" && typeof j.unchanged === "boolean") {
-      return { ok: true, n: j.n, id: typeof j.id === "string" ? j.id : null, unchanged: j.unchanged };
-    }
-    if (j && j.unchanged === true) return { ok: true, n: null, id: typeof j.id === "string" ? j.id : null, unchanged: true };
-  }
-  const linie = (r.err || r.out).split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 20);
-  return { ok: false, linie: linie.length ? linie : ["heartwood skille wydaj nie odpowiedzia\u0142."] };
+  return parseRelease(r.code, r.out, r.err);
 }
 
 // cli/lib/nauka.mjs
@@ -1485,37 +1619,12 @@ function naukaArgs(poz, opcje) {
   }
   throw bad("U\u017Cycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (tak\u017Ce agent <nazwa> [wydanie]).");
 }
-var TEXTS2 = {
-  LIMIT: (d) => `Osi\u0105gni\u0119to limit firmy (${d.rodzaj}: ${d.limit}).`,
-  ROZSTRZYGNIETA: (d) => `Propozycja jest ju\u017C ${d.status === "odrzucona" ? "odrzucona" : "przyj\u0119ta"}.`,
-  REGULA_USUNIETA: () => "Regu\u0142a, kt\xF3r\u0105 propozycja zast\u0119puje, zosta\u0142a w mi\u0119dzyczasie usuni\u0119ta; propozycja czeka dalej.",
-  TYLKO_ADMIN: () => "To mo\u017Ce zrobi\u0107 tylko admin firmy.",
-  TYLKO_OSOBA: () => "Nauka dzia\u0142a tylko z kontem osoby, nie urz\u0105dzenia.",
-  NIE_ZNALEZIONO: () => "Nie ma takiej propozycji albo regu\u0142y (albo nie jest Twoja).",
-  BRAK_PLANU: () => "Firma nie ma planu w Platformie: nauka jest niedost\u0119pna.",
-  PLATFORMA_NIEDOSTEPNA: () => "CDC nie mo\u017Ce teraz sprawdzi\u0107 limit\xF3w w Platformie; spr\xF3buj za chwil\u0119.",
-  ZLE_POLE: (d) => `CDC odrzuci\u0142o pole ${d.pole}.`
-};
 function refusal(e) {
   if (e instanceof Stan) return { stan: e.stan, ...e.dane };
-  if (!(e instanceof CdcError) || e.status === 0 || e.status === 401) {
-    const s = asStan(e);
-    return { stan: s.stan, ...s.dane };
-  }
-  const d = e.dane ?? {};
-  const str2 = (v) => typeof v === "string" ? v : void 0;
-  let out;
-  if (e.code === "PLAN_LIMIT") out = { stan: "LIMIT", rodzaj: str2(d.kind) ?? "", limit: d.limit };
-  else if (e.code === "NOT_IN_PLAN") out = { stan: "BRAK_PLANU" };
-  else if (e.code === "SOURCE_UNAVAILABLE") out = { stan: "PLATFORMA_NIEDOSTEPNA" };
-  else if (e.status === 409 && d.reason === "DECIDED") out = { stan: "ROZSTRZYGNIETA", status: str2(d.status) ?? "" };
-  else if (e.status === 409 && d.reason === "RULE_DELETED") out = { stan: "REGULA_USUNIETA" };
-  else if (e.status === 403 && d.reason === "ADMIN_ONLY") out = { stan: "TYLKO_ADMIN" };
-  else if (e.status === 403 && d.reason === "PERSON_ONLY") out = { stan: "TYLKO_OSOBA" };
-  else if (e.status === 404) out = { stan: "NIE_ZNALEZIONO" };
-  else if (e.status === 400 && str2(d.field)) out = { stan: "ZLE_POLE", pole: d.field };
-  else return { stan: "BLAD", kod: `HTTP_${e.status}`, ...str2(e.code) ? { cdc: e.code } : {} };
-  return { ...out, komunikat: TEXTS2[out.stan](out) };
+  const known = learningRefusal(e);
+  if (known) return known;
+  const s = asStan(e);
+  return { stan: s.stan, ...s.dane };
 }
 function proposalsFrom(text, env) {
   if (typeof text !== "string" || text.length > MAX_STDIN2) throw bad("Lista propozycji na stdin jest za d\u0142uga.");
@@ -1552,83 +1661,14 @@ function proposalsFrom(text, env) {
     return body;
   });
 }
-function view(p) {
-  return {
-    id: p.id,
-    poziom: p.level,
-    tekst: p.text,
-    stan: p.status,
-    ...p.skill ? { skill: p.skill } : {},
-    ...p.replacesRuleId ? { zastepuje: p.replacesRuleId } : {},
-    ...p.sourceNote ? { notatka: p.sourceNote } : {},
-    ...p.releaseN ? { wydanie: p.releaseN } : {}
+function forgetIn(files) {
+  return async (file) => {
+    const r = forgetNote(join7(files, ".claude", "memory"), file);
+    if (r.blad) throw r.blad;
+    return { file: r.usunieto, line: r.linia };
   };
 }
-function withMemoryCleaned(w, files) {
-  const file = w?.stan === "OK" ? w.propozycja?.notatka?.file : void 0;
-  return file === void 0 ? w : { ...w, pamiec: forgetNote(join7(files, ".claude", "memory"), file) };
-}
 var overall = (results) => results.every((r) => r.stan === "OK") ? "OK" : "NIE_WSZYSTKO";
-async function acceptSkill(client, p, files, env) {
-  const items = await client.meItems();
-  const item = items.find((x) => x.kind === p.skill.kind && x.id === p.skill.id && x.scope === "osoba");
-  if (!item) return { id: p.id, stan: "BRAK_SKILLA", komunikat: "Nie ma Twojego prywatnego skilla tej propozycji w CDC." };
-  const r = await release(files, { handle: item.handle, kind: item.kind, note: p.text }, env);
-  if (!r.ok) return { id: p.id, stan: "NIE_WYDANO", linie: r.linie, komunikat: "Nie wydano skilla; propozycja czeka dalej." };
-  if (r.id && r.id !== p.skill.id) return { id: p.id, stan: "BLAD", kod: "INNY_SKILL" };
-  if (r.unchanged) {
-    const rel = typeof r.n === "number" ? (await client.itemReleases(item.kind, item.id)).find((x) => x.n === r.n) : void 0;
-    if (rel?.note?.trim() !== p.text.trim()) {
-      return { id: p.id, stan: "ZRODLO_BEZ_ZMIAN", komunikat: "\u0179r\xF3d\u0142o nie zmieni\u0142o si\u0119; popraw skill i powt\xF3rz." };
-    }
-  }
-  try {
-    const { proposal } = await client.acceptWorkRuleProposal(p.id, r.n);
-    return { id: p.id, stan: "OK", propozycja: view(proposal), wydanie: r.n, uchwyt: item.handle };
-  } catch (e) {
-    const why = refusal(e);
-    if (why.stan === "ROZSTRZYGNIETA" && why.status === "przyjeta") return { id: p.id, stan: "OK", propozycja: view(p), wydanie: r.n, uchwyt: item.handle };
-    return {
-      id: p.id,
-      stan: "WYDANO_BEZ_PRZYJECIA",
-      wydanie: r.n,
-      przyczyna: why,
-      komunikat: `Wydano wersj\u0119 ${r.n}, przyj\u0119cie w CDC nie powiod\u0142o si\u0119, powt\xF3rz /cognifly:naucz-przyjmij ${p.id}.`
-    };
-  }
-}
-async function decide(client, sub, id, byId, files, env) {
-  const p = byId.get(id);
-  if (!p) return { id, ...refusal(new CdcError(404)) };
-  const want = sub === "przyjmij" ? "przyjeta" : "odrzucona";
-  if (p.status === want) return { id, stan: "OK", propozycja: view(p), juz: true };
-  if (p.status !== "nowa") return { id, ...refusal(new CdcError(409, { dane: { reason: "DECIDED", status: p.status } })) };
-  if (sub === "przyjmij" && p.level === "skill" && p.skill) return acceptSkill(client, p, files, env);
-  try {
-    if (sub === "odrzuc") return { id, stan: "OK", propozycja: view(await client.rejectWorkRuleProposal(id)) };
-    const { proposal, rule } = await client.acceptWorkRuleProposal(id);
-    return { id, stan: "OK", propozycja: view(proposal), ...rule ? { regula: rule } : {} };
-  } catch (e) {
-    const why = refusal(e);
-    if (why.stan === "ROZSTRZYGNIETA" && why.status === want) return { id, stan: "OK", propozycja: view(p), juz: true };
-    return { id, ...why };
-  }
-}
-async function undoItem(client, kind, handle, n) {
-  const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === "osoba");
-  if (!item) return { stan: "NIE_ZNALEZIONO", komunikat: `Nie ma Twojego prywatnego ${kind === "agent" ? "agenta" : "skilla"} \u201E${handle}\u201D.` };
-  const releases = await client.itemReleases(kind, item.id);
-  const pinned = releases.find((r) => r.pinned)?.n ?? item.n;
-  if (n !== void 0) {
-    if (!releases.some((r) => r.n === n)) return { stan: "NIE_MA_WYDANIA", komunikat: `Nie ma wydania ${n} (s\u0105: ${releases.map((r) => r.n).sort((a, b) => a - b).join(", ")}).` };
-    await client.pinItemRelease(kind, item.id, n);
-    return { stan: "OK", uchwyt: handle, n, poprzednio: pinned };
-  }
-  const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
-  if (!older) return { stan: "NIE_MA_WCZESNIEJSZEJ", komunikat: "Nie ma wcze\u015Bniejszej wersji." };
-  await client.pinItemRelease(kind, item.id, older.n);
-  return { stan: "OK", uchwyt: handle, n: older.n, poprzednio: pinned };
-}
 async function nauka(deps, a, { folder, env, timeoutMs }) {
   const { client } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
   const firma = folder.org;
@@ -1644,13 +1684,13 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
       return { stan: "OK", firma, reguly: await call(() => client.meWorkRules()) };
     case "lista": {
       const [reguly, propozycje] = await call(() => Promise.all([client.meWorkRules(), client.workRuleProposals(a.status)]));
-      return { stan: "OK", firma, reguly, propozycje: propozycje.map(view) };
+      return { stan: "OK", firma, reguly, propozycje: propozycje.map(proposalView) };
     }
     case "zaproponuj": {
       const propozycje = [], odmowy = [];
       for (const [i, body] of a.bodies.entries()) {
         try {
-          propozycje.push(view(await client.proposeWorkRule(body)));
+          propozycje.push(proposalView(await client.proposeWorkRule(body)));
         } catch (e) {
           odmowy.push({ indeks: i + 1, ...refusal(e) });
         }
@@ -1661,15 +1701,16 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
     case "odrzuc": {
       const all = await call(() => client.workRuleProposals());
       const byId = new Map(all.map((p) => [p.id, p]));
+      const deps2 = { client, refusal, release: (target) => release(folder.files, target, env), forget: forgetIn(folder.files) };
       const wyniki = [];
       for (const id of a.ids) {
         try {
-          wyniki.push(await decide(client, a.sub, id, byId, folder.files, env));
+          wyniki.push(await decideProposal(deps2, a.sub, id, byId));
         } catch (e) {
           wyniki.push({ id, ...refusal(e) });
         }
       }
-      return { stan: overall(wyniki), firma, wyniki: wyniki.map((w) => withMemoryCleaned(w, folder.files)) };
+      return { stan: overall(wyniki), firma, wyniki };
     }
     case "usun":
       await call(() => client.deleteWorkRule(a.id));
@@ -1679,11 +1720,7 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
         const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
         return { firma, ...await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin }) };
       }
-      const me = await call(() => client.meWorkRules());
-      const rule = [...me.firma, ...me.osoba].find((r) => r.id === a.id);
-      if (!rule) return { stan: "NIE_ZNALEZIONO", firma, komunikat: TEXTS2.NIE_ZNALEZIONO() };
-      if (rule.n <= 1) return { stan: "NIE_MA_WCZESNIEJSZEJ", firma, komunikat: "Nie ma wcze\u015Bniejszej wersji." };
-      return { stan: "OK", firma, regula: await call(() => client.pinWorkRule(a.id, rule.n - 1)) };
+      return { firma, ...await call(() => undoRule(client, a.id)) };
     }
   }
 }

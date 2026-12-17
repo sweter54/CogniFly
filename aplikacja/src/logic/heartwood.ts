@@ -50,6 +50,16 @@ export interface HeartwoodPort {
    * (`NOT_FOUND`, `BAD_REQUEST`).
    */
   itemText(folder: string, kind: 'skill' | 'agent', name: string): Promise<unknown>;
+  /**
+   * Releases a private skill or agent (`skille wydaj <handle> --notatka=… --json`);
+   * rejects with a code (`BAD_REQUEST`, `NOT_INSTALLED`, `TIMEOUT`).
+   */
+  release(folder: string, handle: string, kind: 'skill' | 'agent', note: string): Promise<{ code: number; stdout: string; stderr: string }>;
+  /**
+   * Removes a note of Claude's memory in the company folder and its
+   * `MEMORY.md` line; rejects with a code (`NO_FOLDER`, `WRITE_FAILED`, …).
+   */
+  forgetMemory(folder: string, file: string): Promise<{ file: boolean; line: boolean }>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }

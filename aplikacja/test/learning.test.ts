@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CdcError, type CdcClient, type MeWorkRules, type WorkRuleProposal } from '@cognifly/wspolne/cdc';
-import { learningError, learningView, readLearning } from '../src/logic/learning.js';
+import {
+  confirmation, decide, deleteRule, learningError, learningView, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps,
+} from '../src/logic/learning.js';
 import { LoginRequiredError, RefusalError } from '../src/logic/errors.js';
 
 const RULES: MeWorkRules = {
@@ -20,7 +22,7 @@ const SAID: WorkRuleProposal = {
 
 /** A CDC client that answers only the two learning reads. */
 function client(rules: () => Promise<MeWorkRules>, proposals: () => Promise<WorkRuleProposal[]>): CdcClient {
-  return { meWorkRules: rules, workRuleProposals: proposals } as unknown as CdcClient;
+  return { meWorkRules: rules, workRuleProposals: proposals, meItems: async () => [] } as unknown as CdcClient;
 }
 
 const down = () => Promise.reject(new CdcError(0, { powod: 'CDC_NIEDOSTEPNE' }));
@@ -29,21 +31,21 @@ describe('learningView', () => {
   it('lists only new proposals by number, with the command and where each came from', () => {
     const v = learningView(RULES, [MEMORY, { ...MEMORY, id: 10, status: 'przyjeta' }, SAID], null);
     expect(v.proposals).toEqual([
-      { id: 8, text: SAID.text, level: 'skill', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', replaces: 7, skill: 'skl_1', date: expect.any(String), command: '/cognifly:naucz-przyjmij 8' },
+      { id: 8, text: SAID.text, level: 'skill', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', replaces: 7, skill: 'skl_1', skillKind: 'skill', date: expect.any(String), command: '/cognifly:naucz-przyjmij 8' },
       { id: 9, text: MEMORY.text, level: 'osoba', source: 'auto_memory', note: MEMORY.sourceNote, date: expect.any(String), command: '/cognifly:naucz-przyjmij 9' },
     ]);
   });
 
   it('shows the company rules and the person\'s own with the limit counters', () => {
     const v = learningView(RULES, [], null);
-    expect(v.firm).toEqual([{ id: 1, text: 'Kwoty zawsze z groszami.', version: '' }]);
-    expect(v.mine).toEqual([{ id: 7, text: RULES.osoba[0]!.text, skill: 'pisma', version: 'wersja 2 z 3' }]);
+    expect(v.firm).toEqual([{ id: 1, text: 'Kwoty zawsze z groszami.', version: '', n: 1 }]);
+    expect(v.mine).toEqual([{ id: 7, text: RULES.osoba[0]!.text, skill: 'pisma', version: 'wersja 2 z 3', n: 2 }]);
     expect([v.mineCount, v.firmCount, v.charLimit]).toEqual(['1 z 3', '1', 300]);
   });
 
   it('keeps unread parts apart from empty ones', () => {
     expect(learningView(null, null, 'CDC nie odpowiada')).toEqual({
-      proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, note: 'CDC nie odpowiada',
+      proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: 'CDC nie odpowiada',
     });
   });
 });
@@ -102,5 +104,139 @@ describe('learningError', () => {
     expect(learningError(new CdcError(403, { code: 'PLAN_LIMIT' }))).toContain('limit planu firmy.');
     expect(learningError(new CdcError(401))).toMatch(/^CDC nie przyjmuje logowania/);
     expect(learningError(new Error('x'))).toBe('Nie udało się odczytać nauki z poprawek. Spróbuj ponownie.');
+  });
+});
+
+describe('decisions (buttons)', () => {
+  /** Deps around a fake CDC client; records what reached Heartwood and the memory. */
+  function decisionDeps(c: Partial<CdcClient>, folder = '/Users/m/Heartwood/pilot') {
+    const calls = { release: [] as unknown[][], forget: [] as unknown[][], update: [] as string[] };
+    const deps: DecisionDeps = {
+      cdc: async () => c as CdcClient,
+      folder: async () => folder,
+      release: async (...a) => { calls.release.push(a); return { code: 0, stdout: '{"n":4,"id":"skl_1","unchanged":false}', stderr: '' }; },
+      forget: async (...a) => { calls.forget.push(a); return { file: true, line: true }; },
+      update: async (name) => { calls.update.push(name); return { code: 0, stdout: '' }; },
+    };
+    return { deps, calls };
+  }
+
+  it('accepting cleans the source note only after CDC confirmed', async () => {
+    const accepted = { proposal: { ...MEMORY, status: 'przyjeta' as const }, rule: { id: 3, scope: 'osoba' as const, n: 1, versions: 1, text: MEMORY.text } };
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [MEMORY], acceptWorkRuleProposal: async () => accepted });
+    expect(await decide(deps, 'przyjmij', 9)).toEqual({
+      ok: true, text: 'Propozycja 9 przyjęta. Reguła 3 obowiązuje od następnej sesji. Usunięto notatkę feedback_faktury.md z pamięci Claude.',
+    });
+    expect(calls.forget).toEqual([['/Users/m/Heartwood/pilot', 'feedback_faktury.md']]);
+    const refused = decisionDeps({ workRuleProposals: async () => [MEMORY], acceptWorkRuleProposal: () => Promise.reject(new CdcError(403, { code: 'PLAN_LIMIT', dane: { limit: 3, kind: 'workRulesPerPerson' } })) });
+    expect(await decide(refused.deps, 'przyjmij', 9)).toEqual({ ok: false, text: 'Osiągnięto limit firmy (workRulesPerPerson: 3).' });
+    expect(refused.calls.forget).toEqual([]);
+  });
+
+  it('rejecting cleans the note too; without the company folder it says the note stayed', async () => {
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [MEMORY], rejectWorkRuleProposal: async () => ({ ...MEMORY, status: 'odrzucona' as const }) }, '');
+    expect(await decide(deps, 'odrzuc', 9)).toEqual({ ok: true, text: 'Propozycja 9 odrzucona. Folder firmy nie działa: notatki feedback_faktury.md nie usunięto z pamięci Claude.' });
+    expect(calls.forget).toEqual([]);
+  });
+
+  it('accepting a skill releases it, accepts with the release and downloads it', async () => {
+    const item = { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 3 };
+    const skill: WorkRuleProposal = { ...MEMORY, id: 10, level: 'skill', skill: { kind: 'skill', id: 'skl_1' } };
+    const accept = vi.fn(async () => ({ proposal: { ...skill, status: 'przyjeta' as const, releaseN: 4 } }));
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [skill], meItems: async () => [item], acceptWorkRuleProposal: accept });
+    const out = await decide(deps, 'przyjmij', 10);
+    expect(out.ok).toBe(true);
+    expect(out.text).toContain('Wydano wersję 4 (pisma).');
+    expect(calls.release).toEqual([['/Users/m/Heartwood/pilot', 'pisma', 'skill', skill.text]]);
+    expect(accept).toHaveBeenCalledWith(10, 4);
+    expect(calls.update).toEqual(['']);
+  });
+
+  it('a skill is not released while the company folder does not run', async () => {
+    const item = { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 3 };
+    const skill: WorkRuleProposal = { ...MEMORY, id: 10, level: 'skill', skill: { kind: 'skill', id: 'skl_1' } };
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [skill], meItems: async () => [item] }, '');
+    expect((await decide(deps, 'przyjmij', 10)).text).toMatch(/^Nie wydano skilla; propozycja czeka dalej\. Folder plików firmy nie działa/);
+    expect(calls.release).toEqual([]);
+  });
+
+  it('CDC down while reading the proposals is a refusal with its text', async () => {
+    const { deps } = decisionDeps({ workRuleProposals: down });
+    await expect(decide(deps, 'przyjmij', 9)).rejects.toMatchObject({ code: 'LEARNING', text: expect.stringMatching(/^CDC nie odpowiada/) });
+  });
+
+  it('deletes and undoes rules and private skills like the commands', async () => {
+    const del = vi.fn(async () => undefined);
+    const me = { firma: [], osoba: [{ id: 7, scope: 'osoba' as const, n: 2, versions: 2, text: 't' }], limits: {} };
+    const pin = vi.fn(async (_id: number, n: number) => ({ ...me.osoba[0]!, n }));
+    const item = { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 2 };
+    const pinItem = vi.fn(async () => undefined);
+    const { deps, calls } = decisionDeps({
+      deleteWorkRule: del, meWorkRules: async () => me, pinWorkRule: pin,
+      meItems: async () => [item], itemReleases: async () => [{ n: 1, pinned: false }, { n: 2, pinned: true }], pinItemRelease: pinItem,
+    });
+    expect(await deleteRule(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 usunięta; nie będzie się już ładować.' });
+    expect(await undoRuleVersion(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 wróciła do wersji 1.' });
+    expect(await undoItemRelease(deps, 'skill', 'pisma')).toEqual({ ok: true, text: 'Skill pisma wrócił do wydania 1. Pobrano nową wersję skilla na dysk.' });
+    expect(pinItem).toHaveBeenCalledWith('skill', 'skl_1', 1);
+    expect(calls.update).toEqual(['']);
+    const admin = decisionDeps({ deleteWorkRule: () => Promise.reject(new CdcError(403, { code: 'FORBIDDEN', dane: { reason: 'ADMIN_ONLY' } })) });
+    expect(await deleteRule(admin.deps, 1)).toEqual({ ok: false, text: 'To może zrobić tylko admin firmy.' });
+  });
+
+  it('a skill release that did not lead to an accept leaves the memory alone', async () => {
+    const item = { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 3 };
+    const skill: WorkRuleProposal = { ...MEMORY, id: 10, level: 'skill', skill: { kind: 'skill', id: 'skl_1' } };
+    const limit = () => Promise.reject(new CdcError(403, { code: 'PLAN_LIMIT', dane: { limit: 1, kind: 'workRulesPerPerson' } }));
+    const after = decisionDeps({ workRuleProposals: async () => [skill], meItems: async () => [item], acceptWorkRuleProposal: limit });
+    expect((await decide(after.deps, 'przyjmij', 10)).text).toMatch(/^Wydano wersję 4 skilla, ale CDC nie przyjęło propozycji \(Osiągnięto limit/);
+    const same = decisionDeps({ workRuleProposals: async () => [skill], meItems: async () => [item], itemReleases: async () => [{ n: 4, note: 'inna', pinned: true }] });
+    same.deps.release = async () => ({ code: 0, stdout: '{"n":4,"id":"skl_1","unchanged":true}', stderr: '' });
+    expect((await decide(same.deps, 'przyjmij', 10)).text).toMatch(/^Źródło skilla nie zmieniło się/);
+    const refused = decisionDeps({ workRuleProposals: async () => [skill], meItems: async () => [item] });
+    refused.deps.release = async () => ({ code: 1, stdout: '', stderr: 'Masz niewysłane zmiany.' });
+    expect((await decide(refused.deps, 'przyjmij', 10)).text).toBe('Nie wydano skilla; propozycja czeka dalej. Masz niewysłane zmiany.');
+    expect([...after.calls.forget, ...same.calls.forget, ...refused.calls.forget, ...after.calls.update]).toEqual([]);
+  });
+
+  it('a proposal already decided the same way is fine and its note still leaves the memory', async () => {
+    const { deps, calls } = decisionDeps({ workRuleProposals: async () => [{ ...MEMORY, status: 'odrzucona' }] });
+    expect(await decide(deps, 'odrzuc', 9)).toEqual({ ok: true, text: 'Propozycja 9 była już odrzucona. Usunięto notatkę feedback_faktury.md z pamięci Claude.' });
+    expect(calls.forget).toHaveLength(1);
+  });
+
+  it('an ended session is passed on, not shown as a refusal', async () => {
+    const ended = () => Promise.reject(new LoginRequiredError());
+    const { deps } = decisionDeps({ workRuleProposals: async () => [MEMORY], acceptWorkRuleProposal: ended, deleteWorkRule: ended, meWorkRules: ended, meItems: ended });
+    await expect(decide(deps, 'przyjmij', 9)).rejects.toBeInstanceOf(LoginRequiredError);
+    await expect(deleteRule(deps, 7)).rejects.toBeInstanceOf(LoginRequiredError);
+    await expect(undoRuleVersion(deps, 7)).rejects.toBeInstanceOf(LoginRequiredError);
+    await expect(undoItemRelease(deps, 'skill', 'pisma')).rejects.toBeInstanceOf(LoginRequiredError);
+  });
+
+  it('the confirmation says what happens to which item', () => {
+    const v = learningView(RULES, [MEMORY], null);
+    const accept = confirmation({ kind: 'decide', decision: 'przyjmij', proposal: v.proposals![0]! });
+    expect(accept.title).toBe('Przyjąć propozycję 9?');
+    expect(accept.lines[0]).toBe(`„${MEMORY.text}”`);
+    expect(accept.lines.join(' ')).toContain('feedback_faktury.md');
+    expect(confirmation({ kind: 'undoRule', rule: v.mine![0]!, firm: false }).lines[1]).toBe('Wróci jej poprzednia wersja (1); obecna zostaje w CDC.');
+    expect(confirmation({ kind: 'deleteRule', rule: v.firm![0]!, firm: true }).lines).toContain('To zasada firmy: zniknie u wszystkich.');
+    expect(confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'ksiegowa', n: 3 } }).title).toBe('Cofnąć agenta ksiegowa?');
+    const agent = learningView(null, [{ ...SAID, skill: { kind: 'agent', id: 'agt_1' } }], null).proposals![0]!;
+    expect(confirmation({ kind: 'decide', decision: 'przyjmij', proposal: agent }).lines[1]).toMatch(/^Aplikacja wyda nową wersję Twojego agenta agt_1 /);
+  });
+});
+
+describe('private items on the screen', () => {
+  it('lists only the person\'s own items and names the skill of a proposal', () => {
+    const items = [
+      { kind: 'skill' as const, id: 'skl_1', handle: 'pisma', scope: 'osoba' as const, source: 'heartwood' as const, n: 2 },
+      { kind: 'agent' as const, id: 'agt_1', handle: 'ksiegowa', scope: 'firma' as const, source: 'heartwood' as const, n: 5 },
+    ];
+    const v = learningView(RULES, [{ ...SAID, skill: { kind: 'skill', id: 'skl_1' } }], null, items, true);
+    expect(v.items).toEqual([{ kind: 'skill', handle: 'pisma', n: 2 }]);
+    expect(v.proposals![0]!.skill).toBe('pisma');
+    expect(v.admin).toBe(true);
   });
 });

@@ -3,7 +3,7 @@
 // folder (Heartwood client); CDC masks, checks rights and limits; the CLI
 // only passes data on. A private skill's proposal is accepted as a new
 // release made by `heartwood skille wydaj --json` (N13 handled here).
-import { CdcError } from '@cognifly/wspolne/cdc';
+import { decideProposal, learningRefusal, proposalView as view, undoItem, undoRule } from '@cognifly/wspolne/nauka';
 import { Stan } from './sesja.mjs';
 import { asStan, openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN } from './threads.mjs';
@@ -67,48 +67,22 @@ export function naukaArgs(poz, opcje) {
   throw bad('Użycie: cofnij regula <numer> albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
 }
 
-/** Polish texts of CDC refusals of the learning routes. */
-const TEXTS = {
-  LIMIT: (d) => `Osiągnięto limit firmy (${d.rodzaj}: ${d.limit}).`,
-  ROZSTRZYGNIETA: (d) => `Propozycja jest już ${d.status === 'odrzucona' ? 'odrzucona' : 'przyjęta'}.`,
-  REGULA_USUNIETA: () => 'Reguła, którą propozycja zastępuje, została w międzyczasie usunięta; propozycja czeka dalej.',
-  TYLKO_ADMIN: () => 'To może zrobić tylko admin firmy.',
-  TYLKO_OSOBA: () => 'Nauka działa tylko z kontem osoby, nie urządzenia.',
-  NIE_ZNALEZIONO: () => 'Nie ma takiej propozycji albo reguły (albo nie jest Twoja).',
-  BRAK_PLANU: () => 'Firma nie ma planu w Platformie: nauka jest niedostępna.',
-  PLATFORMA_NIEDOSTEPNA: () => 'CDC nie może teraz sprawdzić limitów w Platformie; spróbuj za chwilę.',
-  ZLE_POLE: (d) => `CDC odrzuciło pole ${d.pole}.`,
-};
-
 /**
  * Turns a failure of one learning call into a refusal object.
  *
  * Call: `refusal(e)`.
  * Expects: any thrown value.
  * Output: `{stan, …fields, komunikat}`; the CDC body codes become
- * Polish states (`LIMIT`, `ROZSTRZYGNIETA`, `TYLKO_ADMIN`, …); network,
- * login and dictionary errors keep the CLI's usual states.
+ * Polish states (`LIMIT`, `ROZSTRZYGNIETA`, `TYLKO_ADMIN`, …, shared
+ * with the app in `@cognifly/wspolne/nauka`); network, login and
+ * dictionary errors keep the CLI's usual states.
  */
 export function refusal(e) {
   if (e instanceof Stan) return { stan: e.stan, ...e.dane };
-  if (!(e instanceof CdcError) || e.status === 0 || e.status === 401) {
-    const s = asStan(e);
-    return { stan: s.stan, ...s.dane };
-  }
-  const d = e.dane ?? {};
-  const str = (v) => (typeof v === 'string' ? v : undefined);
-  let out;
-  if (e.code === 'PLAN_LIMIT') out = { stan: 'LIMIT', rodzaj: str(d.kind) ?? '', limit: d.limit };
-  else if (e.code === 'NOT_IN_PLAN') out = { stan: 'BRAK_PLANU' };
-  else if (e.code === 'SOURCE_UNAVAILABLE') out = { stan: 'PLATFORMA_NIEDOSTEPNA' };
-  else if (e.status === 409 && d.reason === 'DECIDED') out = { stan: 'ROZSTRZYGNIETA', status: str(d.status) ?? '' };
-  else if (e.status === 409 && d.reason === 'RULE_DELETED') out = { stan: 'REGULA_USUNIETA' };
-  else if (e.status === 403 && d.reason === 'ADMIN_ONLY') out = { stan: 'TYLKO_ADMIN' };
-  else if (e.status === 403 && d.reason === 'PERSON_ONLY') out = { stan: 'TYLKO_OSOBA' };
-  else if (e.status === 404) out = { stan: 'NIE_ZNALEZIONO' };
-  else if (e.status === 400 && str(d.field)) out = { stan: 'ZLE_POLE', pole: d.field };
-  else return { stan: 'BLAD', kod: `HTTP_${e.status}`, ...(str(e.code) ? { cdc: e.code } : {}) };
-  return { ...out, komunikat: TEXTS[out.stan](out) };
+  const known = learningRefusal(e);
+  if (known) return known;
+  const s = asStan(e);
+  return { stan: s.stan, ...s.dane };
 }
 
 /**
@@ -155,126 +129,23 @@ export function proposalsFrom(text, env) {
 }
 
 /**
- * Short view of a proposal for the output (what the person sees and
- * what Claude needs to clean the memory directory).
+ * The `forget` port of `decideProposal` for the CLI: removes a note in
+ * `<folder.files>/.claude/memory` (see `forgetNote`). Claude does not
+ * remove notes itself.
  *
- * Call: `view(p)`.
+ * Call: `forgetIn(folder.files)`.
+ * Output: `async (file) => ({file, line})`; throws the short code.
  */
-function view(p) {
-  return {
-    id: p.id, poziom: p.level, tekst: p.text, stan: p.status,
-    ...(p.skill ? { skill: p.skill } : {}),
-    ...(p.replacesRuleId ? { zastepuje: p.replacesRuleId } : {}),
-    ...(p.sourceNote ? { notatka: p.sourceNote } : {}),
-    ...(p.releaseN ? { wydanie: p.releaseN } : {}),
+function forgetIn(files) {
+  return async (file) => {
+    const r = forgetNote(join(files, '.claude', 'memory'), file);
+    if (r.blad) throw r.blad;
+    return { file: r.usunieto, line: r.linia };
   };
-}
-
-/**
- * Removes the memory note of a decision CDC confirmed (`OK`, also when
- * it was already decided the same way). Claude does not remove notes
- * itself (design „Uczenie z poprawek”: a note leaves only through a
- * decision CDC confirmed).
- *
- * Call: `withMemoryCleaned(result, folder.files)`.
- * Output: the result with `pamiec` (see `forgetNote`) when it is `OK`
- * and the proposal has a note file; others unchanged.
- */
-function withMemoryCleaned(w, files) {
-  const file = w?.stan === 'OK' ? w.propozycja?.notatka?.file : undefined;
-  return file === undefined ? w : { ...w, pamiec: forgetNote(join(files, '.claude', 'memory'), file) };
 }
 
 /** Overall state of a call over several items. */
 const overall = (results) => (results.every((r) => r.stan === 'OK') ? 'OK' : 'NIE_WSZYSTKO');
-
-/**
- * Accepts one proposal of level `skill`: release first, then accept
- * with the release number (N13).
- *
- * Call: `await acceptSkill(client, p, files, env)`.
- * Expects: the CDC client, a `nowa` proposal with `skill`, the company
- * folder and the environment.
- * Output: one result `{id, stan, …}`. A failed accept after a new
- * release says so and asks to repeat the command; on the repeat
- * `unchanged` is taken only when the note of that release is this
- * proposal's text.
- */
-async function acceptSkill(client, p, files, env) {
-  const items = await client.meItems();
-  const item = items.find((x) => x.kind === p.skill.kind && x.id === p.skill.id && x.scope === 'osoba');
-  if (!item) return { id: p.id, stan: 'BRAK_SKILLA', komunikat: 'Nie ma Twojego prywatnego skilla tej propozycji w CDC.' };
-  const r = await release(files, { handle: item.handle, kind: item.kind, note: p.text }, env);
-  if (!r.ok) return { id: p.id, stan: 'NIE_WYDANO', linie: r.linie, komunikat: 'Nie wydano skilla; propozycja czeka dalej.' };
-  if (r.id && r.id !== p.skill.id) return { id: p.id, stan: 'BLAD', kod: 'INNY_SKILL' };
-  if (r.unchanged) {
-    const rel = typeof r.n === 'number' ? (await client.itemReleases(item.kind, item.id)).find((x) => x.n === r.n) : undefined;
-    if (rel?.note?.trim() !== p.text.trim()) {
-      return { id: p.id, stan: 'ZRODLO_BEZ_ZMIAN', komunikat: 'Źródło nie zmieniło się; popraw skill i powtórz.' };
-    }
-  }
-  try {
-    const { proposal } = await client.acceptWorkRuleProposal(p.id, r.n);
-    return { id: p.id, stan: 'OK', propozycja: view(proposal), wydanie: r.n, uchwyt: item.handle };
-  } catch (e) {
-    const why = refusal(e);
-    if (why.stan === 'ROZSTRZYGNIETA' && why.status === 'przyjeta') return { id: p.id, stan: 'OK', propozycja: view(p), wydanie: r.n, uchwyt: item.handle };
-    return {
-      id: p.id, stan: 'WYDANO_BEZ_PRZYJECIA', wydanie: r.n, przyczyna: why,
-      komunikat: `Wydano wersję ${r.n}, przyjęcie w CDC nie powiodło się, powtórz /cognifly:naucz-przyjmij ${p.id}.`,
-    };
-  }
-}
-
-/**
- * Accepts or rejects one proposal.
- *
- * Call: `await decide(client, 'przyjmij', id, byId, files, env)`.
- * Output: one result; `OK` carries the proposal with its note file
- * (the memory file to clean up), also when CDC says it was already
- * decided the same way.
- */
-async function decide(client, sub, id, byId, files, env) {
-  const p = byId.get(id);
-  if (!p) return { id, ...refusal(new CdcError(404)) };
-  const want = sub === 'przyjmij' ? 'przyjeta' : 'odrzucona';
-  if (p.status === want) return { id, stan: 'OK', propozycja: view(p), juz: true };
-  if (p.status !== 'nowa') return { id, ...refusal(new CdcError(409, { dane: { reason: 'DECIDED', status: p.status } })) };
-  if (sub === 'przyjmij' && p.level === 'skill' && p.skill) return acceptSkill(client, p, files, env);
-  try {
-    if (sub === 'odrzuc') return { id, stan: 'OK', propozycja: view(await client.rejectWorkRuleProposal(id)) };
-    const { proposal, rule } = await client.acceptWorkRuleProposal(id);
-    return { id, stan: 'OK', propozycja: view(proposal), ...(rule ? { regula: rule } : {}) };
-  } catch (e) {
-    const why = refusal(e);
-    if (why.stan === 'ROZSTRZYGNIETA' && why.status === want) return { id, stan: 'OK', propozycja: view(p), juz: true };
-    return { id, ...why };
-  }
-}
-
-/**
- * Pins the release before the pinned one of a private skill or agent,
- * or the release `n` when given (also a newer one: the way back).
- *
- * Call: `await undoItem(client, 'skill', 'sprawdz-fakture', n?)`.
- * Output: `{stan: 'OK', uchwyt, n, poprzednio}`, `NIE_ZNALEZIONO`,
- * `NIE_MA_WCZESNIEJSZEJ` or `NIE_MA_WYDANIA`.
- */
-async function undoItem(client, kind, handle, n) {
-  const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === 'osoba');
-  if (!item) return { stan: 'NIE_ZNALEZIONO', komunikat: `Nie ma Twojego prywatnego ${kind === 'agent' ? 'agenta' : 'skilla'} „${handle}”.` };
-  const releases = await client.itemReleases(kind, item.id);
-  const pinned = releases.find((r) => r.pinned)?.n ?? item.n;
-  if (n !== undefined) {
-    if (!releases.some((r) => r.n === n)) return { stan: 'NIE_MA_WYDANIA', komunikat: `Nie ma wydania ${n} (są: ${releases.map((r) => r.n).sort((a, b) => a - b).join(', ')}).` };
-    await client.pinItemRelease(kind, item.id, n);
-    return { stan: 'OK', uchwyt: handle, n, poprzednio: pinned };
-  }
-  const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
-  if (!older) return { stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: 'Nie ma wcześniejszej wersji.' };
-  await client.pinItemRelease(kind, item.id, older.n);
-  return { stan: 'OK', uchwyt: handle, n: older.n, poprzednio: pinned };
-}
 
 /**
  * Runs one `nauka` subcommand against the company's CDC.
@@ -308,11 +179,12 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
     case 'odrzuc': {
       const all = await call(() => client.workRuleProposals());
       const byId = new Map(all.map((p) => [p.id, p]));
+      const deps = { client, refusal, release: (target) => release(folder.files, target, env), forget: forgetIn(folder.files) };
       const wyniki = [];
       for (const id of a.ids) {
-        try { wyniki.push(await decide(client, a.sub, id, byId, folder.files, env)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
+        try { wyniki.push(await decideProposal(deps, a.sub, id, byId)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
       }
-      return { stan: overall(wyniki), firma, wyniki: wyniki.map((w) => withMemoryCleaned(w, folder.files)) };
+      return { stan: overall(wyniki), firma, wyniki };
     }
     case 'usun':
       await call(() => client.deleteWorkRule(a.id));
@@ -322,11 +194,7 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
         const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
         return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin })) };
       }
-      const me = await call(() => client.meWorkRules());
-      const rule = [...me.firma, ...me.osoba].find((r) => r.id === a.id);
-      if (!rule) return { stan: 'NIE_ZNALEZIONO', firma, komunikat: TEXTS.NIE_ZNALEZIONO() };
-      if (rule.n <= 1) return { stan: 'NIE_MA_WCZESNIEJSZEJ', firma, komunikat: 'Nie ma wcześniejszej wersji.' };
-      return { stan: 'OK', firma, regula: await call(() => client.pinWorkRule(a.id, rule.n - 1)) };
+      return { firma, ...(await call(() => undoRule(client, a.id))) };
     }
   }
 }
