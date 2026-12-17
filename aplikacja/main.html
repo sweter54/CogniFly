@@ -9,7 +9,10 @@
   <body>
     <header class="top">
       <strong class="brand">CogniFly</strong>
-      <button type="button" id="company-chip" class="chip" data-go="settings" title="Aktywna firma — kliknij, aby zmienić" hidden></button>
+      <span class="company-switch">
+        <button type="button" id="company-chip" class="chip" aria-haspopup="menu" aria-expanded="false" title="Aktywna firma — kliknij, aby zmienić" hidden></button>
+        <ul id="company-menu" class="company-menu" role="menu" hidden></ul>
+      </span>
       <span class="spacer"></span>
       <span id="who" class="muted"></span>
       <button type="button" id="logout" class="secondary" hidden>Wyloguj</button>
@@ -134,6 +137,7 @@
           <div id="detail-pane">
             <button type="button" id="detail-back" class="secondary">← Wstecz</button>
             <p id="detail-note" class="muted">Wybierz zadanie z listy.</p>
+            <div id="tiles" class="tiles" hidden></div>
             <button type="button" id="detail-goto" class="secondary" hidden></button>
             <ul id="detail" class="tasks"></ul>
           </div>
@@ -329,15 +333,16 @@
         </dl>
         <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <div id="company-list" class="company-list"></div>
-        <h2>Folder pracy</h2>
-        <p class="hint">Tu Claude pracuje, gdy firma nie ma jeszcze folderu plików.</p>
-        <div class="folder-row">
-          <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
-          <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
-        </div>
         <details id="sync-details" class="sync-details">
-          <summary id="sync-title">Wybrane przestrzenie</summary>
-          <p class="hint" id="sync-hint">Zaawansowane: które działy aktywnej firmy są kopiowane do jej folderu.</p>
+          <summary>Zaawansowane</summary>
+          <h3>Parametry Heartwooda</h3>
+          <form id="hw-settings" class="settings-form" novalidate>
+            <label>Pytaj o blokadę edytowanego pliku po (min, 1–60) <input name="edit-prompt-delay" type="number" min="1" max="60" inputmode="numeric" /></label>
+            <label>Zwolnij blokadę zamkniętego pliku po (min, 15–1440) <input name="lock-release-after" type="number" min="15" max="1440" inputmode="numeric" placeholder="bieżącej wartości demon nie podaje" /></label>
+            <div class="actions start"><button type="submit" class="secondary">Zapisz</button><button type="button" id="copy-status" class="secondary">Kopiuj stan (JSON)</button></div>
+          </form>
+          <h3 id="sync-title">Przestrzenie</h3>
+          <p class="hint" id="sync-hint">Które działy aktywnej firmy są kopiowane do jej folderu.</p>
           <p id="sync-note" class="muted" hidden></p>
           <ul id="sync-spaces" class="rows"></ul>
           <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
@@ -349,6 +354,12 @@
             <button type="submit">Dodaj</button>
           </div>
         </form>
+          <h3>Folder pracy</h3>
+          <p class="hint">Tu Claude pracuje, gdy firma nie ma jeszcze folderu plików.</p>
+          <div class="folder-row">
+            <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
+            <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
+          </div>
         </details>
       </section>
     </main>

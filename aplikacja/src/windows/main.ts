@@ -32,7 +32,7 @@ function renderHeader(view: InboxView): void {
   byId('logout').hidden = !view.loggedIn;
   byId('who').textContent = view.loggedIn ? (view.email ?? '') : '';
   const chip = byId('company-chip');
-  chip.textContent = view.company;
+  chip.textContent = `${view.company} ▾`;
   chip.hidden = !view.loggedIn || view.company === '';
   const banner = byId('blocked');
   banner.textContent = view.loggedIn ? (view.blocked ?? '') : '';
@@ -145,6 +145,7 @@ async function main(): Promise<void> {
    */
   function renderCompanies(rows: CompanyRow[]): void {
     lastRows = rows;
+    if (!byId('company-menu').hidden) fillCompanyMenu();
     renderCompanyList(byId('company-list'), rows, (firma) => void choose(firma), view.email, folders);
     renderCompanyList(byId('nolink-companies'), rows, (firma) => void choose(firma), view.email);
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
@@ -159,6 +160,45 @@ async function main(): Promise<void> {
    */
   function checkCompanies(force: boolean): void {
     call('company.status', { force }).catch((e) => setStatus(messageFor(e), 'error'));
+  }
+
+  /**
+   * Fills and shows or hides the company menu of the header.
+   * Call: `toggleCompanyMenu(open?)`. Expects: `lastRows` of the current view.
+   * Output: none; every company of the person is an item (a company that
+   * is not ready is disabled, its reason is the tooltip); the active one has a ✓.
+   */
+  function toggleCompanyMenu(open?: boolean): void {
+    const menu = byId('company-menu');
+    const show = open ?? menu.hidden;
+    menu.hidden = !show;
+    byId('company-chip').setAttribute('aria-expanded', String(show));
+    if (!show) return;
+    checkCompanies(false); // licences are checked on demand; the open menu is redrawn when they arrive
+    fillCompanyMenu();
+  }
+
+  /**
+   * Draws the items of the company menu from the last rows.
+   * Call: `fillCompanyMenu()` when the menu opens and when the rows change. Output: none.
+   */
+  function fillCompanyMenu(): void {
+    byId('company-menu').replaceChildren(...lastRows.map((r) => {
+      const li = document.createElement('li');
+      li.role = 'none';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.role = 'menuitem';
+      b.textContent = `${r.active ? '✓ ' : ''}${r.firma}`;
+      b.disabled = !r.ready && !r.active;
+      if (b.disabled) b.title = r.reason;
+      b.addEventListener('click', () => {
+        toggleCompanyMenu(false);
+        if (!r.active) void choose(r.firma);
+      });
+      li.append(b);
+      return li;
+    }));
   }
 
   /**
@@ -237,6 +277,11 @@ async function main(): Promise<void> {
     if (highlight && current === 'inbox') inbox.highlight(highlight);
     if (highlight && current === 'files') files.highlight(highlight);
   });
+  byId('company-chip').addEventListener('click', () => toggleCompanyMenu());
+  document.addEventListener('click', (e) => { // a click anywhere else closes the menu
+    if (!(e.target as HTMLElement).closest('.company-switch')) toggleCompanyMenu(false);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleCompanyMenu(false); });
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-go]'))) {
     el.addEventListener('click', () => go(el.dataset.go as Screen));
   }

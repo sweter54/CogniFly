@@ -62,8 +62,8 @@ describe('filesViewModel', () => {
   it('marks a space behind the server as not synced', () => {
     const m = filesViewModel(running());
     expect(m.spaces).toEqual([
-      { label: 'ws:w1', folder: 'wspolne', synced: false, unsent: 3 },
-      { label: 'prv:michal', folder: 'Prywatne', synced: true, unsent: 4 },
+      { label: 'ws:w1', folder: 'wspolne', synced: false, unsent: 3, seq: '5/7' },
+      { label: 'prv:michal', folder: 'Prywatne', synced: true, unsent: 4, seq: '2/—' },
     ]);
   });
 

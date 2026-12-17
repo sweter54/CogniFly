@@ -91,6 +91,7 @@ function fakeHeartwood() {
   };
   const port: HeartwoodPort = {
     info: vi.fn(async (company: string): Promise<HwInfo> => ({ state: hw.state, root: ROOT, company })),
+    setting: vi.fn(async () => ({ code: 0, stdout: '' })),
     call: vi.fn(async (folder: string, req: HwRequest) => {
       hw.callFolders.push(folder);
       hw.calls.push(req);
@@ -614,6 +615,20 @@ describe('Controller', () => {
     await expect(c.handlers()['task.submit']!({ id: id(1), acceptor: 'a b' })).rejects.toMatchObject({ code: 'ZLY_AKCEPTUJACY' });
   });
 
+  it('heartwood.setting passes a checked setting to the client and reads the files again; refuses the rest', async () => {
+    const { c, ports } = setup({ tasks: [] });
+    await c.start();
+    const h = c.handlers();
+    await h['heartwood.setting']!({ name: 'edit-prompt-delay', mins: 20 });
+    expect(ports.heartwood.setting).toHaveBeenCalledWith(ROOT, 'edit-prompt-delay', 20);
+    for (const p of [{ name: 'edit-prompt-delay', mins: 61 }, { name: 'lock-release-after', mins: 14 }, { name: 'x', mins: 20 }, { name: 'edit-prompt-delay', mins: 1.5 }, { name: 'edit-prompt-delay', mins: '5' }]) {
+      await expect(h['heartwood.setting']!(p)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    vi.mocked(ports.heartwood.setting).mockResolvedValueOnce({ code: 2, stdout: '' });
+    await expect(h['heartwood.setting']!({ name: 'lock-release-after', mins: 60 })).rejects.toMatchObject({ code: 'SETTING_FAILED' });
+    expect(ports.heartwood.setting).toHaveBeenCalledTimes(2);
+  });
+
   it('a_notification_of_a_finished_task_is_hidden_and_marked_read', async () => {
     const { c, state } = setup({ tasks: [task(1, 'zrobione'), task(2, 'w_trakcie')] });
     state.notes = [note(1, id(1)), note(2, id(2))];
@@ -940,7 +955,7 @@ describe('Controller', () => {
       const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       const v = await c.start();
       expect(ports.heartwood.info).toHaveBeenCalledWith('pilot');
-      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'forgetMemory', 'info', 'itemText', 'pickFiles', 'release', 'skills']);
+      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'forgetMemory', 'info', 'itemText', 'pickFiles', 'release', 'setting', 'skills']);
       expect(v.files.info).toEqual({ state: 'running', root: ROOT, company: 'pilot' });
       expect(hw.callFolders[0]).toBe(ROOT);
     });

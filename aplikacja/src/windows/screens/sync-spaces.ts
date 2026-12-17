@@ -81,7 +81,8 @@ function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
   const cell = fileCell(name);
   cell.title = space.folder; // the full path is the tooltip; the company folder is shown above
   const alias = spaceName(space.label); // the id adds something only when it differs from the folder's name
-  return fileRow(cell, [alias === name || space.label.startsWith('user:') ? spaceStatusText(space) : `${alias} · ${spaceStatusText(space)}`], [unsel]);
+  const state = space.seq ? `${spaceStatusText(space)} · seq ${space.seq}` : spaceStatusText(space);
+  return fileRow(cell, [alias === name || space.label.startsWith('user:') ? state : `${alias} · ${state}`], [unsel]);
 }
 
 /**
@@ -133,7 +134,7 @@ export function mountSyncSpaces(call: Call): SyncSpaces {
       const key = JSON.stringify([company, model.ready, model.banner, model.spaces]);
       if (key === drawn) return;
       drawn = key;
-      byId('sync-title').textContent = company ? `Wybrane przestrzenie firmy ${company}` : 'Wybrane przestrzenie';
+      byId('sync-title').textContent = company ? `Przestrzenie firmy ${company}` : 'Przestrzenie';
       const note = byId('sync-note');
       const text = !company ? NO_COMPANY_TEXT : !model.ready ? (model.banner ?? NOT_READY_TEXT) : model.spaces.length === 0 ? NONE_TEXT : '';
       note.textContent = text;
