@@ -24,6 +24,7 @@ import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
 import { isFinished } from './inbox-view.js';
+import { taskHistory as buildTaskHistory } from './task-history.js';
 import {
   checkReply, fileCounts, NO_INFO, existingTaskFolder, inSpaceFolder, filesView, groupBySpace, hwError, inBatches, isSpacePath, isUnderRoot,
   conflictCopyPaths, locksBySpace, parseAdopt, parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, TASKS_TOPIC, workIdFor, type FilesView,
@@ -392,6 +393,10 @@ export class Controller {
         await this.markTaskRead(taskIdParam(p));
         return { ok: true };
       },
+      'notifications.readAll': async () => {
+        await this.markRead(this.view.notifications.map((n) => n.id));
+        return { ok: true };
+      },
       'notifications.read': async (p) => {
         const ids = field(p, 'ids');
         const known = Array.isArray(ids) ? this.view.notifications.filter((n) => ids.includes(n.id)).map((n) => n.id) : [];
@@ -515,6 +520,7 @@ export class Controller {
       'task.lockFiles': async (p) => this.lockFiles(taskIdParam(p)),
       'task.releaseFiles': async (p) => this.releaseFiles(taskIdParam(p), p),
       'task.files': async (p) => this.taskFiles(taskIdParam(p)),
+      'task.history': async (p) => this.taskHistory(taskIdParam(p)),
     };
   }
 
@@ -1476,6 +1482,22 @@ export class Controller {
   }
 
   /**
+   * History and handed-in results of a task.
+   *
+   * Call: rpc `task.history`.
+   * Expects: a checked task id.
+   * Output: `{ id, history }`; a part CDC cannot give (no route, error)
+   * is empty and named in `history.missing`.
+   * Throws: a `RefusalError` when tasks are not in CDC.
+   */
+  private async taskHistory(taskId: string): Promise<Methods['task.history']['result']> {
+    const client = await this.cdcClient();
+    const [events, results] = await Promise.allSettled([client.events(taskId), client.results(taskId)]);
+    const missing = [...(events.status === 'rejected' ? ['historia'] : []), ...(results.status === 'rejected' ? ['wyniki'] : [])];
+    return { id: taskId, history: buildTaskHistory(events.status === 'fulfilled' ? events.value : [], results.status === 'fulfilled' ? results.value : [], missing) };
+  }
+
+  /**
    * Reads all pages of a task's work files.
    *
    * Call: `await this.workFiles(taskId)`.
@@ -2326,13 +2348,13 @@ function text(params: unknown, name: string): string {
 
 /** Methods served by `taskHandlers`. */
 type TaskMethod = 'inbox.take' | 'task.release' | 'task.setCandidates' | 'task.submit' | 'task.finish' | 'task.accept'
-  | 'task.sendBack' | 'task.cancel' | 'task.opened' | 'notifications.read';
+  | 'task.sendBack' | 'task.cancel' | 'task.opened' | 'notifications.read' | 'notifications.readAll';
 
 /** Methods served by `skillHandlers`. */
 type SkillMethod = Extract<keyof Methods, `skills.${string}`>;
 
 /** Methods served by `fileHandlers`. */
-type FileMethod = Extract<keyof Methods, `files.${string}` | 'task.lockFiles' | 'task.releaseFiles' | 'task.files' | 'task.focus'>;
+type FileMethod = Extract<keyof Methods, `files.${string}` | 'task.lockFiles' | 'task.releaseFiles' | 'task.files' | 'task.history' | 'task.focus'>;
 
 /**
  * Reads the name of an item on disk from rpc params.

@@ -5,6 +5,7 @@ import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protoc
 import { renderCompanyList, type CompanyFolders } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
+import { mountPalette } from './screens/palette.js';
 import { mountLayout } from './layout-controls.js';
 import { mountLearning } from './screens/learning.js';
 import { leavesLogin, mountLogin } from './screens/login.js';
@@ -99,6 +100,15 @@ async function main(): Promise<void> {
   const login = mountLogin(call, () => view.workFolder !== '');
   const inbox = mountInbox(call);
   const files = mountFiles(call);
+  const palette = mountPalette({
+    tasks: () => view.tasks,
+    choose: (e) => {
+      if (e.kind === 'section') { go('inbox'); inbox.select(e.key as SectionId); }
+      else if (e.kind === 'screen') go(e.key as Screen);
+      else if (e.kind === 'refresh') byId(current === 'files' ? 'files-refresh' : 'refresh').click();
+      else { go('inbox'); inbox.highlight(e.key); }
+    },
+  });
   const skills = mountSkills(call);
   const learning = mountLearning(call);
   mountLayout();
@@ -165,7 +175,7 @@ async function main(): Promise<void> {
   /**
    * Keyboard shortcuts of the main window.
    * Call: from the window's `keydown`. Expects: any key event.
-   * Output: none; ⌘/Ctrl+1…9 and 0 open the sidebar items in order, ⌘/Ctrl+R
+   * Output: none; ⌘/Ctrl+K opens the quick-jump palette, ⌘/Ctrl+1…9 and 0 open the sidebar items in order, ⌘/Ctrl+R
    * refreshes the open screen, `/` focuses the list search; nothing fires
    * while typing in a field, behind the login screen or with other modifiers.
    */
@@ -173,7 +183,10 @@ async function main(): Promise<void> {
     if (!view.loggedIn || needsSetup(view) || e.altKey || e.shiftKey) return;
     const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]') !== null;
     const command = e.metaKey || e.ctrlKey;
-    if (command && /^[0-9]$/.test(e.key)) {
+    if (command && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      palette.open();
+    } else if (command && /^[0-9]$/.test(e.key)) {
       const items = Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section], #sidebar [data-go]')).filter((b) => !b.hidden);
       const target = items[e.key === '0' ? 9 : Number(e.key) - 1];
       if (target) { e.preventDefault(); target.click(); }

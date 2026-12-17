@@ -129,7 +129,11 @@
               </div>
             </div>
             <input type="search" id="task-search" class="task-search" placeholder="Szukaj w tej liście (/)" aria-label="Szukaj zadań w tej liście" autocomplete="off" spellcheck="false" />
-            <h2 id="notifications-title" hidden>Powiadomienia</h2>
+            <div id="notifications-head" class="notes-head" hidden>
+              <h2 id="notifications-title">Powiadomienia</h2>
+              <span id="notifications-more" class="muted"></span>
+              <button type="button" id="notifications-read-all" class="secondary">Oznacz wszystkie jako przeczytane</button>
+            </div>
             <ul id="notifications" class="notifications"></ul>
             <ul id="rows" class="row-list"></ul>
             <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
@@ -172,6 +176,14 @@
                 <p class="closed-note muted" hidden>Zadanie zamknięte — blokady zwolnione.</p>
               </div>
             </section>
+            <details class="task-history">
+              <summary>Historia i wyniki</summary>
+              <p class="history-note muted" hidden></p>
+              <h4>Wyniki pracy</h4>
+              <ul class="history-results history-list"></ul>
+              <h4>Historia</h4>
+              <ul class="history-events history-list"></ul>
+            </details>
             <p class="saved"></p>
           </li>
         </template>
@@ -374,6 +386,10 @@
       </section>
     </main>
     </div>
+    <dialog id="palette-dialog" aria-label="Szybkie przejście">
+      <input type="search" id="palette-input" placeholder="Przejdź do… (sekcja, ekran, zadanie)" aria-label="Szukaj" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" />
+      <ul id="palette-list" role="listbox" aria-label="Wyniki"></ul>
+    </dialog>
     <dialog id="action-dialog" aria-labelledby="dlg-title">
       <form id="dlg-form">
         <h2 id="dlg-title"></h2>
