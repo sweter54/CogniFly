@@ -233,7 +233,7 @@ export function mountInbox(call: Call): InboxScreen {
     const badge = el('span', STATE_BADGES[task.state], 'badge');
     badge.dataset.state = task.state;
     const hasThread = v.threads[task.id] !== undefined;
-    const session = el('span', hasThread ? '● Claude' : '○ brak sesji', 'session');
+    const session = el('span', hasThread ? '● Sesja Claude' : '', 'session');
     session.dataset.has = String(hasThread);
     const line = el('span', '', 'line');
     line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task), 'mark'));

@@ -7,7 +7,7 @@ import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
 import { mountLearning } from './screens/learning.js';
-import { mountLogin } from './screens/login.js';
+import { leavesLogin, mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
 import { mountSkills } from './screens/skills.js';
@@ -139,7 +139,7 @@ async function main(): Promise<void> {
    * Output: none.
    */
   function renderCompanies(rows: CompanyRow[]): void {
-    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma));
+    for (const id of ['company-list', 'nolink-companies']) renderCompanyList(byId(id), rows, (firma) => void choose(firma), view.email);
     const checking = Object.values(view.licences).some((l) => l.state === 'pending');
     byId<HTMLButtonElement>('company-refresh').disabled = checking;
     byId('company-refresh').textContent = checking ? 'Sprawdzam…' : 'Odśwież';
@@ -202,12 +202,15 @@ async function main(): Promise<void> {
    * logout reason is shown on the login screen.
    */
   function apply(next: InboxView): void {
+    const prev = view;
     const loggedOut = view.loggedIn && !next.loggedIn;
     const newReason = next.blocked !== view.blocked;
     const otherCompany = next.company !== view.company;
+    const restored = current === 'login' && leavesLogin(prev.loggedIn, next.loggedIn, next.workFolder !== '', login.step());
     view = next;
     renderHeader(view);
     if (loggedOut) go('login');
+    else if (restored) go('inbox');
     else if (current === 'login' && newReason) showLogoutReason(view);
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);

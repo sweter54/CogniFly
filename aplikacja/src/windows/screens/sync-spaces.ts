@@ -45,6 +45,17 @@ async function unselect(call: Call, b: HTMLButtonElement, space: string): Promis
 }
 
 /**
+ * Friendly name of a space id for the status line.
+ *
+ * Call: `spaceName('user:333…')` gives `osobista`; `spaceName('ws:ksiegowosc')` gives `ksiegowosc`.
+ * Expects: a space id (`user:<id>` or `ws:<name>`).
+ * Output: the name without the technical prefix and id.
+ */
+export function spaceName(label: string): string {
+  return label.startsWith('user:') ? 'osobista' : label.replace(/^ws:/, '');
+}
+
+/**
  * Row of one selected space.
  *
  * Call: `spaceRow(call, space)`.
@@ -55,7 +66,7 @@ async function unselect(call: Call, b: HTMLButtonElement, space: string): Promis
 function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
   const unsel = button('Odznacz', 'secondary');
   unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
-  return fileRow(fileCell(space.folder), [`${space.label} · ${spaceStatusText(space)}`], [unsel]);
+  return fileRow(fileCell(space.folder), [`${spaceName(space.label)} · ${spaceStatusText(space)}`], [unsel]);
 }
 
 /**

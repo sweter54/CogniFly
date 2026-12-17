@@ -11,7 +11,28 @@ export interface LoginScreen {
   reset(): void;
   /** Jump to the work-folder step (logged in, folder missing). */
   showFolder(): void;
+  /** The step shown now. */
+  step(): LoginStep;
 }
+
+/**
+ * Tells whether a session that appeared while the login screen was
+ * idle should lead out of it (the app starts on the login screen
+ * until the background window answers, then the session is restored).
+ *
+ * Call: `leavesLogin(false, true, true, 'start')`.
+ * Expects: whether the person was logged in before and is now, whether
+ * a work folder is set, and the step shown.
+ * Output: `true` only for "not logged in -> logged in, folder set" on
+ * the start step; a person in the middle of the e-mail, code or folder
+ * steps (or on "Gotowe") is never moved.
+ */
+export function leavesLogin(wasLoggedIn: boolean, isLoggedIn: boolean, hasFolder: boolean, step: LoginStep): boolean {
+  return !wasLoggedIn && isLoggedIn && hasFolder && step === 'start';
+}
+
+/** The step shown now; kept by `showStep`. */
+let shownStep: LoginStep = 'start';
 
 /**
  * Lists the steps this person will really see.
@@ -42,6 +63,7 @@ function showStep(step: LoginStep): void {
   const root = byId('screen-login');
   const order = stepsToShow(folderSet());
   root.dataset.step = step;
+  shownStep = step;
   root.querySelector<HTMLElement>('.login-track')?.style.setProperty('--i', String(Math.max(0, order.indexOf(step))));
   for (const pane of Array.from(root.querySelectorAll<HTMLElement>('[data-pane]'))) {
     const at = order.indexOf(pane.dataset.pane as LoginStep);
@@ -152,5 +174,5 @@ export function mountLogin(call: Call, hasFolder: () => boolean): LoginScreen {
   byId('change-email').addEventListener('click', () => showStep('email'));
   wireFolderStep(call, () => showStep('done'));
   showStep('start');
-  return { reset: () => showStep('start'), showFolder: () => showStep('folder') };
+  return { reset: () => showStep('start'), showFolder: () => showStep('folder'), step: () => shownStep };
 }

@@ -307,6 +307,18 @@ export const PATH_CHARS = 80;
 const LRM = '‎';
 
 /**
+ * Replaces the home folder at the start of a path with `~`.
+ *
+ * Call: `homeShort('/Users/ola/Pliki')` gives `~/Pliki`.
+ * Expects: any path.
+ * Output: the path with `/Users/<name>` or `/home/<name>` as `~`;
+ * other paths unchanged (the full path stays in the tooltip).
+ */
+export function homeShort(path: string): string {
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+}
+
+/**
  * Shows a path on one line with its end (the name) visible.
  *
  * Call: `setPath(node, path)`; `''` clears it.
@@ -316,7 +328,7 @@ const LRM = '‎';
  * full path goes to the `title` tooltip.
  */
 export function setPath(node: HTMLElement, path: string, maxChars = PATH_CHARS): void {
-  node.textContent = path ? `${LRM}${shortPath(path, maxChars)}${LRM}` : '';
+  node.textContent = path ? `${LRM}${shortPath(homeShort(path), maxChars)}${LRM}` : '';
   node.title = path;
   node.classList.add('path');
 }

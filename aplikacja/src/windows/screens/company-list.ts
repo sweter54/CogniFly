@@ -8,19 +8,20 @@ import { button, el } from '../ui.js';
 /**
  * Draws the rows into a container.
  *
- * Call: `renderCompanyList(root, rows, (firma) => pick(firma))`.
+ * Call: `renderCompanyList(root, rows, (firma) => pick(firma), email)`; the
+ * person line is left out when it is just the account's e-mail.
  * Expects: a container element and the rows of `companyRows`.
  * Output: none; the container's content is replaced. Only a ready,
  * not active company gets a button.
  */
-export function renderCompanyList(root: HTMLElement, rows: CompanyRow[], pick: (firma: string) => void): void {
+export function renderCompanyList(root: HTMLElement, rows: CompanyRow[], pick: (firma: string) => void, accountEmail: string | null = null): void {
   const list = el('ul', '', 'companies');
   for (const row of rows) {
     const item = document.createElement('li');
     item.dataset.active = String(row.active);
     item.dataset.ready = String(row.ready);
     if (!row.ready && !row.active) item.title = row.reason; // the reason is also the tooltip of a grayed-out row
-    item.append(el('strong', row.active ? `✓ ${row.firma}` : row.firma, 'company-name'), el('span', row.osoba, 'company-person'), el('span', statusText(row), 'company-status'));
+    item.append(el('strong', row.active ? `✓ ${row.firma}` : row.firma, 'company-name'), ...(row.osoba === accountEmail ? [] : [el('span', row.osoba, 'company-person')]), el('span', statusText(row), 'company-status'));
     if (row.ready && !row.active) {
       const choose = button('Wybierz', 'secondary');
       choose.addEventListener('click', () => pick(row.firma));
