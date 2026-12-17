@@ -97,6 +97,7 @@ async function runStep(form: HTMLFormElement, action: (values: Record<string, st
     setStatus(messageFor(e), 'error');
   } finally {
     setBusy(form, false);
+    paintResend(); // enabling the form must not end the cooldown
   }
 }
 
@@ -112,6 +113,42 @@ async function sendCode(call: Call, email: string): Promise<void> {
   byId('email-shown').textContent = r.email;
   showStep('code');
   setStatus('Kod wysłany.', 'ok');
+  startResendCooldown();
+}
+
+/** Seconds "Wyślij nowy kod" stays off after a code was sent (the server also limits tries). */
+const RESEND_COOLDOWN_S = 30;
+/** Timer of the running cooldown and when it ends (ms). */
+let resendTimer: ReturnType<typeof setInterval> | undefined;
+let resendUntil = 0;
+
+/**
+ * Shows the cooldown state on "Wyślij nowy kod": off with the seconds left, or on.
+ *
+ * Call: `paintResend()` after a tick or after a form was re-enabled.
+ * Expects: the `#resend` button.
+ * Output: none; stops the timer when the cooldown is over.
+ */
+function paintResend(): void {
+  const b = byId<HTMLButtonElement>('resend');
+  const left = Math.ceil((resendUntil - Date.now()) / 1000);
+  if (left <= 0) clearInterval(resendTimer);
+  b.disabled = left > 0;
+  b.textContent = left > 0 ? `Wyślij nowy kod (za ${left} s)` : 'Wyślij nowy kod';
+}
+
+/**
+ * Switches "Wyślij nowy kod" off for `RESEND_COOLDOWN_S` seconds with a countdown.
+ *
+ * Call: `startResendCooldown()` after a code was sent.
+ * Expects: the `#resend` button.
+ * Output: none; the button shows the seconds left and comes back on its own.
+ */
+function startResendCooldown(): void {
+  clearInterval(resendTimer);
+  resendUntil = Date.now() + RESEND_COOLDOWN_S * 1000;
+  paintResend();
+  resendTimer = setInterval(paintResend, 1000);
 }
 
 /**
