@@ -15,6 +15,10 @@ function task(id: string, over: Partial<Task> = {}): Task {
 const ids = (list: Task[]): string[] => list.map((t) => t.id);
 
 describe('classifyTasks', () => {
+  test('summary_line_names_the_fix_it_group', () => {
+    expect(summaryLine({ doWziecia: 0, doAkceptacji: 0, zwrocone: 0, alarmy: 0, nieprzeczytane: 0, doPoprawy: 2 })).toBe('CogniFly: 2 do poprawy');
+  });
+
   test('classify_counts_each_group_for_sub', () => {
     const tasks = [
       task('take', { candidates: ['me', 'x'] }),
@@ -25,16 +29,17 @@ describe('classifyTasks', () => {
       task('returned', { returned: NOTE, requester: 'me', candidates: ['x'] }),
       task('returned-other', { returned: NOTE, requester: 'x' }),
       task('alarm', { alarm: { kind: 'termin', at: 't' }, state: 'w_trakcie', ownerSub: 'me' }),
+      task('alarm-foreign', { alarm: { kind: 'termin', at: 't' }, state: 'w_trakcie', ownerSub: 'x', requester: 'x' }),
       task('alarm-done', { alarm: { kind: 'termin', at: 't' }, state: 'zrobione' }),
       task('fix', { state: 'w_trakcie', ownerSub: 'me', review: NOTE }),
       task('fix-other', { state: 'w_trakcie', ownerSub: 'x', review: NOTE }),
       task('working', { state: 'w_trakcie', ownerSub: 'me' }),
     ];
     const out = classifyTasks(tasks, 'me');
-    expect(ids(out.doWziecia)).toEqual(['take']);
+    expect(ids(out.doWziecia)).toEqual(['take', 'nobody', 'returned-other']); // nobody named: anyone may take it
     expect(ids(out.doAkceptacji)).toEqual(['accept']);
     expect(ids(out.zwrocone)).toEqual(['returned']);
-    expect(ids(out.alarmy)).toEqual(['alarm']);
+    expect(ids(out.alarmy)).toEqual(['alarm']); // only where the person is owner, requester or acceptor
     expect(ids(out.doPoprawy)).toEqual(['fix']);
   });
 

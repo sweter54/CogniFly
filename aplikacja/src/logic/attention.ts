@@ -115,7 +115,7 @@ export function taskSummary(tasks: readonly Task[], sub: string | null, unread: 
   const g = classifyTasks([...tasks], sub ?? '');
   const line = summaryLine({
     doWziecia: g.doWziecia.length, doAkceptacji: g.doAkceptacji.length, zwrocone: g.zwrocone.length,
-    alarmy: g.alarmy.length, nieprzeczytane: unread,
+    alarmy: g.alarmy.length, doPoprawy: g.doPoprawy.length, nieprzeczytane: unread,
   });
   return line.replace(/^CogniFly: /, '');
 }

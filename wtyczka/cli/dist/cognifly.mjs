@@ -948,10 +948,10 @@ var COUNT_CAP = 999;
 function classifyTasks(tasks, sub) {
   const open = (t) => t.state !== "zrobione" && t.state !== "anulowane";
   return {
-    doWziecia: tasks.filter((t) => t.state === "wolne" && sub !== "" && t.candidates.includes(sub)),
+    doWziecia: tasks.filter((t) => t.state === "wolne" && sub !== "" && (t.candidates.length === 0 || t.candidates.includes(sub))),
     doAkceptacji: tasks.filter((t) => t.state === "do_akceptacji" && sub !== "" && t.acceptorSub === sub),
     zwrocone: tasks.filter((t) => t.state === "wolne" && t.returned !== void 0 && sub !== "" && t.requester === sub),
-    alarmy: tasks.filter((t) => t.alarm !== void 0 && open(t)),
+    alarmy: tasks.filter((t) => t.alarm !== void 0 && open(t) && sub !== "" && (t.ownerSub === sub || t.requester === sub || t.acceptorSub === sub)),
     doPoprawy: tasks.filter((t) => t.state === "w_trakcie" && t.review !== void 0 && sub !== "" && t.ownerSub === sub)
   };
 }
@@ -970,7 +970,8 @@ function summaryLine(c) {
     doAkceptacji: clean(c.doAkceptacji),
     zwrocone: clean(c.zwrocone),
     alarmy: clean(c.alarmy),
-    nieprzeczytane: clean(c.nieprzeczytane)
+    nieprzeczytane: clean(c.nieprzeczytane),
+    doPoprawy: clean(c.doPoprawy ?? 0)
   };
   const shown = (v) => v > COUNT_CAP ? `${COUNT_CAP}+` : String(v);
   const parts = [
@@ -978,6 +979,7 @@ function summaryLine(c) {
     [n.doAkceptacji, "do akceptacji"],
     [n.zwrocone, "zwr\xF3cone"],
     [n.alarmy, alarmWord(n.alarmy)],
+    [n.doPoprawy, "do poprawy"],
     [n.nieprzeczytane, "nieprzeczytane"]
   ];
   const text = parts.filter(([v]) => v > 0).map(([v, label]) => `${shown(v)} ${label}`).join(", ");
@@ -1033,6 +1035,7 @@ async function summary(deps, deadline) {
       doAkceptacji: g.doAkceptacji.length,
       zwrocone: g.zwrocone.length,
       alarmy: g.alarmy.length,
+      doPoprawy: g.doPoprawy.length,
       nieprzeczytane: inboxState.unread
     });
     return { stan: "OK", linia };

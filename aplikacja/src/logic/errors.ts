@@ -95,6 +95,17 @@ export function errorDetail(e: unknown): string | undefined {
 }
 
 /**
+ * The one text for CDC's `PLAN_LIMIT` refusal (skills, learning).
+ *
+ * Call: `planLimitText(e.dane.limit)`.
+ * Expects: the `limit` CDC sent (anything; only a number is shown).
+ * Output: e.g. `Osiągnięto limit planu firmy (3). Zmienia go administrator firmy w Platformie.`
+ */
+export function planLimitText(limit: unknown): string {
+  return `Osiągnięto limit planu firmy${typeof limit === 'number' ? ` (${limit})` : ''}. Zmienia go administrator firmy w Platformie.`;
+}
+
+/**
  * Maps any thrown value to a stable error code for the UI.
  *
  * Call: `errorCode(e)` in catch blocks before replying to a window.

@@ -41,6 +41,9 @@ export const POLL_INTERVAL_MS = 60_000;
 
 /** Longest accepted space or topic name (the daemon checks more). */
 /** Minutes accepted for each setting of the Heartwood client (the client's own ranges). */
+/** Refusals of a task change that mean "the list on screen is out of date": the list is fetched again. */
+const STALE_CODES: readonly string[] = ['NIEAKTUALNE', 'ZAJETE', 'ZLY_STAN', 'NIE_KANDYDAT', 'BRAK_UPRAWNIEN', 'CDC_NIEDOSTEPNE'];
+
 const SETTING_RANGES: Readonly<Record<string, readonly [number, number]>> = { 'edit-prompt-delay': [1, 60], 'lock-release-after': [15, 1440] };
 const MAX_NAME = 200;
 /** Most `work-files` pages read for one task (100 versions each). */
@@ -131,6 +134,8 @@ export class Controller {
   private me: Me | null = null;
   /** Task id → result text sent by a submit that did not finish yet. */
   private readonly sentResults = new Map<string, string>();
+  /** The latest queued change per task id (`taskChange` runs one at a time per task). */
+  private readonly taskLocks = new Map<string, Promise<void>>();
   /** A poll of this app run already handled notifications. */
   private announcedInRun = false;
   /** Tasks taken with "Biorę" in this app run. */
@@ -1844,10 +1849,28 @@ export class Controller {
    * Output: `{ ok: true }`; the inbox is fetched again.
    * Throws: `BLOCKED` while work is stopped; a `RefusalError` when
    * tasks are not in CDC, the task is not in the view
-   * (`NIE_ZNALEZIONO`) or CDC refuses (dictionary code and text;
-   * `NIEAKTUALNE` also refreshes the list); `LOGIN_REQUIRED`.
+   * (`NIE_ZNALEZIONO`) or CDC refuses (dictionary code and text; a
+   * refusal that shows the view is out of date, `STALE_CODES`, also
+   * refreshes the list); `LOGIN_REQUIRED`.
    */
-  private async taskChange(id: string, cel: string | undefined, op: (client: CdcClient, task: Task) => Promise<unknown>): Promise<{ ok: true }> {
+  private taskChange(id: string, cel: string | undefined, op: (client: CdcClient, task: Task) => Promise<unknown>): Promise<{ ok: true }> {
+    // One change of a task at a time: a repeated call (double click, a retry after a timeout) waits for the first.
+    const run = (this.taskLocks.get(id) ?? Promise.resolve()).then(() => this.runTaskChange(id, cel, op));
+    const settled = run.then(() => undefined, () => undefined);
+    this.taskLocks.set(id, settled);
+    void settled.then(() => { if (this.taskLocks.get(id) === settled) this.taskLocks.delete(id); });
+    return run;
+  }
+
+  /**
+   * Does one change of a task (see `taskChange`, which queues it).
+   *
+   * Call: `this.runTaskChange(id, cel, op)`.
+   * Expects: as `taskChange`.
+   * Output and errors: as `taskChange`; a refusal that says the view is
+   * out of date (`STALE_CODES`) also refreshes the list.
+   */
+  private async runTaskChange(id: string, cel: string | undefined, op: (client: CdcClient, task: Task) => Promise<unknown>): Promise<{ ok: true }> {
     await this.guarded(async () => {
       const client = await this.cdcClient();
       const task = this.view.tasks.find((t) => t.id === id);
@@ -1856,7 +1879,7 @@ export class Controller {
         await op(client, task);
       } catch (e) {
         const failure = cdcFailure(e, cel);
-        if (failure instanceof RefusalError && failure.code === 'NIEAKTUALNE') void this.pollFresh();
+        if (failure instanceof RefusalError && STALE_CODES.includes(failure.code)) void this.pollFresh();
         throw failure;
       }
     });

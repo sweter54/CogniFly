@@ -50,9 +50,10 @@ export class RpcError extends Error {
  * Output: the handler's value.
  * Throws: `RpcError(code, detail?)` on a server error,
  * `RpcError('TIMEOUT')` after the per-call or default `timeoutMs`
- * (20 s) without reply.
+ * (60 s: above the 2 x 25 s a CDC read may take while its database wakes
+ * up, so the window does not give up before the answer) without reply.
  */
-export async function rpcClient(bus: Bus, selfLabel: string, timeoutMs = 20_000) {
+export async function rpcClient(bus: Bus, selfLabel: string, timeoutMs = 60_000) {
   const pending = new Map<string, (r: RpcReply) => void>();
   await bus.listen(REPLY_EVENT, (payload) => {
     const reply = payload as RpcReply;

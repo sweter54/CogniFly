@@ -19,6 +19,8 @@ export interface SummaryCounts {
   zwrocone: number;
   alarmy: number;
   nieprzeczytane: number;
+  /** Own tasks sent back with a "fix it" note (optional: older callers omit it). */
+  doPoprawy?: number;
 }
 
 /** Longest summary line (the session hook prints it as one line). */
@@ -32,18 +34,19 @@ const COUNT_CAP = 999;
  *
  * Call: `classifyTasks(await client.mine(), sub)`.
  * Expects: tasks of one company as read from CDC and the person's `sub`.
- * Output: `doWziecia` = free and the person is a candidate;
- * `doAkceptacji` = awaiting acceptance by the person; `zwrocone` = free
- * and returned, requested by the person; `alarmy` = open tasks with an
- * alarm; `doPoprawy` = the person's own task with a "fix it" note.
+ * Output: `doWziecia` = free and the person is a candidate or nobody is
+ * (anyone may take it); `doAkceptacji` = awaiting acceptance by the
+ * person; `zwrocone` = free and returned, requested by the person;
+ * `alarmy` = open tasks with an alarm in which the person is the owner,
+ * the requester or the acceptor; `doPoprawy` = the person's own task with a "fix it" note.
  */
 export function classifyTasks(tasks: Task[], sub: string): TaskGroups {
   const open = (t: Task): boolean => t.state !== 'zrobione' && t.state !== 'anulowane';
   return {
-    doWziecia: tasks.filter((t) => t.state === 'wolne' && sub !== '' && t.candidates.includes(sub)),
+    doWziecia: tasks.filter((t) => t.state === 'wolne' && sub !== '' && (t.candidates.length === 0 || t.candidates.includes(sub))),
     doAkceptacji: tasks.filter((t) => t.state === 'do_akceptacji' && sub !== '' && t.acceptorSub === sub),
     zwrocone: tasks.filter((t) => t.state === 'wolne' && t.returned !== undefined && sub !== '' && t.requester === sub),
-    alarmy: tasks.filter((t) => t.alarm !== undefined && open(t)),
+    alarmy: tasks.filter((t) => t.alarm !== undefined && open(t) && sub !== '' && (t.ownerSub === sub || t.requester === sub || t.acceptorSub === sub)),
     doPoprawy: tasks.filter((t) => t.state === 'w_trakcie' && t.review !== undefined && sub !== '' && t.ownerSub === sub),
   };
 }
@@ -81,12 +84,12 @@ function clean(n: number): number {
 export function summaryLine(c: SummaryCounts): string {
   const n = {
     doWziecia: clean(c.doWziecia), doAkceptacji: clean(c.doAkceptacji), zwrocone: clean(c.zwrocone),
-    alarmy: clean(c.alarmy), nieprzeczytane: clean(c.nieprzeczytane),
+    alarmy: clean(c.alarmy), nieprzeczytane: clean(c.nieprzeczytane), doPoprawy: clean(c.doPoprawy ?? 0),
   };
   const shown = (v: number): string => (v > COUNT_CAP ? `${COUNT_CAP}+` : String(v));
   const parts: [number, string][] = [
     [n.doWziecia, 'do wzięcia'], [n.doAkceptacji, 'do akceptacji'], [n.zwrocone, 'zwrócone'],
-    [n.alarmy, alarmWord(n.alarmy)], [n.nieprzeczytane, 'nieprzeczytane'],
+    [n.alarmy, alarmWord(n.alarmy)], [n.doPoprawy, 'do poprawy'], [n.nieprzeczytane, 'nieprzeczytane'],
   ];
   const text = parts.filter(([v]) => v > 0).map(([v, label]) => `${shown(v)} ${label}`).join(', ');
   return text === '' ? '' : `CogniFly: ${text}`.slice(0, SUMMARY_MAX_CHARS);
