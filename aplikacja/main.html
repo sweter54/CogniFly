@@ -133,9 +133,9 @@
             <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
             <div id="notifications-head" class="notes-head" hidden>
               <h2 id="notifications-title">Powiadomienia</h2>
-              <span id="notifications-more" class="muted"></span>
-              <button type="button" id="notifications-read-all" class="secondary">Oznacz wszystkie jako przeczytane</button>
+              <button type="button" id="notifications-read-all" class="secondary" title="Oznacz wszystkie powiadomienia jako przeczytane" aria-label="Oznacz wszystkie powiadomienia jako przeczytane">✓ Wszystkie</button>
             </div>
+            <p id="notifications-more" class="hint" hidden></p>
             <ul id="notifications" class="notifications"></ul>
             <button type="button" id="notifications-expand" class="secondary" hidden></button>
           </div>
@@ -152,8 +152,10 @@
           <li class="task">
             <span class="badge"></span>
             <p class="desc"></p>
-            <p class="meta"></p>
-            <button type="button" class="link copy-id" title="Kopiuj pełny identyfikator zadania">Kopiuj ID</button>
+            <div class="meta-row">
+              <p class="meta"></p>
+              <button type="button" class="link copy-id" title="Kopiuj pełny identyfikator zadania">Kopiuj ID</button>
+            </div>
             <ul class="flags"></ul>
             <ul class="action-list"></ul>
             <p class="description"></p>
@@ -306,10 +308,12 @@
             <ul id="files-issue-tree" class="file-tree" role="tree"></ul>
           </section>
           <section id="files-waiting" hidden>
-            <h2 id="waiting-title">Czeka na wysłanie</h2>
+            <div class="section-head">
+              <h2 id="waiting-title">Czeka na wysłanie</h2>
+              <div class="actions" id="files-send-all"></div>
+            </div>
             <p class="hint">Heartwood wysyła zmiany sam, gdy plik jest zapisany. Możesz wysłać je od razu.</p>
             <ul id="files-waiting-list" class="file-tree"></ul>
-            <div class="actions" id="files-send-all"></div>
           </section>
           <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
         </div>
