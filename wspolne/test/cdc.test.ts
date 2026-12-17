@@ -525,6 +525,22 @@ describe('agents and releases', () => {
     expect([calls[0]!.init.method, calls[0]!.url, calls[0]!.init.body]).toEqual(['POST', 'https://cdc.example.test/orgs/pilot/agents/agt%2F1/upgrade', '{}']);
   });
 
+  test('delete_item_deletes_the_kind_route_with_the_id', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    await client(fetchFn).deleteItem('skill', 'skl/1');
+    await client(fetchFn).deleteItem('agent', 'agt_1');
+    expect(calls.map((c) => [c.init.method, c.url, c.init.body])).toEqual([
+      ['DELETE', 'https://cdc.example.test/orgs/pilot/skills/skl%2F1', undefined],
+      ['DELETE', 'https://cdc.example.test/orgs/pilot/agents/agt_1', undefined],
+    ]);
+  });
+
+  test('delete_item_keeps_the_reason_of_a_refusal', async () => {
+    const { fetchFn } = fake(reply(403, { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' }));
+    const e = await client(fetchFn).deleteItem('skill', 'skl_1').catch((x: unknown) => x) as CdcError;
+    expect([e.status, e.code, e.dane.reason]).toEqual([403, 'FORBIDDEN', 'ADMIN_ONLY']);
+  });
+
   test('plan_limit_keeps_its_data', async () => {
     const { fetchFn } = fake(reply(403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }));
     const e = await client(fetchFn).setAgentStatus('agt_1', 'aktywny', 3).catch((x: unknown) => x) as CdcError;

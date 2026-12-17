@@ -2199,6 +2199,32 @@ describe('skills and agents', () => {
     await expect(c.handlers()['skills.upgrade']!({ kind: 'agent', key: 'brak' })).rejects.toMatchObject({ code: 'UPGRADE', text: 'Firma nie ma tego agenta. Odśwież listę.' });
   });
 
+  it('"Usuń z firmy": a catalog item of the company is deleted in CDC, then everything is downloaded', async () => {
+    const { c, hw, state } = await running({ stdout: 'skill pdf: usunięty.\n', rola: 'admin' });
+    state.cdcAnswer['/skills'] = [200, [{ id: 'skl_p', handle: 'pdf', title: 'pdf', scope: 'firma', source: 'katalog', status: 'aktywny', version: 1, catalogKey: 'ext-pdf', catalogVersion: 1 }]];
+    expect(await c.handlers()['skills.uninstall']!({ kind: 'skill', id: 'skl_p', name: 'pdf' })).toEqual({ ok: true, report: ['skill pdf: usunięty.'] });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'DELETE', path: '/skills/skl_p', body: undefined });
+    expect(hw.skillCalls.at(-1)).toBe('');
+  });
+
+  it('"Usuń z firmy" refusals are Polish and nothing is deleted from disk', async () => {
+    const katalog = { ...AGENT, id: 'agt_k', handle: 'ksiegowa-v1', source: 'katalog', catalogKey: 'ksiegowa', catalogVersion: 1 };
+    const { c, hw, state } = await running({ rola: 'admin', agents: [AGENT, katalog] });
+    const calls = hw.skillCalls.length;
+    state.cdcAnswer['/agents/agt_k'] = [[403, { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' }], [404, { code: 'NOT_FOUND' }]];
+    await expect(c.handlers()['skills.uninstall']!({ kind: 'agent', id: 'agt_k', name: 'ksiegowa' })).rejects.toMatchObject({ code: 'UNINSTALL', text: 'Usuwać z firmy może tylko admin firmy.' });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'DELETE', path: '/agents/agt_k' });
+    await expect(c.handlers()['skills.uninstall']!({ kind: 'agent', id: 'agt_k', name: 'ksiegowa' })).rejects.toMatchObject({ text: 'Firma nie ma już tej pozycji. Odśwież listę.' });
+    const deletes = state.cdcCalls.filter((x) => x.method === 'DELETE').length;
+    await expect(c.handlers()['skills.uninstall']!({ kind: 'agent', id: AGENT.id, name: 'ksiegowa' })).rejects.toMatchObject({ code: 'UNINSTALL', text: 'Tu usuwasz z firmy tylko pozycje z katalogu MCS.' });
+    await expect(c.handlers()['skills.uninstall']!({ kind: 'agent', id: 'agt_brak', name: 'x' })).rejects.toMatchObject({ text: 'Firma nie ma już tej pozycji. Odśwież listę.' });
+    expect(state.cdcCalls.filter((x) => x.method === 'DELETE').length).toBe(deletes);
+    expect(hw.skillCalls.length).toBe(calls);
+    for (const bad of [{ kind: 'skill', id: '../x', name: 'pdf' }, { kind: 'plugin', id: 'skl_p', name: 'pdf' }, { kind: 'skill', id: 'skl_p', name: '--json' }, { kind: 'skill', name: 'pdf' }]) {
+      await expect(c.handlers()['skills.uninstall']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+  });
+
   it('"Poproś MCS o udostępnienie" opens the company page of the panel; origins open only on GitHub', async () => {
     const { c, ports } = await running();
     await c.handlers()['skills.requestAccess']!({ key: 'ext-xlsx-v2' });

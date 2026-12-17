@@ -19,7 +19,7 @@ import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, 
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
 import { decide, deleteRule, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps } from './learning.js';
 import { isOriginLink, requestPageUrl } from './catalog.js';
-import { NOT_READY_NOTE, SkillsService, type CatalogTarget } from './skills-service.js';
+import { NOT_READY_NOTE, SkillsService, type CatalogTarget, type OffTarget } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
 import { canLockFiles } from './files-view.js';
@@ -430,14 +430,14 @@ export class Controller {
       'skills.release': (p) => this.guarded(() => this.skills().release(releaseTargetParam(field(p, 'target')), releaseFilesParam(field(p, 'files')), optionalText(p, 'note'))),
       'skills.setOff': (p) => this.guarded(() => {
         const off = field(p, 'off');
-        const id = field(p, 'id');
-        if (typeof off !== 'boolean' || typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(id)) throw new AppError('BAD_REQUEST');
-        return this.skills().setOff({ kind: itemKindParam(p), id, name: itemNameParam(p) }, off);
+        if (typeof off !== 'boolean') throw new AppError('BAD_REQUEST');
+        return this.skills().setOff(itemTargetParam(p), off);
       }),
       'skills.text': (p) => this.guarded(() => this.skills().text(itemKindParam(p), itemNameParam(p))),
       'skills.openAgent': (p) => this.guarded(() => this.openAgent(itemNameParam(p))),
       'skills.install': (p) => this.guarded(() => this.skills().installForFirm(catalogTargetParam(p))),
       'skills.upgrade': (p) => this.guarded(() => this.skills().upgradeForFirm(catalogTargetParam(p))),
+      'skills.uninstall': (p) => this.guarded(() => this.skills().uninstallForFirm(itemTargetParam(p))),
       'skills.requestAccess': (p) => this.guarded(() => {
         const key = field(p, 'key');
         if (typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
@@ -2432,6 +2432,20 @@ function catalogTargetParam(params: unknown): CatalogTarget {
   const key = field(params, 'key');
   if ((kind !== 'skill' && kind !== 'agent') || typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
   return { kind, key };
+}
+
+/**
+ * Reads an installed item from rpc params.
+ *
+ * Call: `itemTargetParam(params)`.
+ * Expects: `{ kind, id, name }` with a CDC id and a name on disk.
+ * Output: the target.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function itemTargetParam(params: unknown): OffTarget {
+  const id = field(params, 'id');
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(id)) throw new AppError('BAD_REQUEST');
+  return { kind: itemKindParam(params), id, name: itemNameParam(params) };
 }
 
 /**

@@ -65,6 +65,8 @@ export interface GalleryItem {
   source: Source;
   /** CDC id, `null` from an older client. */
   id: string | null;
+  /** Scope CDC gives the item in `/me/items`, `null` when CDC did not list it. */
+  scope: 'firma' | 'osoba' | null;
   description: string | null;
   /** Note of the pinned release ("Co nowego"). */
   note: string | null;
@@ -231,7 +233,7 @@ export function galleryItems(
       ? agents.find((a) => (r.id !== null ? a.id === r.id : diskName(a) === r.name))
       : undefined;
     return {
-      key: `${r.kind}:${r.name}`, name: r.name, title, kind: r.kind, source, id: r.id,
+      key: `${r.kind}:${r.name}`, name: r.name, title, kind: r.kind, source, id: r.id, scope: m?.scope ?? null,
       description: r.description ?? prose(m?.description, DESCRIPTION_CHARS),
       note: r.note ?? prose(m?.note, NOTE_CHARS),
       releasedBy: r.releasedBy ?? prose(m?.releasedBy, NAME_CHARS)?.replace(/\n/g, ' ') ?? null,
@@ -469,6 +471,45 @@ export function summary(description: string | null): string | null {
  */
 export function lockedText(agents: readonly string[]): string {
   return agents.length === 1 ? `potrzebny agentowi ${agents[0]}` : `potrzebny agentom ${agents.join(', ')}`;
+}
+
+/**
+ * Tells whether the details offer "Usuń z firmy" for an installed item.
+ *
+ * Call: `canRemoveFromFirm(item, view.admin)`.
+ * Expects: the item and whether the person is the company's admin.
+ * Output: true only for an admin and a catalog item (MCS or external)
+ * that CDC lists for the whole company with an id; a company item from
+ * Heartwood and a private one are never removed here.
+ */
+export function canRemoveFromFirm(i: Pick<GalleryItem, 'source' | 'scope' | 'id'>, admin: boolean): boolean {
+  return admin && (i.source === 'mcs' || i.source === 'zewnetrzne') && i.scope === 'firma' && i.id !== null;
+}
+
+/** Texts of a confirmation window. */
+export interface Confirmation { title: string; lines: string[]; button: string }
+
+/**
+ * What the window asks before an item is removed from the company.
+ *
+ * Call: `removeConfirmation(item, view.items)`.
+ * Expects: the item and all installed items (to find the company's
+ * agents that use a skill).
+ * Output: the title, the lines (gone for everyone; for a skill, which
+ * of the company's agents lose it; it can be installed again from
+ * "Dostępne") and the button.
+ */
+export function removeConfirmation(i: GalleryItem, items: readonly GalleryItem[]): Confirmation {
+  const skill = i.kind === 'skill';
+  const lines = [`${skill ? 'Skill' : 'Agent'} zniknie u wszystkich w firmie. CDC usuwa go na stałe razem z wydaniami; z komputerów zniknie przy najbliższym pobieraniu.`];
+  if (skill) {
+    const users = items.filter((a) => a.kind === 'agent' && a.source !== 'moje' && a.skills.includes(i.name)).map((a) => a.title);
+    lines.push(users.length > 0
+      ? `Agenci firmy, którzy go używają, przestaną go mieć: ${users.join(', ')}.`
+      : 'Jeśli używają go agenci firmy, przestaną go mieć.');
+  }
+  lines.push('Możesz go potem zainstalować ponownie z „Dostępne”.');
+  return { title: `Usunąć „${i.title}” z firmy?`, lines, button: 'Usuń z firmy' };
 }
 
 /** Words of the sources (badges and filters). */
