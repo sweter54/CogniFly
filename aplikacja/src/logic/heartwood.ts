@@ -106,6 +106,11 @@ export interface HwUnsent { space: string; path: string; op: string }
 /** One current problem (`space` empty = general). */
 export interface HwIssue { space: string; message: string }
 
+/** One file the person has open now (the daemon holds its edit back); `space` is `''` when the daemon gave only a path. */
+export interface HwEditing { space: string; path: string }
+/** Progress of the first download of a company's files. */
+export interface HwDownload { active: boolean; bytesDone: number; bytesTotal: number; filesDone: number; filesTotal: number }
+
 /** The `status` answer. */
 export interface HwStatus {
   running: boolean;
@@ -118,6 +123,10 @@ export interface HwStatus {
   issues: HwIssue[];
   /** Changes waiting to be sent, including edits the daemon holds back while a file is open. */
   unsent: HwUnsent[];
+  /** Files open in a program now (`[]` for an older daemon). */
+  editing: HwEditing[];
+  /** First download of the files, `null` for an older daemon. */
+  download: HwDownload | null;
   /** Seconds after which the daemon asks about a file it saw saved without Office (`null` for an older daemon). */
   editPromptDelaySecs: number | null;
   /** Why the daemon paused its sync (an access reason code), or `null` while it runs. */
@@ -225,6 +234,7 @@ const ENTRY_STATES: readonly string[] = ['free', 'writable', 'locked', 'local_ch
 
 /** Polish texts of app-side codes; daemon refusals bring their own. */
 const MESSAGES: Readonly<Record<string, string>> = {
+  DAEMON_OLD: 'Ta wersja Heartwood jest za stara do tej czynności. Zainstaluj nowszą paczkę (.pkg) od administratora firmy.',
   NOT_RUNNING: 'Usługa Heartwood nie odpowiada. Zainstaluj ją poleceniem: heartwood service install',
   NOT_INSTALLED: 'Heartwood nie jest zainstalowany na tym komputerze. Zainstaluj go z paczki (.pkg) od administratora firmy: dwuklik, a gdy macOS odmówi — prawy przycisk, „Otwórz”. Potem uruchom usługę poleceniem: heartwood service install',
   NO_SERVICE: 'Usługa Heartwood nie działa. Zainstaluj ją poleceniem: heartwood service install',
@@ -256,7 +266,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
 export function parseStatus(v: unknown): HwStatus | null {
   const o = record(v);
   if (!o || o.ok === false || typeof o.running !== 'boolean' || typeof o.connected !== 'boolean') return null;
-  const spaces = list(o.spaces, parseSpace);
+  const spaces = Array.isArray(o.spaces) ? rows(o.spaces, parseSpace) : null;
   const pending = optionalRows(o.pending, (x) => texts(x, ['space', 'op', 'path', 'status'], ['toPath', 'message']) as HwPending | null);
   const conflicts = Array.isArray(o.conflicts) ? rows(o.conflicts, parseConflict) : null;
   const skipped = optionalRows(o.skipped, (x) => texts(x, ['space', 'path', 'reason', 'reasonText'], ['suggestion', 'hint']) as HwSkipped | null);
@@ -264,8 +274,37 @@ export function parseStatus(v: unknown): HwStatus | null {
   const issues = optionalRows(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
   const unsent = optionalRows(o.unsent, (x) => texts(x, ['space', 'path', 'op']) as HwUnsent | null);
   if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues || !unsent) return null;
+  const editing = optionalRows(o.editing, parseEditing);
+  if (!editing) return null;
   const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
-  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, unsent, editPromptDelaySecs: isCount(o.editPromptDelaySecs) ? o.editPromptDelaySecs : null, paused };
+  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, unsent, editing, download: parseDownload(o.download), editPromptDelaySecs: isCount(o.editPromptDelaySecs) ? o.editPromptDelaySecs : null, paused };
+}
+
+/**
+ * Reads one open file of `editing`.
+ *
+ * Call: `parseEditing(row)` via `optionalRows`.
+ * Expects: anything; the daemon may send a path or `{ space, path }`.
+ * Output: `{ space, path }` (`space` is `''` for a bare path), or `null` when malformed.
+ */
+function parseEditing(v: unknown): HwEditing | null {
+  if (typeof v === 'string') return v === '' ? null : { space: '', path: v };
+  const t = texts(v, ['path'], ['space']);
+  return t ? { space: t.space ?? '', path: t.path! } : null;
+}
+
+/**
+ * Reads the `download` progress.
+ *
+ * Call: `parseDownload(o.download)`.
+ * Expects: anything.
+ * Output: the progress, or `null` when it is missing or malformed (an older daemon).
+ */
+function parseDownload(v: unknown): HwDownload | null {
+  const o = record(v);
+  if (!o || typeof o.active !== 'boolean') return null;
+  if (!isCount(o.bytesDone) || !isCount(o.bytesTotal) || !isCount(o.filesDone) || !isCount(o.filesTotal)) return null;
+  return { active: o.active, bytesDone: o.bytesDone, bytesTotal: o.bytesTotal, filesDone: o.filesDone, filesTotal: o.filesTotal };
 }
 
 /**
@@ -473,20 +512,6 @@ function texts(v: unknown, required: readonly string[], optional: readonly strin
 }
 
 /**
- * Parses every item of an array.
- *
- * Call: `list(value, parseItem)`.
- * Expects: anything as `value`.
- * Output: the parsed items, or `null` when `value` is not an array
- * or any item fails.
- */
-function list<T>(v: unknown, parse: (item: unknown) => T | null): T[] | null {
-  if (!Array.isArray(v)) return null;
-  const out = v.map(parse);
-  return out.every((x) => x !== null) ? (out as T[]) : null;
-}
-
-/**
  * Parses an optional list, dropping bad rows.
  *
  * Call: `optionalRows(value, parseItem)`.
@@ -665,7 +690,7 @@ export function inBatches<T>(items: readonly T[]): T[][] {
 }
 
 /**
- * Groups paths by space folder (`<root>/<org>/<space>/…`).
+ * Groups paths by space folder (`<root>/<space>/…`: the root is the company's folder).
  *
  * Call: `groupBySpace(paths, root)`.
  * Expects: paths already checked by `isUnderRoot`.
@@ -676,7 +701,7 @@ export function groupBySpace(paths: readonly string[], root: string): string[][]
   const base = root.replace(/\/+$/, '');
   const groups = new Map<string, string[]>();
   for (const p of paths) {
-    const key = p.slice(base.length + 1).split('/').slice(0, 2).join('/');
+    const key = p.slice(base.length + 1).split('/')[0] ?? '';
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
   return [...groups.values()];
@@ -715,11 +740,14 @@ export function hwError(e: unknown): unknown {
  * Output: none for `ok: true`.
  * Throws: `RefusalError(code, text)` for a refusal; `text` is the
  * daemon's message on one line, at most `MAX_REFUSAL_TEXT` chars.
- * A missing or odd code becomes `BAD_RESPONSE` without text.
+ * A missing or odd code becomes `BAD_RESPONSE` without text. A
+ * `BAD_REQUEST` that says the daemon does not know the command
+ * (`unknown variant`, what an older daemon answers) becomes `DAEMON_OLD`.
  */
 export function checkReply(reply: HwReply): void {
   if (reply.ok === true) return;
   if (typeof reply.code !== 'string' || !CODE.test(reply.code)) throw new RefusalError('BAD_RESPONSE', undefined);
+  if (reply.code === 'BAD_REQUEST' && typeof reply.message === 'string' && /unknown variant/i.test(reply.message)) throw new RefusalError('DAEMON_OLD', undefined);
   const text = typeof reply.message === 'string' ? Array.from(oneLine(reply.message)).slice(0, MAX_REFUSAL_TEXT).join('') : '';
   throw new RefusalError(reply.code, text || undefined);
 }

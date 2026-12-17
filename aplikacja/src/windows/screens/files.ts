@@ -4,7 +4,7 @@
 // into the page via textContent only.
 import {
   adoptErrorText, conflictKey, fileErrorText, filesViewModel, lockableTasks, syncSummary, type ConflictRow, type FilesModel, type TaskRef,
-  type UntrackedRow,
+  type UntrackedRow, type WaitingRow,
 } from '../../logic/files-view.js';
 import type { FilesView, HwIssue } from '../../logic/heartwood.js';
 import { RpcError } from '../../logic/rpc.js';
@@ -138,6 +138,40 @@ function showCopyButton(call: Call, copyPath: string): HTMLButtonElement {
     return { text: '', kind: 'info' };
   }));
   return show;
+}
+
+/**
+ * "Wyślij teraz": hands one waiting file (or all of them) to the daemon.
+ *
+ * Call: `sendButton(ctx, label, params)`.
+ * Expects: the label and `files.send` params (`{}` = every waiting change).
+ * Output: the button; it says how many files were sent.
+ */
+function sendButton(ctx: ListContext, label: string, params: { space?: string; path?: string }): HTMLButtonElement {
+  const b = button(label, 'secondary');
+  b.addEventListener('click', () => void runFileAction(b, async () => {
+    const r = await ctx.call('files.send', params, DAEMON_WAIT_MS);
+    ctx.changed();
+    return { text: r.sent === 0 ? 'Nic nie czekało na wysłanie.' : `Wysłano: ${r.sent}.`, kind: 'ok' };
+  }));
+  return b;
+}
+
+/**
+ * One row of "Czeka na wysłanie".
+ *
+ * Call: `waitingItem(ctx, row)`. Expects: a waiting row.
+ * Output: the `<li>`: name (full path in the tooltip), the reason and "Wyślij teraz".
+ */
+function waitingItem(ctx: ListContext, w: WaitingRow): HTMLLIElement {
+  const li = el('li', '', 'node');
+  const rowEl = el('div', '', 'node-row');
+  rowEl.title = `${w.dir ? `${w.dir}/` : ''}${w.name}\n${w.reason}`;
+  const actions = el('span', '', 'row-actions');
+  actions.append(sendButton(ctx, 'Wyślij teraz', { space: w.space, path: w.path }));
+  rowEl.append(el('strong', shortName(w.name, NAME_CHARS), 'file-name'), el('span', w.reason, 'node-why'), actions);
+  li.append(rowEl);
+  return li;
 }
 
 /**
@@ -278,6 +312,10 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
   byId('files-reveal-root').hidden = root === '';
   byId('files-body').hidden = !model.ready;
   fillList('files-issues', null, model.issues.map(issueRow));
+  byId('files-waiting').hidden = model.waiting.length === 0;
+  byId('waiting-title').textContent = `Czeka na wysłanie (${model.waiting.length})`;
+  byId('files-waiting-list').replaceChildren(...model.waiting.map((w) => waitingItem(ctx, w)));
+  byId('files-send-all').replaceChildren(sendButton(ctx, 'Wyślij wszystko teraz', {}));
   // An open task picker keeps its tree; the other changes wait until it closes.
   if (!document.querySelector('#files-issue-tree select')) {
     const redraw = (): void => draw(ctx, model, root);

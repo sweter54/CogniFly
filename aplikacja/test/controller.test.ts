@@ -1080,7 +1080,7 @@ describe('Controller', () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       hw.calls = [];
-      hw.picked = [`${ROOT}/pilot/w1/a.docx`, '/Users/m/Desktop/x.docx'];
+      hw.picked = [`${ROOT}/w1/a.docx`, '/Users/m/Desktop/x.docx'];
       await expect(c.handlers()['task.lockFiles']!({ id: lockId })).rejects.toMatchObject({ code: 'OUTSIDE' });
       expect(hw.calls).toEqual([]);
     });
@@ -1088,7 +1088,7 @@ describe('Controller', () => {
     it('lockFiles locks the picked files per space with the work id and keeps no memory', async () => {
       const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      const picked = [`${ROOT}/pilot/w1/a.docx`, `${ROOT}/pilot/w2/b.xlsx`];
+      const picked = [`${ROOT}/w1/a.docx`, `${ROOT}/w2/b.xlsx`];
       hw.picked = picked;
       expect(await c.handlers()['task.lockFiles']!({ id: lockId })).toEqual({ paths: picked });
       expect(daemonCalls(hw)).toEqual([
@@ -1101,7 +1101,7 @@ describe('Controller', () => {
     it('lockFiles and releaseFiles send at most 98 paths per request', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      hw.picked = Array.from({ length: 150 }, (_, i) => `${ROOT}/pilot/w1/f${i}.docx`);
+      hw.picked = Array.from({ length: 150 }, (_, i) => `${ROOT}/w1/f${i}.docx`);
       await c.handlers()['task.lockFiles']!({ id: lockId });
       expect(daemonCalls(hw).filter((r) => r.cmd === 'lock').map((r) => (r.paths as string[]).length)).toEqual([98, 52]);
       hw.calls = [];
@@ -1127,7 +1127,7 @@ describe('Controller', () => {
     it('a daemon refusal surfaces as its code', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      hw.picked = [`${ROOT}/pilot/w1/a.docx`];
+      hw.picked = [`${ROOT}/w1/a.docx`];
       hw.reply = () => ({ ok: false, code: 'LOCKED', message: 'Plik blokuje Ania.' });
       await expect(c.handlers()['task.lockFiles']!({ id: lockId })).rejects.toMatchObject({ code: 'LOCKED' });
     });
@@ -1255,7 +1255,7 @@ describe('Controller', () => {
       await expect(h['files.requestRelease']!({ space: 'ws:w1', path: 'a/' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       await expect(h['files.download']!({ space: 'ws:w1', path: 'a/', version: 2 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       await expect(h['files.history']!({ space: 'ws:w1', path: '../' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-      await expect(h['files.history']!({ space: 'ws:w1', path: `${ROOT}/pilot/w1/a.docx` })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(h['files.history']!({ space: 'ws:w1', path: `${ROOT}/w1/a.docx` })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       expect(daemonCalls(hw)).toEqual([]);
     });
 
@@ -1263,22 +1263,22 @@ describe('Controller', () => {
       const { c, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       (ports.heartwood.call as ReturnType<typeof vi.fn>).mockRejectedValueOnce('NOT_RUNNING');
-      await expect(c.handlers()['files.history']!({ path: `${ROOT}/pilot/w1/a.docx` })).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+      await expect(c.handlers()['files.history']!({ path: `${ROOT}/w1/a.docx` })).rejects.toMatchObject({ code: 'NOT_RUNNING' });
     });
 
     it('history, download and restore pass checked params to the daemon', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      const path = `${ROOT}/pilot/w1/a.docx`;
+      const path = `${ROOT}/w1/a.docx`;
       const version = { seq: 3, versionId: 'v3', sha256: 'ab', size: 1, author: 'ania', at: '2026-11-19T10:00:00Z', kind: 'put' };
       hw.reply = (req) => {
         if (req.cmd === 'history') return { ok: true, space: 'ws:w1', path: 'a.docx', versions: [version] };
-        if (req.cmd === 'download') return { ok: true, copy: `${ROOT}/pilot/w1/a (v3).docx` };
+        if (req.cmd === 'download') return { ok: true, copy: `${ROOT}/w1/a (v3).docx` };
         return { ok: true };
       };
       const h = c.handlers();
       expect(await h['files.history']!({ path })).toEqual({ versions: [version], path });
-      expect(await h['files.download']!({ path, version: 3 })).toEqual({ copy: `${ROOT}/pilot/w1/a (v3).docx` });
+      expect(await h['files.download']!({ path, version: 3 })).toEqual({ copy: `${ROOT}/w1/a (v3).docx` });
       expect(await h['files.restore']!({ path, version: 3 })).toEqual({ ok: true });
       expect(hw.calls).toContainEqual({ cmd: 'restore', path, version: 3 });
       await expect(h['files.download']!({ path, version: -1 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
@@ -1300,14 +1300,14 @@ describe('Controller', () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
       expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: null });
-      hw.picked = [`${ROOT}/pilot/w1/a.docx`];
-      expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: `${ROOT}/pilot/w1/a.docx` });
+      hw.picked = [`${ROOT}/w1/a.docx`];
+      expect(await c.handlers()['files.pickPath']!({})).toEqual({ path: `${ROOT}/w1/a.docx` });
     });
 
     it('a daemon refusal reaches the window with its code and Polish text', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       await c.start();
-      hw.picked = [`${ROOT}/pilot/w1/a.docx`];
+      hw.picked = [`${ROOT}/w1/a.docx`];
       hw.reply = () => ({ ok: false, code: 'LOCKED', message: 'Plik blokuje Ania.' });
       const b = memoryBus();
       await rpcServer(b('background'), c.handlers(), errorCode, errorDetail);
@@ -1335,24 +1335,50 @@ describe('Controller', () => {
       expect(c.current().files.counts).toEqual({ conflicts: 2, unsent: 7 });
     });
 
+    it('files.send hands every waiting change to the daemon, space by space, and keeps the locks', async () => {
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      const unsent = [{ space: 'ws:a', path: 'x.xlsx', op: 'put' }, { space: 'ws:b', path: 'y.docx', op: 'put' }, { space: 'ws:a', path: 'Dir/z.docx', op: 'put' }];
+      hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, unsent } : { ok: true });
+      await c.start();
+      const sent: unknown[] = [];
+      const before = hw.reply;
+      hw.reply = (req) => { if (req.cmd === 'send') sent.push(req); return before(req); };
+      expect(await c.handlers()['files.send']!({})).toEqual({ sent: 3 });
+      expect(sent).toEqual([
+        { cmd: 'send', space: 'ws:a', paths: ['x.xlsx', 'Dir/z.docx'], keepLock: true },
+        { cmd: 'send', space: 'ws:b', paths: ['y.docx'], keepLock: true },
+      ]);
+    });
+
+    it('files.send sends one file when asked and refuses a bad path', async () => {
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      const sent: unknown[] = [];
+      hw.reply = (req) => { if (req.cmd === 'send') sent.push(req); return req.cmd === 'status' ? STATUS_REPLY : { ok: true }; };
+      await c.start();
+      expect(await c.handlers()['files.send']!({ space: 'ws:a', path: 'x.xlsx' })).toEqual({ sent: 1 });
+      expect(sent).toEqual([{ cmd: 'send', space: 'ws:a', paths: ['x.xlsx'], keepLock: true }]);
+      await expect(c.handlers()['files.send']!({ space: 'ws:a', path: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await expect(c.handlers()['files.send']!({ space: 'ws:a' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    });
+
     it('files.reveal opens the local folder of a selected space under the root', async () => {
       const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
+      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
       hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
       await c.start();
       const h = c.handlers();
       expect(await h['files.reveal']!({ space: 'ws:w1', folder: '' })).toEqual({ ok: true });
       await h['files.reveal']!({ space: 'ws:w1', folder: 'Oferty/2026/' });
-      expect(ports.revealFolder).toHaveBeenNthCalledWith(1, `${ROOT}/pilot/w1`);
-      expect(ports.revealFolder).toHaveBeenNthCalledWith(2, `${ROOT}/pilot/w1/Oferty/2026`);
+      expect(ports.revealFolder).toHaveBeenNthCalledWith(1, `${ROOT}/w1`);
+      expect(ports.revealFolder).toHaveBeenNthCalledWith(2, `${ROOT}/w1/Oferty/2026`);
       await h['files.reveal']!({ space: 'ws:w1', folder: 'Narzedzia/Evil.app' });
-      expect(ports.revealFolder).toHaveBeenLastCalledWith(`${ROOT}/pilot/w1/Narzedzia/Evil.app`);
+      expect(ports.revealFolder).toHaveBeenLastCalledWith(`${ROOT}/w1/Narzedzia/Evil.app`);
       expect(ports.openUrl).not.toHaveBeenCalled();
     });
 
     it('files.reveal refuses bad folders, unselected spaces and paths outside the root', async () => {
       const { c, hw, ports } = setup({ workFolder: '/Users/m/repo', tasks: [] });
-      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/pilot/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'ws:x', folder: '/tmp/x', lastSeq: 1, serverSeq: 1, unsent: 0 }];
+      const spaces = [{ space: 'ws:w1', folder: `${ROOT}/w1`, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'ws:x', folder: '/tmp/x', lastSeq: 1, serverSeq: 1, unsent: 0 }];
       hw.reply = (req) => (req.cmd === 'status' ? { ...STATUS_REPLY, spaces } : { ok: true });
       await c.start();
       const h = c.handlers();
@@ -1374,8 +1400,8 @@ describe('Controller', () => {
     });
 
     describe('adopt, resolve and conflict copies', () => {
-      const W1 = `${ROOT}/pilot/w1`;
-      const SPACES = [{ space: 'ws:w1', folder: W1, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'user:u-me', folder: `${ROOT}/pilot/Prywatne`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
+      const W1 = `${ROOT}/w1`;
+      const SPACES = [{ space: 'ws:w1', folder: W1, lastSeq: 1, serverSeq: 1, unsent: 0 }, { space: 'user:u-me', folder: `${ROOT}/Prywatne`, lastSeq: 1, serverSeq: 1, unsent: 0 }];
       const mine = task(7, 'w_trakcie', { ownerSub: ME, title: 'Oferta: Acme/2026' });
       const notMine = task(8, 'w_trakcie', { ownerSub: 'sub-ania' });
       const dir = (path: string) => ({ path, localPath: null, folder: true, state: 'free', lockFolder: false });
@@ -1451,9 +1477,9 @@ describe('Controller', () => {
         await expect(h['files.adopt']!({ paths: 'x', taskId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
         await expect(h['files.adopt']!({ paths: ['/etc/passwd'], taskId })).rejects.toMatchObject({ code: 'OUTSIDE' });
         await expect(h['files.adopt']!({ paths: [`${W1}/../x`], taskId })).rejects.toMatchObject({ code: 'OUTSIDE' });
-        await expect(h['files.adopt']!({ paths: [`${W1}/a`, `${ROOT}/pilot/w2/b`], taskId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-        await expect(h['files.adopt']!({ paths: [`${ROOT}/pilot/Prywatne/a`], taskId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-        await expect(h['files.adopt']!({ paths: [`${ROOT}/pilot/w9/a`], taskId })).rejects.toMatchObject({ code: 'NOT_LOCAL' });
+        await expect(h['files.adopt']!({ paths: [`${W1}/a`, `${ROOT}/w2/b`], taskId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        await expect(h['files.adopt']!({ paths: [`${ROOT}/Prywatne/a`], taskId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        await expect(h['files.adopt']!({ paths: [`${ROOT}/w9/a`], taskId })).rejects.toMatchObject({ code: 'NOT_LOCAL' });
         expect(daemonCalls(hw)).toEqual([]);
       });
 

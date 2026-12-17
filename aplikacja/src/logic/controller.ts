@@ -486,6 +486,7 @@ export class Controller {
         await this.fileAction({ cmd: 'unselect', ...scopeParams(p), yes: field(p, 'yes') === true });
         return { ok: true };
       },
+      'files.send': async (p) => this.sendNow(p),
       'files.pickPath': () => this.pickPath(),
       'files.tree': async (p) => this.tree(treeParams(p)),
       'files.lockFor': async (p) => {
@@ -1159,6 +1160,35 @@ export class Controller {
     }
     checkReply(reply);
     return reply;
+  }
+
+  /**
+   * Sends the changes waiting in the person's folder now ("Wyślij teraz").
+   *
+   * Call: rpc `files.send`.
+   * Expects: `space` + `path` for one file, or nothing for every change
+   * the daemon lists as unsent (read fresh, so a file sent meanwhile is not sent twice).
+   * Output: how many files were handed to the daemon; the locks stay.
+   * Throws: `BAD_REQUEST` for a bad space or path, else like `hwCall`
+   * (the daemon refuses what it cannot send, e.g. a file open in a program).
+   */
+  private async sendNow(params: unknown): Promise<{ sent: number }> {
+    const one = field(params, 'path') !== undefined || field(params, 'space') !== undefined ? spacePathParams(params) : null;
+    const targets = one ? [one] : (parseStatus(await this.hwCall({ cmd: 'status' }))?.unsent ?? []).filter((u) => isName(u.space) && isSpacePath(u.path));
+    const bySpace = new Map<string, string[]>();
+    for (const t of targets) bySpace.set(t.space, [...(bySpace.get(t.space) ?? []), t.path]);
+    let sent = 0;
+    try {
+      for (const [space, paths] of bySpace) {
+        for (const batch of inBatches(paths)) {
+          await this.hwCall({ cmd: 'send', space, paths: batch, keepLock: true });
+          sent += batch.length;
+        }
+      }
+    } finally {
+      void this.refreshFiles(this.session.epoch());
+    }
+    return { sent };
   }
 
   /**

@@ -37,6 +37,9 @@ const MEDIUM_WAIT: Duration = Duration::from_secs(30);
 const LONG_WAIT: Duration = Duration::from_secs(120);
 /// Answer timeout of a liveness probe.
 const PROBE_WAIT: Duration = Duration::from_secs(1);
+/// Answer timeout of the one repeat of a probe that timed out (a busy
+/// daemon, e.g. during a big download, answers late but does answer).
+const PROBE_RETRY_WAIT: Duration = Duration::from_secs(4);
 /// Longest accepted answer line (without the newline).
 const MAX_LINE: u64 = 1024 * 1024;
 
@@ -95,10 +98,16 @@ pub async fn call(
 /// Call: `probe(&socket).await` from `service::detect`.
 /// Expects: a socket path (it may not exist).
 /// Output: `true` when a `status` request gets any JSON answer
-/// within `PROBE_WAIT`, else `false`.
+/// within `PROBE_WAIT`, or, when it only timed out, within
+/// `PROBE_RETRY_WAIT` of a second try; else `false` (a missing socket
+/// is not retried).
 pub async fn probe(path: &Path) -> bool {
     let req = serde_json::json!({ "cmd": "status" });
-    call(path, &req, PROBE_WAIT).await.is_ok()
+    match call(path, &req, PROBE_WAIT).await {
+        Ok(_) => true,
+        Err(e) if e == "TIMEOUT" => call(path, &req, PROBE_RETRY_WAIT).await.is_ok(),
+        Err(_) => false,
+    }
 }
 
 /// Connects, writes the request and parses the answer line.
@@ -169,6 +178,23 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
         assert!(!probe(&path).await);
+    }
+
+    #[tokio::test]
+    async fn probe_waits_for_a_busy_daemon_once_more() {
+        let path = temp_socket();
+        let listener = UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            // Every connection is answered after 2 s: the first try gives up, the repeat waits long enough.
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (_r, mut w) = stream.into_split();
+                    tokio::time::sleep(Duration::from_millis(2000)).await;
+                    let _ = w.write_all(b"{\"ok\":true}\n").await;
+                });
+            }
+        });
+        assert!(probe(&path).await);
     }
 
     #[tokio::test]

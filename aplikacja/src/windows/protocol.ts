@@ -168,6 +168,8 @@ export interface Methods {
   'files.restore': { params: { path: string; version: number }; result: { ok: true } };
   'files.select': { params: { space: string; topics?: string[] }; result: { ok: true } };
   'files.unselect': { params: { space: string; topics?: string[]; yes: boolean }; result: { ok: true } };
+  /** With `space` + `path` one file, else every change waiting to be sent; `sent` counts the files. */
+  'files.send': { params: { space?: string; path?: string }; result: { sent: number } };
   'files.pickPath': { params: Record<string, never>; result: { path: string | null } };
   'task.lockFiles': { params: { id: string }; result: { paths: string[] } };
   /** With `space` + `path` one lock, else every visible lock. */
