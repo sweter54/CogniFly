@@ -48,35 +48,35 @@
       </section>
 
       <section id="screen-login" hidden>
-        <img class="logo login-logo" src="/logo.png" alt="" width="56" height="56" />
-        <ol class="steps" aria-label="Postęp logowania">
-          <li data-step="email">1. E-mail</li>
-          <li data-step="code">2. Kod z maila</li>
-          <li data-step="folder">3. Folder pracy</li>
-          <li data-step="done">4. Gotowe</li>
-        </ol>
-
-        <div data-pane="email">
+        <img class="logo login-logo" src="/logo.png" alt="" width="72" height="72" />
+        <div class="login-carousel"><div class="login-track">
+        <div data-pane="start">
           <h1>Witaj w CogniFly</h1>
-          <p>CogniFly pokazuje zadania Twojej firmy i powiadamia Cię, gdy pojawi się nowe zadanie albo eskalacja.
-            Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
+          <p>Zadania Twojej firmy i powiadomienia w jednym miejscu. Logujesz się adresem e-mail, bez hasła.</p>
+          <div class="actions"><button type="button" id="login-start">Zaloguj</button></div>
+        </div>
+
+        <div data-pane="email" hidden>
+          <h1>Podaj swój e-mail</h1>
+          <p>Użyj adresu, który podałeś firmie. Wyślemy na niego jednorazowy kod.</p>
           <form id="email-form" novalidate>
-            <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
-            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Wyślij kod</button></div>
+            <label>Adres e-mail <input name="email" type="email" autocomplete="email" placeholder="imie@firma.pl" required /></label>
+            <div class="actions"><button type="submit">Wyślij kod</button><button type="button" class="secondary login-cancel" hidden>Anuluj</button></div>
           </form>
         </div>
 
         <div data-pane="code" hidden>
           <h1>Wpisz kod z e-maila</h1>
-          <p>Wysłaliśmy jednorazowy kod na <strong id="email-shown"></strong>. Kod jest ważny ok. 3 minuty.</p>
-          <p class="hint">Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong>.</p>
+          <p>Wysłaliśmy kod na <strong id="email-shown"></strong>. Jest ważny ok. 3 minuty. Nie ma go? Zajrzyj do folderu Spam.</p>
           <form id="code-form" novalidate>
-            <label>Kod <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+            <label>Kod <input name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required /></label>
             <div class="actions">
-              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
-              <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
-              <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
               <button type="submit">Zaloguj</button>
+              <div class="links">
+                <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
+                <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
+                <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
+              </div>
             </div>
           </form>
         </div>
@@ -86,7 +86,7 @@
           <p>Tu otworzy się sesja Claude po kliknięciu „Pracuj w Claude” — najlepiej folder z Twoim projektem
             (np. klon repozytorium). Pliki firm synchronizuje osobno Heartwood, w ich własnych folderach.</p>
           <div class="folder-choice">
-            <button type="button" id="setup-pick-folder">Wybierz folder…</button>
+            <button type="button" id="setup-pick-folder" class="secondary">Wybierz folder…</button>
             <code id="setup-folder" class="muted">Nie wybrano folderu</code>
           </div>
           <div class="actions"><button type="button" id="setup-folder-next" disabled>Dalej</button></div>
@@ -96,13 +96,20 @@
           <h1>Gotowe!</h1>
           <p>Jesteś zalogowany jako <strong id="email-done"></strong>.</p>
           <ul class="guide">
-            <li>Ikona <strong>CogniFly</strong> przy zegarze pokazuje liczbę zadań, które na Ciebie czekają.</li>
-            <li>Gdy pojawi się nowe zadanie lub eskalacja, dostaniesz powiadomienie. Kliknij je, aby otworzyć skrzynkę.</li>
-            <li>Pliki firmy synchronizuje Heartwood. Ekran <strong>Pliki</strong> pokazuje, czy działa, a gdy czegoś brakuje (program, usługa albo folder firmy) — co zrobić.</li>
-            <li>To okno możesz zamknąć — CogniFly działa dalej w tle. Wrócisz tu z menu ikony.</li>
+            <li><strong>Ikona w pasku menu</strong><span>Pokazuje, ile zadań na Ciebie czeka.</span></li>
+            <li><strong>Powiadomienia</strong><span>O nowym zadaniu lub eskalacji.</span></li>
+            <li><strong>Pliki firmy</strong><span>Synchronizuje Heartwood, stan w ekranie Pliki.</span></li>
           </ul>
           <div class="actions"><button type="button" data-go="inbox">Przejdź do skrzynki</button></div>
         </div>
+        </div></div>
+        <ol class="dots" aria-label="Kroki logowania">
+          <li data-step="start" aria-label="Krok: start"></li>
+          <li data-step="email" aria-label="Krok: e-mail"></li>
+          <li data-step="code" aria-label="Krok: kod z maila"></li>
+          <li data-step="folder" aria-label="Krok: folder pracy"></li>
+          <li data-step="done" aria-label="Krok: gotowe"></li>
+        </ol>
       </section>
 
       <section id="screen-inbox" hidden>
