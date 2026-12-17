@@ -37,8 +37,15 @@ export interface CatalogEntry {
   origin: CatalogOrigin | null;
 }
 
-/** Path of the company's page in the Platforma panel where an admin asks MCS for an item (`{org}` replaced). */
+/**
+ * Path of the company's page in the Platforma panel where an admin asks MCS
+ * for an item (`{org}` replaced). The anchor `#katalog-<key>` (key without
+ * `-vN`) leads to that item's request form.
+ */
 export const REQUEST_PAGE_PATH = '/panel/firma/{org}/skille';
+
+/** Anchor of a catalog item on the request page (`{key}` replaced). */
+export const REQUEST_ANCHOR = '#katalog-{key}';
 
 /** Most pages of the catalog read at once (50 items each). */
 export const CATALOG_MAX_PAGES = 20;
@@ -165,15 +172,29 @@ export function isOriginLink(url: unknown): url is string {
 }
 
 /**
- * Address of the company's request page in the Platforma panel.
+ * Address of an item's request form in the company's Platforma panel.
  *
- * Call: `requestPageUrl(config.identityUrl, 'pilot')`.
- * Expects: the Platforma base address (the panel is served there) and a
- * company id.
- * Output: the address of `REQUEST_PAGE_PATH` for that company.
+ * Call: `requestPageUrl(config.identityUrl, 'pilot', 'ext-xlsx')`.
+ * Expects: the Platforma base address (the panel is served there), a
+ * company id and a catalog key (a `-vN` ending is dropped).
+ * Output: `REQUEST_PAGE_PATH` for that company with `REQUEST_ANCHOR`.
  */
-export function requestPageUrl(base: string, org: string): string {
-  return base.replace(/\/+$/, '') + REQUEST_PAGE_PATH.replace('{org}', encodeURIComponent(org));
+export function requestPageUrl(base: string, org: string, key: string): string {
+  const anchor = REQUEST_ANCHOR.replace('{key}', encodeURIComponent(key.replace(/-v\d+$/, '')));
+  return base.replace(/\/+$/, '') + REQUEST_PAGE_PATH.replace('{org}', encodeURIComponent(org)) + anchor;
+}
+
+/**
+ * Path of the licence file in the repository.
+ *
+ * Call: `licencePath(origin)`.
+ * Expects: an origin; Platforma gives `licenceFile` relative to the
+ * item's folder (`path`).
+ * Output: e.g. `document-skills/pdf/LICENSE.txt`; `null` without a file.
+ */
+export function licencePath(o: CatalogOrigin): string | null {
+  if (!o.licenceFile) return null;
+  return o.path === '' ? o.licenceFile : `${o.path}/${o.licenceFile}`;
 }
 
 /**

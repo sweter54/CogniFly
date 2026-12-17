@@ -135,7 +135,7 @@ export interface Methods {
   /** "Aktualizuj dla firmy" (admin): the catalog's latest version for the company, then `skille aktualizuj`. */
   'skills.upgrade': { params: { kind: 'skill' | 'agent'; key: string }; result: FirmInstallResult };
   /** "Poproś MCS o udostępnienie": opens the company's page in the Platforma panel. */
-  'skills.requestAccess': { params: Record<string, never>; result: { ok: true } };
+  'skills.requestAccess': { params: { key: string }; result: { ok: true } };
   /** "Otwórz w GitHubie": the origin of an external item (only a GitHub tree link of a commit). */
   'skills.openOrigin': { params: { url: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */

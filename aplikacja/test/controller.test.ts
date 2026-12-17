@@ -2133,8 +2133,11 @@ describe('skills and agents', () => {
 
   it('"Poproś MCS o udostępnienie" opens the company page of the panel; origins open only on GitHub', async () => {
     const { c, ports } = await running();
-    await c.handlers()['skills.requestAccess']!({});
-    expect(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).toBe(`${DEFAULT_CONFIG.identityUrl}/panel/firma/pilot/skille`);
+    await c.handlers()['skills.requestAccess']!({ key: 'ext-xlsx-v2' });
+    expect(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).toBe(`${DEFAULT_CONFIG.identityUrl}/panel/firma/pilot/skille#katalog-ext-xlsx`);
+    for (const bad of [{}, { key: 'X#y' }, { key: '../a' }]) {
+      await expect(c.handlers()['skills.requestAccess']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
     const link = `https://github.com/anthropics/skills/tree/${SHA}/skills/pdf`;
     await c.handlers()['skills.openOrigin']!({ url: link });
     expect(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).toBe(link);

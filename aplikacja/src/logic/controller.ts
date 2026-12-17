@@ -408,7 +408,11 @@ export class Controller {
       'skills.openAgent': (p) => this.guarded(() => this.openAgent(itemNameParam(p))),
       'skills.install': (p) => this.guarded(() => this.skills().installForFirm(catalogTargetParam(p))),
       'skills.upgrade': (p) => this.guarded(() => this.skills().upgradeForFirm(catalogTargetParam(p))),
-      'skills.requestAccess': () => this.guarded(() => this.openExternal(requestPageUrl(this.config.identityUrl, this.config.company))),
+      'skills.requestAccess': (p) => this.guarded(() => {
+        const key = field(p, 'key');
+        if (typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
+        return this.openExternal(requestPageUrl(this.config.identityUrl, this.config.company, key));
+      }),
       'skills.openOrigin': (p) => this.guarded(() => {
         const url = field(p, 'url');
         if (!isOriginLink(url)) throw new AppError('BAD_REQUEST');
@@ -2240,6 +2244,9 @@ function itemNameParam(params: unknown): string {
   throw new AppError('BAD_REQUEST');
 }
 
+/** A catalog key as the rpc takes it (also with a `-vN` ending). */
+const CATALOG_KEY_RE = /^[a-z][a-z0-9-]{2,63}$/;
+
 /**
  * Reads a catalog item from rpc params.
  *
@@ -2251,7 +2258,7 @@ function itemNameParam(params: unknown): string {
 function catalogTargetParam(params: unknown): CatalogTarget {
   const kind = field(params, 'kind');
   const key = field(params, 'key');
-  if ((kind !== 'skill' && kind !== 'agent') || typeof key !== 'string' || !/^[a-z][a-z0-9-]{2,63}$/.test(key)) throw new AppError('BAD_REQUEST');
+  if ((kind !== 'skill' && kind !== 'agent') || typeof key !== 'string' || !CATALOG_KEY_RE.test(key)) throw new AppError('BAD_REQUEST');
   return { kind, key };
 }
 

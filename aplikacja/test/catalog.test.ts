@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  REQUEST_PAGE_PATH, entryOf, isOriginLink, originLink, parseCatalogPage, parseEntry, parseOrigin, requestPageUrl,
+  REQUEST_ANCHOR, REQUEST_PAGE_PATH, entryOf, licencePath, isOriginLink, originLink, parseCatalogPage, parseEntry, parseOrigin, requestPageUrl,
 } from '../src/logic/catalog.js';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
-const origin = { type: 'external', repo: 'anthropics/skills', path: 'skills/pdf', commit: SHA, licence: 'Apache-2.0', licenceFile: null, scripts: true };
+const origin = { type: 'external' as const, repo: 'anthropics/skills', path: 'skills/pdf', commit: SHA, licence: 'Apache-2.0', licenceFile: null, scripts: true };
 const item = (over: Record<string, unknown> = {}) => ({
   key: 'ext-pdf', kind: 'skill', handle: 'pdf', title: 'PDF', description: 'Czyta PDF.', products: ['cdc'], metadata: {},
   version: 2, status: 'published', publishedAt: '2026-12-17T10:00:00Z', publishedBy: 'mcs', ...over,
@@ -79,6 +79,14 @@ describe('catalog keys and links', () => {
 
   it('builds the request page of the company in the panel from one constant', () => {
     expect(REQUEST_PAGE_PATH).toBe('/panel/firma/{org}/skille');
-    expect(requestPageUrl('https://x.execute-api.eu-central-1.amazonaws.com/', 'pilot-ksiegowosc')).toBe('https://x.execute-api.eu-central-1.amazonaws.com/panel/firma/pilot-ksiegowosc/skille');
+    expect(REQUEST_ANCHOR).toBe('#katalog-{key}');
+    expect(requestPageUrl('https://x.execute-api.eu-central-1.amazonaws.com/', 'pilot-ksiegowosc', 'ext-xlsx')).toBe('https://x.execute-api.eu-central-1.amazonaws.com/panel/firma/pilot-ksiegowosc/skille#katalog-ext-xlsx');
+    expect(requestPageUrl('https://x.example', 'pilot', 'ksiegowa-v3')).toBe('https://x.example/panel/firma/pilot/skille#katalog-ksiegowa');
+  });
+
+  it('puts the licence file, given relative to the item folder, under the item path', () => {
+    expect(licencePath({ ...origin, path: 'document-skills/pdf', licenceFile: 'LICENSE.txt' })).toBe('document-skills/pdf/LICENSE.txt');
+    expect(licencePath({ ...origin, path: '', licenceFile: 'LICENSE' })).toBe('LICENSE');
+    expect(licencePath({ ...origin, licenceFile: null })).toBeNull();
   });
 });

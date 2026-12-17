@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { CdcAgent, CdcMeItem } from '@cognifly/wspolne/cdc';
 import type { CatalogEntry, CatalogOrigin } from '../src/logic/catalog.js';
 import {
-  disabledAgents, emptyText, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
-  offerNote, offerState, offers, panelCounts, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
+  disabledAgents, emptyText, filterFor, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
+  offerNote, offerState, offers, panelCounts, panelFilters, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
 } from '../src/logic/gallery.js';
 import { parseSkillsList, type SkillRow } from '../src/logic/skills.js';
 
@@ -302,5 +302,16 @@ describe('keyboard selection', () => {
     expect(moveSelection(['a', 'b', 'c'], 'a', -1)).toBe('a');
     expect(moveSelection(['a', 'b'], null, 1)).toBe('a');
     expect(moveSelection([], 'a', 1)).toBeNull();
+  });
+});
+
+describe('filters per panel', () => {
+  it('"Dostępne" has no "Firma" and "Moje"; a missing filter falls back to "Wszystkie"', () => {
+    expect(panelFilters('zainstalowane')).toEqual(['wszystkie', 'firma', 'mcs', 'zewnetrzne', 'moje']);
+    expect(panelFilters('dostepne')).toEqual(['wszystkie', 'mcs', 'zewnetrzne']);
+    expect(filterFor('dostepne', 'firma')).toBe('wszystkie');
+    expect(filterFor('dostepne', 'moje')).toBe('wszystkie');
+    expect(filterFor('dostepne', 'zewnetrzne')).toBe('zewnetrzne');
+    expect(filterFor('zainstalowane', 'mcs')).toBe('mcs');
   });
 });

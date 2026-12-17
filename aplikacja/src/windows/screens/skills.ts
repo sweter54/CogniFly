@@ -9,9 +9,9 @@
 // Every text written by people (descriptions, notes, previews, origins)
 // goes into the page as `textContent` only.
 import type { ReleasePreview } from '@cognifly/wspolne/cdc';
-import { originLink, shortCommit, type CatalogOrigin } from '../../logic/catalog.js';
+import { licencePath, originLink, shortCommit, type CatalogOrigin } from '../../logic/catalog.js';
 import {
-  FILTERS, FILTER_LABEL, SOURCE_LABEL, emptyText, fold, inFilter, installedGroups, keepSelection, lockedText, moveSelection,
+  FILTERS, FILTER_LABEL, filterFor, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter, installedGroups, keepSelection, lockedText, moveSelection,
   offerNote, offerState, panelCounts, summary, visibleOffers, type GalleryItem, type OfferItem, type Panel, type RowState,
   type Source, type SourceFilter,
 } from '../../logic/gallery.js';
@@ -291,8 +291,10 @@ export function mountSkills(call: Call): SkillsScreen {
       b.setAttribute('aria-selected', String(p === panel));
       b.querySelector('.count')!.textContent = String(counts[p]);
     }
+    const shown = panelFilters(panel);
     for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('#skills-filter button'))) {
       b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
+      b.hidden = !shown.includes(b.dataset.filter as SourceFilter);
     }
     drawPanelNote(v);
     selected = keepSelection(rowKeys(v), selected);
@@ -483,7 +485,7 @@ export function mountSkills(call: Call): SkillsScreen {
   }
 
   /**
-   * Draws "Źródła" (in "Zainstalowane"): private ones for "Moje", the
+   * Draws "Do wydania" (in "Zainstalowane"): private ones for "Moje", the
    * company's for "Firma" to a person who may release them, both for
    * "Wszystkie".
    *
@@ -493,7 +495,7 @@ export function mountSkills(call: Call): SkillsScreen {
   function drawSources(v: SkillsView): void {
     const list = panel !== 'zainstalowane' ? [] : v.sources.filter((s) => (s.scope === 'osoba' ? inFilter('moje', filter) : s.canRelease && inFilter('firma', filter)));
     byId('skills-sources').hidden = list.length === 0;
-    byId('sources-hint').textContent = 'Źródła w Heartwood, które możesz wydać: Twoje (Prywatne) i firmy, gdy masz do tego prawo. Wydaną wersję każdy dostaje po „Pobierz”.';
+    byId('sources-hint').textContent = 'Skille i agenci w Heartwood, które możesz wydać: Twoje (Prywatne) i firmy, gdy masz do tego prawo. Wydaną wersję każdy dostaje po „Pobierz”.';
     fill('sources-list', list.map((s) => {
       const go = button('Wydaj…', 'secondary act');
       go.addEventListener('click', () => void openRelease(s));
@@ -566,7 +568,8 @@ export function mountSkills(call: Call): SkillsScreen {
     commit.title = o.commit;
     fact('Commit', commit, document.createTextNode(' '), link);
     fact('Licencja', el('span', o.licence ?? 'brak licencji w repozytorium'));
-    if (o.licenceFile) fact('Plik licencji', el('code', o.licenceFile));
+    const file = licencePath(o);
+    if (file) fact('Plik licencji', el('code', file));
     fill('skill-detail-origin-facts', facts);
   }
 
@@ -589,7 +592,7 @@ export function mountSkills(call: Call): SkillsScreen {
     } else if (o.action === 'request') {
       const ask = button('Poproś MCS o udostępnienie', 'secondary act');
       ask.addEventListener('click', () => void run(async () => {
-        await call('skills.requestAccess', {});
+        await call('skills.requestAccess', { key: o.catalogKey });
         return 'Otwieram panel firmy w przeglądarce. Prośbę wyślesz przy tej pozycji w „Z katalogu MCS”.';
       }));
       out.push(ask);
@@ -895,6 +898,7 @@ export function mountSkills(call: Call): SkillsScreen {
     byId(`skills-panel-${p}`).addEventListener('click', () => {
       if (panel === p) return;
       panel = p;
+      filter = filterFor(panel, filter);
       selected = null;
       opened = false;
       if (view) drawList(view);

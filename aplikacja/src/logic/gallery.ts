@@ -21,6 +21,26 @@ export type SourceFilter = 'wszystkie' | Source;
 /** Order of the filters on the screen. */
 export const FILTERS: readonly SourceFilter[] = ['wszystkie', 'firma', 'mcs', 'zewnetrzne', 'moje'];
 
+/**
+ * Filters a panel shows: "Dostępne" holds only MCS and external items.
+ *
+ * Call: `panelFilters('dostepne')`.
+ * Output: the filters in screen order.
+ */
+export function panelFilters(panel: Panel): readonly SourceFilter[] {
+  return panel === 'dostepne' ? FILTERS.filter((f) => f !== 'firma' && f !== 'moje') : FILTERS;
+}
+
+/**
+ * The filter to keep when the panel changes.
+ *
+ * Call: `filterFor('dostepne', 'firma')`.
+ * Output: the same filter when the panel has it, otherwise "wszystkie".
+ */
+export function filterFor(panel: Panel, filter: SourceFilter): SourceFilter {
+  return panelFilters(panel).includes(filter) ? filter : 'wszystkie';
+}
+
 /** What is on disk compared with what the person gets. */
 export type DiskState = 'aktualny' | 'do pobrania' | 'do usunięcia' | 'wyłączony';
 
