@@ -100,6 +100,54 @@ describe('skill cognifly', () => {
   });
 });
 
+describe('skill zapisz-jako-skill', () => {
+  const TEXT = read('skills', 'zapisz-jako-skill', 'SKILL.md');
+  const [, header, body] = TEXT.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/) ?? [];
+
+  it('header is plain key: value lines (the checks CDC and Heartwood apply)', () => {
+    expect(header, 'header').toBeDefined();
+    const lines = header.split('\n');
+    for (const l of lines) {
+      expect(l, l).toMatch(/^[a-z-]+: \S/);
+      expect(l.slice(l.indexOf(': ') + 2), l).not.toMatch(/^["'>|]|: | #/);
+    }
+    const keys = lines.map((l) => l.slice(0, l.indexOf(':')));
+    expect(keys).toEqual(['name', 'description']);
+    expect(header).toContain('name: zapisz-jako-skill\n');
+    expect(header).not.toMatch(/allowed-tools|hooks/);
+  });
+
+  it('description says when to use it, in one line', () => {
+    const description = header.split('\n').find((l) => l.startsWith('description: ')).slice(13);
+    expect(description.startsWith('Użyj, gdy osoba mówi «zapisz to jako skill»')).toBe(true);
+    expect(description).toMatch(/«zrób z tego skill»/);
+    expect(description.length).toBeLessThan(1024);
+  });
+
+  it('runs the Heartwood commands in order', () => {
+    const order = ['heartwood status', 'heartwood skille --json', 'heartwood czekaj', 'heartwood skille wydaj <nazwa> --notatka', 'heartwood skille aktualizuj <nazwa>'];
+    const steps = section(TEXT, 'Kroki');
+    const at = order.map((c) => steps.indexOf(c));
+    expect(at.every((i) => i > -1), JSON.stringify(at)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(steps).toContain('heartwood skille wydaj <nazwa> --agent --notatka');
+    expect(body).toMatch(/wartości `ref`/);
+  });
+
+  it('keeps the rules of the design: consent, Prywatne only, names, client data', () => {
+    expect(body).toMatch(/Bez zgody nic nie zapisujesz/);
+    expect(body).toMatch(/Bez wyraźnego „tak” nic nie zapisuj/);
+    expect(body).toContain('`<folder firmy>/Prywatne/skille/<nazwa>/SKILL.md`');
+    expect(body).toContain('`<folder firmy>/Prywatne/agenci/<nazwa>.md`');
+    expect(body).toContain('`^[a-z0-9][a-z0-9-]{0,58}$`');
+    expect(body).toMatch(/Bez przedrostka `moj-`/);
+    expect(body).toMatch(/do 59 znaków/);
+    expect(body).toMatch(/`<NIP klienta>`/);
+    expect(body).toMatch(/pozycje firmy wydaje admin/);
+    for (const rule of ['bez cudzysłowów, bez `>` i `|`', '`description` w jednej linii', 'bez `allowed-tools` i bez `hooks`']) expect(body).toContain(rule);
+  });
+});
+
 describe('hooks and versions', () => {
   it('autosave is wired to Stop, PreCompact and SessionEnd with the bundle', () => {
     const hooks = JSON.parse(read('hooks', 'hooks.json')).hooks;

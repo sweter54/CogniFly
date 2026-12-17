@@ -4,7 +4,7 @@ import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
-import type { ChoicesView, SkillsView } from '../logic/skills-service.js';
+import type { ChoicesView, ItemText, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
@@ -124,6 +124,12 @@ export interface Methods {
   'skills.sendChanges': { params: ReleaseTarget; result: { sent: number } };
   'skills.preview': { params: ReleaseTarget; result: { preview: ReleasePreview; unsent: boolean } };
   'skills.release': { params: { target: ReleaseTarget; files: ReleaseFile[]; note?: string }; result: { n: number } };
+  /** "U mnie": turns a company or MCS item off (or on) for the person in CDC, then `skille aktualizuj <name>`. */
+  'skills.setOff': { params: { kind: 'skill' | 'agent'; id: string; name: string; off: boolean }; result: { ok: boolean; report: string[] } };
+  /** "Podgląd": the text of an installed item (without its header) and the files of a skill. */
+  'skills.text': { params: { kind: 'skill' | 'agent'; name: string }; result: ItemText };
+  /** "Pracuj w Claude z tym agentem": a new session in the company folder that starts with `@agent-<name>`. */
+  'skills.openAgent': { params: { name: string }; result: { ok: true } };
   /** The person opened a task: its unread notifications become read. */
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */

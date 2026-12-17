@@ -18,6 +18,16 @@ const ORIGINS: readonly string[] = ['lokalny', 'claude.ai', 'plugin'];
 
 /** Longest text taken from the client (one notice, warning or line). */
 const LINE_CHARS = 200;
+/** Longest description kept (CDC cuts it to the same length). */
+export const DESCRIPTION_CHARS = 1024;
+/** Longest release note kept (the release window allows 500). */
+const NOTE_CHARS = 500;
+/** Most agents named in `requiredBy`. */
+const REQUIRED_BY_MAX = 20;
+/** CDC id of an item: goes into a URL path (encoded there as well). */
+const ITEM_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+/** Reference of a skill in an agent's `skills:` (`x`, `mcs/<key>`, `moj/<handle>`). */
+export const SKILL_REF = /^((mcs|moj)\/)?[a-z0-9][a-z0-9-]{0,62}$/;
 /** Most lines of the client's update report shown. */
 const REPORT_LINES = 12;
 
@@ -32,6 +42,20 @@ export interface SkillRow {
   /** Release CDC gives this person, `null` when none (removed). */
   released: number | null;
   state: SkillState;
+  /** CDC id; `null` from an older client (then there is no "U mnie" switch). */
+  id: string | null;
+  /** What the item does, from its header; `null` when unknown. */
+  description: string | null;
+  /** The person turned it off for themselves; `null` from an older client. */
+  off: boolean | null;
+  /** Agents of the person that still need it although it is off. */
+  requiredBy: string[];
+  /** Reference for an agent's `skills:` (`x`, `mcs/<key>`, `moj/<handle>`); `null` when unknown. */
+  ref: string | null;
+  /** Note of the pinned release, when the client passes it on. */
+  note: string | null;
+  /** Who released the pinned release, when the client passes it on. */
+  releasedBy: string | null;
 }
 
 /** One item the client only lists (not installed by Heartwood). */
@@ -75,6 +99,38 @@ function line(v: unknown): string | null {
 }
 
 /**
+ * Reads a text written by a person (description, note).
+ *
+ * Call: `prose(v, 1024)`.
+ * Output: the text with control characters turned to spaces, runs of
+ * spaces and lines tidied, cut to `max`; `null` for anything else or an
+ * empty text. It is data, shown as plain text only.
+ */
+export function prose(v: unknown, max: number): string | null {
+  if (typeof v !== 'string') return null;
+  const text = v
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return text === '' ? null : clip(text, max);
+}
+
+/**
+ * Reads the names of agents that need an item.
+ *
+ * Call: `agentNames(v)`.
+ * Output: the valid names (a handle with an optional `moj-` prefix or a
+ * `mcs/`, `moj/` reference), at most 20; `[]` for anything else.
+ */
+function agentNames(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is string => typeof x === 'string' && (AGENT_NAME_PATTERN.test(x) || SKILL_REF.test(x))).slice(0, REQUIRED_BY_MAX);
+}
+
+/**
  * Reads the items the client does not manage.
  *
  * Call: `foreignRows(v)`.
@@ -105,6 +161,13 @@ function skillRow(v: unknown): SkillRow | null {
   return {
     name: v.name, kind: v.kind, source: v.source as SkillRow['source'],
     installed: n(v.installed), released: n(v.released), state: v.state as SkillState,
+    id: typeof v.id === 'string' && ITEM_ID.test(v.id) ? v.id : null,
+    description: prose(v.description, DESCRIPTION_CHARS),
+    off: typeof v.off === 'boolean' ? v.off : null,
+    requiredBy: agentNames(v.requiredBy),
+    ref: typeof v.ref === 'string' && SKILL_REF.test(v.ref) ? v.ref : null,
+    note: prose(v.note, NOTE_CHARS),
+    releasedBy: line(v.releasedBy),
   };
 }
 
@@ -143,13 +206,35 @@ export function parseSkillsList(stdout: string): SkillsList | null {
 }
 
 /**
+ * Tells whether a row is turned off for the person and nothing keeps it.
+ *
+ * Call: `isOff(row)`.
+ * Output: true when `off` and no agent of the person needs it.
+ */
+export function isOff(r: Pick<SkillRow, 'off' | 'requiredBy'>): boolean {
+  return r.off === true && r.requiredBy.length === 0;
+}
+
+/**
+ * Tells whether "Pobierz" has anything to do for a row.
+ *
+ * Call: `needsPull(row)`.
+ * Output: for an item turned off, true while it is still on disk (it is
+ * to be removed); else true when the row is `nowy`, `do aktualizacji`
+ * or `do usunięcia`.
+ */
+export function needsPull(r: SkillRow): boolean {
+  return isOff(r) ? r.installed !== null : r.state !== 'aktualny';
+}
+
+/**
  * Tells whether anything on the list can be downloaded.
  *
  * Call: `hasUpdates(list.rows)`.
- * Output: true when a row is `nowy`, `do aktualizacji` or `do usunięcia`.
+ * Output: true when some row `needsPull`.
  */
 export function hasUpdates(rows: readonly SkillRow[]): boolean {
-  return rows.some((r) => r.state !== 'aktualny');
+  return rows.some(needsPull);
 }
 
 /**
@@ -176,30 +261,6 @@ export function diskName(agent: Pick<CdcAgent, 'handle' | 'scope' | 'source'>): 
   return agent.handle;
 }
 
-/** An agent of CDC with what is known about it on this computer. */
-export interface AgentRow extends CdcAgent {
-  /** Name the agent has in `.claude/agents/`. */
-  disk: string;
-  /** The agent is installed here and CDC still gives it to the person. */
-  onDisk: boolean;
-}
-
-/**
- * Joins CDC's agents with the client's list.
- *
- * Call: `agentRows(cdcAgents, list.rows)`.
- * Expects: the agents the person sees and the managed items.
- * Output: one row per agent, in the order given; `onDisk` when an
- * installed agent of that disk name is not marked `do usunięcia`.
- */
-export function agentRows(agents: readonly CdcAgent[], rows: readonly SkillRow[]): AgentRow[] {
-  return agents.map((a) => {
-    const disk = diskName(a);
-    const row = rows.find((r) => r.kind === 'agent' && r.name === disk);
-    return { ...a, disk, onDisk: row !== undefined && row.installed !== null && row.state !== 'do usunięcia' };
-  });
-}
-
 /** One entry of the agent choice at a task. */
 export interface AgentChoice {
   /** Name on disk, put into the link. */
@@ -215,12 +276,13 @@ export interface AgentChoice {
  * Expects: the managed items of the company folder.
  * Output: installed agents that are `aktualny` or `do aktualizacji`
  * (ready) and `nowy` ones (to download first); agents marked
- * `do usunięcia` are left out; sorted by name.
+ * `do usunięcia` and agents the person turned off are left out; sorted
+ * by name.
  */
 export function agentChoices(rows: readonly SkillRow[]): AgentChoice[] {
   const out: AgentChoice[] = [];
   for (const r of rows) {
-    if (r.kind !== 'agent') continue;
+    if (r.kind !== 'agent' || isOff(r)) continue;
     if (r.state === 'nowy') out.push({ name: r.name, download: true });
     else if (r.state !== 'do usunięcia' && r.installed !== null) out.push({ name: r.name, download: false });
   }

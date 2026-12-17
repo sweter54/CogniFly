@@ -6,6 +6,7 @@
 //! Errors are short codes (`BAD_REQUEST`, `NOT_RUNNING`, `TIMEOUT`,
 //! `BAD_RESPONSE`) mapped to Polish texts by the UI.
 
+pub mod item_text;
 pub mod orgs;
 pub mod service;
 pub mod skills;

@@ -541,6 +541,18 @@ function cdcClient(opts) {
       const { body } = await send({ method: "GET", path: `${orgPath}/me` });
       return isObject(body) && typeof body.role === "string" ? body.role : null;
     },
+    async meItems() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me/items?all=1` });
+      const out = [];
+      for (const v of Array.isArray(body) ? body : itemsOf(body)) {
+        const item = isObject(v) ? toMeItem(v) : null;
+        if (item) out.push(item);
+      }
+      return out;
+    },
+    async setItemOff(kind, id, off) {
+      await send({ method: off ? "PUT" : "DELETE", path: `${orgPath}/me/items/${kind}/${encodeURIComponent(id)}/off` });
+    },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local("CDC_NIEZGODNE");
@@ -585,6 +597,32 @@ function toAgent(v) {
     ...typeof canEdit === "boolean" ? { canEdit } : {},
     ...typeof canRelease === "boolean" ? { canRelease } : {},
     ...typeof reason === "string" ? { reason } : {}
+  };
+}
+function strings(v) {
+  return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : void 0;
+}
+function toMeItem(v) {
+  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease } = v;
+  if (kind !== "skill" && kind !== "agent" || typeof id !== "string" || typeof handle !== "string") return null;
+  if (scope !== "firma" && scope !== "osoba") return null;
+  const skills = strings(v.skills);
+  const requiredBy = strings(v.requiredBy);
+  return {
+    kind,
+    id,
+    handle,
+    scope,
+    source: source === "katalog" || source === "heartwood" ? source : "wlasny",
+    ...typeof n === "number" && Number.isInteger(n) ? { n } : {},
+    ...skills ? { skills } : {},
+    ...typeof description === "string" ? { description } : {},
+    ...typeof note === "string" ? { note } : {},
+    ...typeof releasedBy === "string" ? { releasedBy } : {},
+    ...typeof off === "boolean" ? { off } : {},
+    ...requiredBy ? { requiredBy } : {},
+    ...typeof canEdit === "boolean" ? { canEdit } : {},
+    ...typeof canRelease === "boolean" ? { canRelease } : {}
   };
 }
 function toPreview(body) {

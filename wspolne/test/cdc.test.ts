@@ -457,6 +457,41 @@ describe('agents and releases', () => {
     expect(await client(fake(reply(200, { org: 'pilot' })).fetchFn).myRole()).toBeNull();
   });
 
+  test('me_items_asks_for_all_and_keeps_only_the_fields_the_app_uses', async () => {
+    const item = {
+      kind: 'agent', id: 'agt_1', handle: 'ksiegowa', scope: 'firma', source: 'heartwood', n: 2, sha256: 'ab', url: 'https://s3/x',
+      skills: ['faktury', 'mcs/vat'], description: 'Opis', note: 'Nowe', releasedBy: 'Michał', off: true, requiredBy: ['a'],
+      canEdit: false, canRelease: true,
+    };
+    const { fetchFn, calls } = fake(reply(200, { items: [item, { kind: 'plugin', id: 'x', handle: 'x', scope: 'firma' }, { ...item, id: 7 }, 'zle'] }));
+    expect(await client(fetchFn).meItems()).toEqual([{
+      kind: 'agent', id: 'agt_1', handle: 'ksiegowa', scope: 'firma', source: 'heartwood', n: 2, skills: ['faktury', 'mcs/vat'],
+      description: 'Opis', note: 'Nowe', releasedBy: 'Michał', off: true, requiredBy: ['a'], canEdit: false, canRelease: true,
+    }]);
+    expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/me/items?all=1');
+  });
+
+  test('me_items_of_an_older_cdc_has_no_new_fields', async () => {
+    const { fetchFn } = fake(reply(200, { items: [{ kind: 'skill', id: 'skl_1', handle: 'a', scope: 'osoba', source: 'heartwood', n: 1, skills: [1] }] }));
+    expect(await client(fetchFn).meItems()).toEqual([{ kind: 'skill', id: 'skl_1', handle: 'a', scope: 'osoba', source: 'heartwood', n: 1 }]);
+  });
+
+  test('set_item_off_puts_and_deletes_the_off_mark', async () => {
+    const { fetchFn, calls } = fake(reply(204));
+    await client(fetchFn).setItemOff('skill', 'skl/1', true);
+    await client(fetchFn).setItemOff('agent', 'agt_1', false);
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['PUT', 'https://cdc.example.test/orgs/pilot/me/items/skill/skl%2F1/off'],
+      ['DELETE', 'https://cdc.example.test/orgs/pilot/me/items/agent/agt_1/off'],
+    ]);
+  });
+
+  test('set_item_off_keeps_the_reason_of_a_refusal', async () => {
+    const { fetchFn } = fake(reply(400, { code: 'BAD_REQUEST', reason: 'OWN_ITEM' }));
+    const e = await client(fetchFn).setItemOff('skill', 'skl_1', true).catch((x: unknown) => x) as CdcError;
+    expect([e.status, e.dane.reason]).toEqual([400, 'OWN_ITEM']);
+  });
+
   test('plan_limit_keeps_its_data', async () => {
     const { fetchFn } = fake(reply(403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }));
     const e = await client(fetchFn).setAgentStatus('agt_1', 'aktywny', 3).catch((x: unknown) => x) as CdcError;

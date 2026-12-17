@@ -120,6 +120,10 @@ export interface CdcClient {
   skills(): Promise<CdcAgent[]>;
   /** The person's role in the company (`GET /orgs/{org}/me`): `admin`, `member`, or `null` when CDC does not say. */
   myRole(): Promise<string | null>;
+  /** What the person gets and what they turned off for themselves (`GET /me/items?all=1`); malformed entries are skipped. */
+  meItems(): Promise<CdcMeItem[]>;
+  /** Turns a company or MCS item off (`off: true`, `PUT`) or back on (`DELETE`) for the person only. */
+  setItemOff(kind: 'skill' | 'agent', id: string, off: boolean): Promise<void>;
   /** What releasing the source would do; changes nothing. */
   previewSource(target: ReleaseTarget): Promise<ReleasePreview>;
   /** Releases exactly the preview's files; returns the number of the new release. */
@@ -165,6 +169,34 @@ export interface CdcAgent {
   canRelease?: boolean;
   /** First refusal when a right is missing (`ADMIN_ONLY`, `PERSON_ONLY`, `NOT_FROM_HEARTWOOD`). */
   reason?: string;
+}
+
+/**
+ * One item of `GET /orgs/{org}/me/items?all=1`: what the person gets, or
+ * turned off for themselves (`off`). Texts are written by people: data,
+ * shown as plain text only. Download addresses and contents are not kept.
+ */
+export interface CdcMeItem {
+  kind: 'skill' | 'agent';
+  id: string;
+  handle: string;
+  scope: 'firma' | 'osoba';
+  source: ItemSource;
+  /** Pinned release number. */
+  n?: number;
+  /** Agent only: its skills as references (`x`, `mcs/<key>`, `moj/<handle>`). */
+  skills?: string[];
+  description?: string;
+  /** Note of the pinned release. */
+  note?: string;
+  /** Readable name of who released the pinned release (`MCS` for the catalogue). */
+  releasedBy?: string;
+  /** The person turned it off for themselves. */
+  off?: boolean;
+  /** Agents of the person that still need this skill although it is off. */
+  requiredBy?: string[];
+  canEdit?: boolean;
+  canRelease?: boolean;
 }
 
 /** One file of a release snapshot, exactly as the preview gives it. */
@@ -536,6 +568,18 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'GET', path: `${orgPath}/me` });
       return isObject(body) && typeof body.role === 'string' ? body.role : null;
     },
+    async meItems() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/me/items?all=1` });
+      const out: CdcMeItem[] = [];
+      for (const v of Array.isArray(body) ? body : itemsOf(body)) {
+        const item = isObject(v) ? toMeItem(v) : null;
+        if (item) out.push(item);
+      }
+      return out;
+    },
+    async setItemOff(kind, id, off) {
+      await send({ method: off ? 'PUT' : 'DELETE', path: `${orgPath}/me/items/${kind}/${encodeURIComponent(id)}/off` });
+    },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: 'PATCH', path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local('CDC_NIEZGODNE');
@@ -586,6 +630,46 @@ function toAgent(v: Record<string, unknown>): CdcAgent {
     ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
     ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
     ...(typeof reason === 'string' ? { reason } : {}),
+  };
+}
+
+/**
+ * Reads a list of strings.
+ *
+ * Call: `strings(v)`.
+ * Output: the strings of an array, or `undefined` when `v` is not an
+ * array of strings.
+ */
+function strings(v: unknown): string[] | undefined {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string') ? v as string[] : undefined;
+}
+
+/**
+ * Reads one item of `/me/items`.
+ *
+ * Call: `toMeItem(record)`.
+ * Expects: one element of the list.
+ * Output: the item with the fields the app uses (optional ones only
+ * when of the right type); `null` without a kind, id, handle or scope.
+ */
+function toMeItem(v: Record<string, unknown>): CdcMeItem | null {
+  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease } = v;
+  if ((kind !== 'skill' && kind !== 'agent') || typeof id !== 'string' || typeof handle !== 'string') return null;
+  if (scope !== 'firma' && scope !== 'osoba') return null;
+  const skills = strings(v.skills);
+  const requiredBy = strings(v.requiredBy);
+  return {
+    kind, id, handle, scope,
+    source: source === 'katalog' || source === 'heartwood' ? source : 'wlasny',
+    ...(typeof n === 'number' && Number.isInteger(n) ? { n } : {}),
+    ...(skills ? { skills } : {}),
+    ...(typeof description === 'string' ? { description } : {}),
+    ...(typeof note === 'string' ? { note } : {}),
+    ...(typeof releasedBy === 'string' ? { releasedBy } : {}),
+    ...(typeof off === 'boolean' ? { off } : {}),
+    ...(requiredBy ? { requiredBy } : {}),
+    ...(typeof canEdit === 'boolean' ? { canEdit } : {}),
+    ...(typeof canRelease === 'boolean' ? { canRelease } : {}),
   };
 }
 

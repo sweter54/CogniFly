@@ -163,7 +163,8 @@ pub fn run() {
             vault::vault_delete,
             heartwood::heartwood_info,
             heartwood::heartwood_call,
-            heartwood::skills::heartwood_skills
+            heartwood::skills::heartwood_skills,
+            heartwood::item_text::heartwood_item_text
         ])
         .setup(|app| {
             set_in_dock(app.handle(), false);

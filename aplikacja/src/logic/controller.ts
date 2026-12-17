@@ -16,7 +16,7 @@ import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAcce
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
-import { AGENT_NAME_PATTERN, claudeLink, threadLink } from './claude-link.js';
+import { AGENT_NAME_PATTERN, agentLink, claudeLink, threadLink } from './claude-link.js';
 import { NOT_READY_NOTE, SkillsService } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
 import { ApiError, AppError, CognitoError, errorCode, LoginRequiredError, RefusalError } from './errors.js';
@@ -397,6 +397,14 @@ export class Controller {
       'skills.sendChanges': (p) => this.guarded(() => this.skills().sendChanges(releaseTargetParam(p))),
       'skills.preview': (p) => this.guarded(() => this.skills().preview(releaseTargetParam(p))),
       'skills.release': (p) => this.guarded(() => this.skills().release(releaseTargetParam(field(p, 'target')), releaseFilesParam(field(p, 'files')), optionalText(p, 'note'))),
+      'skills.setOff': (p) => this.guarded(() => {
+        const off = field(p, 'off');
+        const id = field(p, 'id');
+        if (typeof off !== 'boolean' || typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(id)) throw new AppError('BAD_REQUEST');
+        return this.skills().setOff({ kind: itemKindParam(p), id, name: itemNameParam(p) }, off);
+      }),
+      'skills.text': (p) => this.guarded(() => this.skills().text(itemKindParam(p), itemNameParam(p))),
+      'skills.openAgent': (p) => this.guarded(() => this.openAgent(itemNameParam(p))),
     };
   }
 
@@ -1938,6 +1946,29 @@ export class Controller {
   }
 
   /**
+   * Opens Claude Code in the company folder with an agent.
+   *
+   * Call: rpc `skills.openAgent`.
+   * Expects: an agent name on disk.
+   * Output: `{ ok: true }` once the OS accepted the link.
+   * Throws: `RefusalError('NOT_READY')` while the company's folder does
+   * not run (the agent is only there), `AppError('CLAUDE_NOT_FOUND')`
+   * when no app handles `claude://`.
+   */
+  private async openAgent(name: string): Promise<{ ok: true }> {
+    const folder = await this.companySessionFolder();
+    if (folder === '') throw new RefusalError('NOT_READY', NOT_READY_NOTE);
+    try {
+      await this.ports.openUrl(agentLink(folder, name));
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      this.ports.log?.(`open claude failed: ${String(e)}`);
+      throw new AppError('CLAUDE_NOT_FOUND');
+    }
+    return { ok: true };
+  }
+
+  /**
    * Folder where a new session sees the company's skills and agents.
    *
    * Call: `await this.companySessionFolder()`.
@@ -1967,6 +1998,7 @@ export class Controller {
       status: async () => (await this.readStatus()).status,
       hwCall: (req) => this.hwCall(req),
       runSkills: async (update) => this.ports.heartwood.skills((await this.hwInfo()).root, update),
+      readItem: async (kind, name) => this.ports.heartwood.itemText((await this.hwInfo()).root, kind, name),
       cdc: () => this.cdcClient(),
       log: (line) => this.ports.log?.(line),
     });
@@ -2147,6 +2179,32 @@ type FileMethod = Extract<keyof Methods, `files.${string}` | 'task.lockFiles' | 
 function skillNameParam(params: unknown): string {
   const name = field(params, 'name');
   if (name === '' || (typeof name === 'string' && AGENT_NAME_PATTERN.test(name))) return name;
+  throw new AppError('BAD_REQUEST');
+}
+
+/**
+ * Reads the kind of an item from rpc params.
+ *
+ * Call: `itemKindParam(params)`.
+ * Output: `skill` or `agent`.
+ * Throws: `AppError('BAD_REQUEST')` otherwise.
+ */
+function itemKindParam(params: unknown): 'skill' | 'agent' {
+  const kind = field(params, 'kind');
+  if (kind !== 'skill' && kind !== 'agent') throw new AppError('BAD_REQUEST');
+  return kind;
+}
+
+/**
+ * Reads the name on disk of one item from rpc params.
+ *
+ * Call: `itemNameParam(params)`.
+ * Output: a valid name (`AGENT_NAME_PATTERN`, the rule of names on disk).
+ * Throws: `AppError('BAD_REQUEST')` otherwise (also for `''`).
+ */
+function itemNameParam(params: unknown): string {
+  const name = field(params, 'name');
+  if (typeof name === 'string' && AGENT_NAME_PATTERN.test(name)) return name;
   throw new AppError('BAD_REQUEST');
 }
 
