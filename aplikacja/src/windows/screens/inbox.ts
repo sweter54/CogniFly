@@ -27,6 +27,9 @@ export interface InboxScreen {
   select(section: SectionId): void;
 }
 
+/** How many notifications the list shows before "Pokaż wszystkie". */
+const NOTES_SHOWN = 8;
+
 /**
  * Status line for a view.
  *
@@ -38,7 +41,6 @@ export interface InboxScreen {
 function statusText(view: InboxView): string {
   if (view.offline) return 'Brak połączenia — pokazuję ostatnio pobrane zadania.';
   if (view.tasksNote) return '';
-  if (view.tasks.length === 0) return 'Brak zadań. Powiadomimy Cię, gdy coś się pojawi.';
   return view.updatedAt ? `Zaktualizowano ${new Date(view.updatedAt).toLocaleTimeString('pl-PL')}.` : '';
 }
 
@@ -55,6 +57,8 @@ export function mountInbox(call: Call): InboxScreen {
   const peopleOf = peopleCache(() => call('people.list', {}).then((r) => r.people));
   let section: SectionId = 'moje';
   let query = ''; // the text of the list search
+  let notesExpanded = false; // the notification list shows all entries, not only the newest few
+  const autoRead = new Set<string>(); // ids already sent to be marked read automatically (once each)
   let selectedId: string | null = null;
   let lostId: string | null = null;
   /** `updatedAt` of the view whose status line was shown last. */
@@ -190,6 +194,19 @@ export function mountInbox(call: Call): InboxScreen {
       apply();
     });
     apply();
+  }
+
+  /**
+   * Marks notifications about finished tasks read, once per id.
+   * Call: `markStaleRead(ids)` from `render`. Expects: ids of unread entries.
+   * Output: none; a failure is ignored (the entries are hidden anyway and
+   * the next fetch tries again only for ids not yet attempted).
+   */
+  function markStaleRead(ids: string[]): void {
+    const fresh = ids.filter((id) => !autoRead.has(id));
+    if (fresh.length === 0) return;
+    fresh.forEach((id) => autoRead.add(id));
+    void call('notifications.read', { ids: fresh }).catch(() => undefined);
   }
 
   /**
@@ -370,19 +387,26 @@ export function mountInbox(call: Call): InboxScreen {
     reveal(next);
     const visible = sectionTasks(section, next.tasks, next.sub);
     const shown = visible.filter((t) => matchesQuery(t, query, nameOf, next.sub)); // the search narrows the list, not the selection
-    const loose = next.notifications.filter((n) => !next.tasks.some((t) => t.id === n.taskId && sectionFor(t, next.sub) === 'nowe')); // a notification about a free task is its "nowe" mark, counted once
+    const taskOf = (n: CdcNotification): Task | undefined => next.tasks.find((t) => t.id === n.taskId);
+    const stale = next.notifications.filter((n) => { const t = taskOf(n); return t !== undefined && isFinished(t); }); // an event about a finished task is noise, not news
+    markStaleRead(stale.map((n) => n.id));
+    const loose = next.notifications.filter((n) => !stale.includes(n) && !next.tasks.some((t) => t.id === n.taskId && sectionFor(t, next.sub) === 'nowe')); // a notification about a free task is its "nowe" mark, counted once
     renderSidebar(sectionCounts(next.tasks, next.sub), loose.length);
     byId('section-title').textContent = SECTION_TITLES[section];
-    const showNotes = section === 'nowe' && next.notifications.length > 0;
+    const showNotes = section === 'nowe' && loose.length > 0;
+    const listed = notesExpanded ? loose : loose.slice(0, NOTES_SHOWN);
     byId('notifications-head').hidden = !showNotes;
-    byId('notifications-more').textContent = !showNotes ? '' : next.unread > next.notifications.length ? `Pokazano ${next.notifications.length} z ${next.unread} nieprzeczytanych` : `Nieprzeczytane: ${next.unread}`;
-    byId('notifications').replaceChildren(...(showNotes ? loose.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
+    byId('notifications-more').textContent = !showNotes ? '' : `Nieprzeczytane: ${loose.length}${next.unread > next.notifications.length ? ` (pokazuję najnowsze; na serwerze jest ich ${next.unread})` : ''}`;
+    byId('notifications').replaceChildren(...(showNotes ? listed.map((n) => notificationItem(n, taskOf(n))) : []));
+    const expand = byId<HTMLButtonElement>('notifications-expand');
+    expand.hidden = !showNotes || loose.length <= NOTES_SHOWN;
+    expand.textContent = notesExpanded ? 'Pokaż mniej powiadomień' : `Pokaż wszystkie powiadomienia (${loose.length})`;
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...shown.map(row));
     if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was
     const empty = byId('rows-empty');
     empty.hidden = shown.length > 0;
-    empty.textContent = query.trim() !== '' && visible.length > 0 ? 'Nic nie pasuje do wyszukiwania.' : section === 'alarmy'
+    empty.textContent = query.trim() !== '' && visible.length > 0 ? 'Nic nie pasuje do wyszukiwania.' : next.tasks.length === 0 && section !== 'alarmy' ? 'Brak zadań. Powiadomimy Cię, gdy coś się pojawi.' : section === 'alarmy'
       ? 'Brak alarmów w zadaniach, w których bierzesz udział. Alarmy wolnych zadań widać na ich liście w „Nowe”.'
       : 'Brak zadań w tej sekcji.';
     renderDetail(next, visible);
@@ -445,6 +469,7 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   byId('refresh').addEventListener('click', refresh);
+  byId('notifications-expand').addEventListener('click', () => { notesExpanded = !notesExpanded; if (view) render(view); });
   byId('notifications-read-all').addEventListener('click', () => void report(async () => {
     await call('notifications.readAll', {});
     render(await call('inbox.get', {}));
