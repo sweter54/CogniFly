@@ -403,9 +403,9 @@ function listOf(body) {
   if (Array.isArray(body) && body.every(isObject)) return body;
   throw local("CDC_NIEZGODNE");
 }
-async function orMissing(run, fallback) {
+async function orMissing(run2, fallback) {
   try {
-    return await run();
+    return await run2();
   } catch (e) {
     if (e instanceof CdcError && (e.status === 404 || e.status === 501)) return fallback;
     throw e;
@@ -418,6 +418,8 @@ function cdcClient(opts) {
   const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
   const taskPath = (id) => `${orgPath}/tasks/${encodeURIComponent(id)}`;
   const ctxPath = (id, slot) => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  const wrpPath = (id) => `${orgPath}/work-rule-proposals/${encodeURIComponent(String(id))}`;
+  const itemPath = (kind, id) => `${orgPath}/${kind === "agent" ? "agents" : "skills"}/${encodeURIComponent(id)}`;
   async function attempt(token, call) {
     const init = {
       method: call.method,
@@ -585,8 +587,68 @@ function cdcClient(opts) {
     async markRead(ids) {
       const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
+    },
+    async meWorkRules() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me/work-rules` });
+      if (!isObject(body) || !Array.isArray(body.firma) || !Array.isArray(body.osoba)) throw local("CDC_NIEZGODNE");
+      return {
+        firma: body.firma.filter(isWorkRule),
+        osoba: body.osoba.filter(isWorkRule),
+        limits: isObject(body.limits) ? body.limits : {}
+      };
+    },
+    async workRuleProposals(status) {
+      const query = status === void 0 ? "" : `?status=${encodeURIComponent(status)}`;
+      const { body } = await send({ method: "GET", path: `${orgPath}/work-rule-proposals${query}` });
+      if (!Array.isArray(body)) throw local("CDC_NIEZGODNE");
+      return body.filter(isProposal);
+    },
+    async proposeWorkRule(input) {
+      return proposalOf((await send({ method: "POST", path: `${orgPath}/work-rule-proposals`, body: input })).body);
+    },
+    async acceptWorkRuleProposal(id, releaseN) {
+      const { body } = await send({
+        method: "POST",
+        path: `${wrpPath(id)}/accept`,
+        body: releaseN === void 0 ? {} : { releaseN }
+      });
+      if (!isObject(body)) throw local("CDC_NIEZGODNE");
+      return { proposal: proposalOf(body.proposal), ...isWorkRule(body.rule) ? { rule: body.rule } : {} };
+    },
+    async rejectWorkRuleProposal(id) {
+      return proposalOf((await send({ method: "POST", path: `${wrpPath(id)}/reject`, body: {} })).body);
+    },
+    async deleteWorkRule(id) {
+      await send({ method: "DELETE", path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}` });
+    },
+    async pinWorkRule(id, n) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}/pin`, body: { n } });
+      if (!isWorkRule(body)) throw local("CDC_NIEZGODNE");
+      return body;
+    },
+    async itemReleases(kind, id) {
+      const { body } = await send({ method: "GET", path: `${itemPath(kind, id)}/releases` });
+      if (!Array.isArray(body)) throw local("CDC_NIEZGODNE");
+      return body.filter((r) => isObject(r) && typeof r.n === "number").map((r) => ({
+        n: r.n,
+        pinned: r.pinned === true,
+        ...typeof r.note === "string" ? { note: r.note } : {}
+      }));
+    },
+    async pinItemRelease(kind, id, n) {
+      await send({ method: "POST", path: `${itemPath(kind, id)}/pin`, body: { n } });
     }
   };
+}
+function isWorkRule(v) {
+  return isObject(v) && typeof v.id === "number" && typeof v.n === "number" && typeof v.versions === "number" && typeof v.text === "string" && (v.scope === "osoba" || v.scope === "firma");
+}
+function isProposal(v) {
+  return isObject(v) && typeof v.id === "number" && typeof v.text === "string" && typeof v.level === "string" && typeof v.status === "string";
+}
+function proposalOf(v) {
+  if (!isProposal(v)) throw local("CDC_NIEZGODNE");
+  return v;
 }
 function toAgent(v) {
   const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason, catalogKey, catalogVersion } = v;
@@ -710,9 +772,9 @@ function refusalOf(e) {
 var NO_CDC_HOST = "Brak adresu CDC w konfiguracji wtyczki. Uruchom: cognifly konfiguruj --adres-tozsamosci \u2026 --klient \u2026 --adres-cdc <host>.";
 var NO_CDC_URL = "CogniFly nie zna adresu CDC (Platforma go nie poda\u0142a); nic nie wys\u0142ano. Spr\xF3buj p\xF3\u017Aniej albo daj zna\u0107 prowadz\u0105cemu.";
 var FOREIGN_HOST = "Adres CDC podany przez Platform\u0119 nie zgadza si\u0119 z adresem w konfiguracji wtyczki (konfiguruj --adres-cdc); nic nie wys\u0142ano.";
-function refusalState(refusal) {
-  const { kod: kod2, status, ...fields } = refusal;
-  const text = komunikat(refusal);
+function refusalState(refusal2) {
+  const { kod: kod2, status, ...fields } = refusal2;
+  const text = komunikat(refusal2);
   if (kod2 === "BLAD") return { stan: "BLAD", kod: status ? `HTTP_${status}` : "CDC", komunikat: text };
   return { stan: kod2, ...fields, komunikat: text };
 }
@@ -883,16 +945,16 @@ function isLoud(e) {
   if (!(e instanceof Stan)) return false;
   return ["WYMAGA_LOGOWANIA", "ODMOWA"].includes(e.stan) || e.stan === "BRAK_DOSTEPU_FIRMY" && Boolean(e.dane?.powod);
 }
-async function cdc(run) {
+async function cdc(run2) {
   try {
-    return await run();
+    return await run2();
   } catch (e) {
     throw asStan(e);
   }
 }
-async function optional(run, fallback, missing, name) {
+async function optional(run2, fallback, missing, name) {
   try {
-    return await run();
+    return await run2();
   } catch {
     missing.push(name);
     return fallback;
@@ -1131,6 +1193,296 @@ async function clearSnapshots(deps) {
   return { stan: "OK", usunieto };
 }
 
+// cli/lib/heartwood.mjs
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
+var MAX_OUT = 1e6;
+function binary(env) {
+  if (env.COGNIFLY_HEARTWOOD) return env.COGNIFLY_HEARTWOOD;
+  const local2 = join4(homedir2(), ".local", "bin", "heartwood");
+  const onPath = (env.PATH ?? "").split(":").some((d) => d && existsSync(join4(d, "heartwood")));
+  return !onPath && existsSync(local2) ? local2 : "heartwood";
+}
+function run(args, { cwd, env, timeoutMs }) {
+  return new Promise((ok) => {
+    try {
+      execFile(binary(env), args, { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUT, killSignal: "SIGKILL" }, (e, out, err) => {
+        const code = e ? typeof e.code === "number" ? e.code : null : 0;
+        ok({ code, out: String(out ?? ""), err: String(err ?? "") });
+      });
+    } catch {
+      ok({ code: null, out: "", err: "" });
+    }
+  });
+}
+var ORG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+async function companyFolder(cwd, env, timeoutMs) {
+  const r = await run(["status", "--json"], { cwd, env, timeoutMs });
+  let folder;
+  try {
+    folder = JSON.parse(r.out).folder;
+  } catch {
+    folder = void 0;
+  }
+  if (r.code !== 0 || typeof folder?.org !== "string" || !ORG.test(folder.org) || typeof folder.files !== "string" || !folder.files) {
+    throw new Stan("POZA_FOLDEREM_FIRMY", { komunikat: "Ta sesja nie dzia\u0142a w folderze firmy Heartwood: nauka z poprawek nic tu nie robi." });
+  }
+  return { org: folder.org, files: folder.files };
+}
+async function release(files, { handle, kind, note }, env) {
+  const args = ["skille", "wydaj", handle, ...kind === "agent" ? ["--agent"] : [], "--notatka", note, "--json"];
+  const r = await run(args, { cwd: files, env, timeoutMs: 6e4 });
+  if (r.code === 0) {
+    let j;
+    try {
+      j = JSON.parse(r.out.trim().split("\n").pop());
+    } catch {
+      j = void 0;
+    }
+    if (j && typeof j.n === "number" && typeof j.unchanged === "boolean") {
+      return { ok: true, n: j.n, id: typeof j.id === "string" ? j.id : null, unchanged: j.unchanged };
+    }
+    if (j && j.unchanged === true) return { ok: true, n: null, id: typeof j.id === "string" ? j.id : null, unchanged: true };
+  }
+  const linie = (r.err || r.out).split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 20);
+  return { ok: false, linie: linie.length ? linie : ["heartwood skille wydaj nie odpowiedzia\u0142."] };
+}
+
+// cli/lib/nauka.mjs
+var SUBCOMMANDS = ["zasady", "lista", "zaproponuj", "przyjmij", "odrzuc", "usun", "cofnij"];
+var LEVELS = ["osoba", "skill", "firma"];
+var STATUSES = ["nowa", "przyjeta", "odrzucona"];
+var NUMBER = /^[1-9]\d{0,8}$/;
+var HANDLE = /^(?:moj-)?([a-z0-9][a-z0-9-]{0,62})$/;
+var SKILL_REF = /^(skill|agent):([^\s:]{1,200})$/;
+var MAX_STDIN2 = 2e5;
+var MAX_ITEMS = 50;
+var bad = (komunikat2) => new Stan("ZLE_PARAMETRY", { komunikat: komunikat2 });
+function naukaArgs(poz, opcje) {
+  const sub = poz[1];
+  const rest = poz.slice(2);
+  if (!SUBCOMMANDS.includes(sub)) throw bad(`Nieznane polecenie nauki. Dost\u0119pne: ${SUBCOMMANDS.join(", ")}.`);
+  if (sub === "zasady") return { sub };
+  if (sub === "lista") {
+    const status = opcje.stan ?? "nowa";
+    if (status !== "wszystkie" && !STATUSES.includes(status)) throw bad("--stan: nowa, przyjeta, odrzucona albo wszystkie.");
+    return { sub, status: status === "wszystkie" ? void 0 : status };
+  }
+  if (sub === "zaproponuj") {
+    if (opcje.zrodlo !== "auto_memory") throw bad("W etapie 1 propozycje powstaj\u0105 tylko z podsumowania pami\u0119ci: --zrodlo auto_memory (lista na stdin).");
+    return { sub };
+  }
+  if (sub === "przyjmij" || sub === "odrzuc") {
+    if (rest.length === 0 || rest.length > MAX_ITEMS || !rest.every((x) => NUMBER.test(x))) throw bad("Podaj numery propozycji, np. 3 5 7.");
+    return { sub, ids: [...new Set(rest.map(Number))] };
+  }
+  if (sub === "usun") {
+    if (rest.length !== 1 || !NUMBER.test(rest[0])) throw bad("Podaj jeden numer regu\u0142y.");
+    return { sub, id: Number(rest[0]) };
+  }
+  const [what, name] = rest;
+  if (rest.length === 2 && what === "regula" && NUMBER.test(name)) return { sub, what, id: Number(name) };
+  if (rest.length === 2 && (what === "skill" || what === "agent") && HANDLE.test(name)) return { sub, what, name: HANDLE.exec(name)[1] };
+  throw bad("U\u017Cycie: cofnij regula <numer> albo cofnij skill <nazwa> (tak\u017Ce agent <nazwa>).");
+}
+var TEXTS2 = {
+  LIMIT: (d) => `Osi\u0105gni\u0119to limit firmy (${d.rodzaj}: ${d.limit}).`,
+  ROZSTRZYGNIETA: (d) => `Propozycja jest ju\u017C ${d.status === "odrzucona" ? "odrzucona" : "przyj\u0119ta"}.`,
+  REGULA_USUNIETA: () => "Regu\u0142a, kt\xF3r\u0105 propozycja zast\u0119puje, zosta\u0142a w mi\u0119dzyczasie usuni\u0119ta; propozycja czeka dalej.",
+  TYLKO_ADMIN: () => "To mo\u017Ce zrobi\u0107 tylko admin firmy.",
+  TYLKO_OSOBA: () => "Nauka dzia\u0142a tylko z kontem osoby, nie urz\u0105dzenia.",
+  NIE_ZNALEZIONO: () => "Nie ma takiej propozycji albo regu\u0142y (albo nie jest Twoja).",
+  BRAK_PLANU: () => "Firma nie ma planu w Platformie: nauka jest niedost\u0119pna.",
+  PLATFORMA_NIEDOSTEPNA: () => "CDC nie mo\u017Ce teraz sprawdzi\u0107 limit\xF3w w Platformie; spr\xF3buj za chwil\u0119.",
+  ZLE_POLE: (d) => `CDC odrzuci\u0142o pole ${d.pole}.`
+};
+function refusal(e) {
+  if (e instanceof Stan) return { stan: e.stan, ...e.dane };
+  if (!(e instanceof CdcError) || e.status === 0 || e.status === 401) {
+    const s = asStan(e);
+    return { stan: s.stan, ...s.dane };
+  }
+  const d = e.dane ?? {};
+  const str2 = (v) => typeof v === "string" ? v : void 0;
+  let out;
+  if (e.code === "PLAN_LIMIT") out = { stan: "LIMIT", rodzaj: str2(d.kind) ?? "", limit: d.limit };
+  else if (e.code === "NOT_IN_PLAN") out = { stan: "BRAK_PLANU" };
+  else if (e.code === "SOURCE_UNAVAILABLE") out = { stan: "PLATFORMA_NIEDOSTEPNA" };
+  else if (e.status === 409 && d.reason === "DECIDED") out = { stan: "ROZSTRZYGNIETA", status: str2(d.status) ?? "" };
+  else if (e.status === 409 && d.reason === "RULE_DELETED") out = { stan: "REGULA_USUNIETA" };
+  else if (e.status === 403 && d.reason === "ADMIN_ONLY") out = { stan: "TYLKO_ADMIN" };
+  else if (e.status === 403 && d.reason === "PERSON_ONLY") out = { stan: "TYLKO_OSOBA" };
+  else if (e.status === 404) out = { stan: "NIE_ZNALEZIONO" };
+  else if (e.status === 400 && str2(d.field)) out = { stan: "ZLE_POLE", pole: d.field };
+  else return { stan: "BLAD", kod: `HTTP_${e.status}`, ...str2(e.code) ? { cdc: e.code } : {} };
+  return { ...out, komunikat: TEXTS2[out.stan](out) };
+}
+function proposalsFrom(text, env) {
+  if (typeof text !== "string" || text.length > MAX_STDIN2) throw bad("Lista propozycji na stdin jest za d\u0142uga.");
+  let list;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    throw bad("Na stdin podaj list\u0119 propozycji w JSON.");
+  }
+  if (!Array.isArray(list)) list = [list];
+  if (list.length === 0 || list.length > MAX_ITEMS) throw bad(`Podaj od 1 do ${MAX_ITEMS} propozycji.`);
+  const sessionId = CLI_SESSION_PATTERN.test(String(env.CLAUDE_CODE_SESSION_ID)) ? env.CLAUDE_CODE_SESSION_ID : void 0;
+  return list.map((p, i) => {
+    const at2 = `Propozycja ${i + 1}: `;
+    if (typeof p !== "object" || p === null) throw bad(`${at2}to nie obiekt.`);
+    if (!LEVELS.includes(p.poziom)) throw bad(`${at2}poziom: osoba, skill albo firma.`);
+    if (typeof p.tekst !== "string" || !p.tekst.trim()) throw bad(`${at2}brak tekstu regu\u0142y.`);
+    const n = p.notatka;
+    if (typeof n?.plik !== "string" || !n.plik || /[/\\]/.test(n.plik) || typeof n.tekst !== "string") {
+      throw bad(`${at2}notatka: {plik: nazwa pliku tematu bez \u015Bcie\u017Cki, tekst: jego tre\u015B\u0107}.`);
+    }
+    const body = { level: p.poziom, source: "auto_memory", text: p.tekst, sourceNote: { file: n.plik, text: n.tekst } };
+    if (sessionId) body.sessionId = sessionId;
+    if (p.skill !== void 0) {
+      const m = SKILL_REF.exec(String(p.skill));
+      if (!m) throw bad(`${at2}skill w postaci skill:<id> albo agent:<id>.`);
+      body.skill = { kind: m[1], id: m[2] };
+    }
+    if (p.poziom === "skill" && !body.skill) throw bad(`${at2}poziom skill wymaga pola skill.`);
+    if (p.zastepuje !== void 0) {
+      if (!NUMBER.test(String(p.zastepuje))) throw bad(`${at2}zastepuje to numer regu\u0142y.`);
+      body.replaces = Number(p.zastepuje);
+    }
+    return body;
+  });
+}
+function view(p) {
+  return {
+    id: p.id,
+    poziom: p.level,
+    tekst: p.text,
+    stan: p.status,
+    ...p.skill ? { skill: p.skill } : {},
+    ...p.replacesRuleId ? { zastepuje: p.replacesRuleId } : {},
+    ...p.sourceNote ? { notatka: p.sourceNote } : {},
+    ...p.releaseN ? { wydanie: p.releaseN } : {}
+  };
+}
+var overall = (results) => results.every((r) => r.stan === "OK") ? "OK" : "NIE_WSZYSTKO";
+async function acceptSkill(client, p, files, env) {
+  const items = await client.meItems();
+  const item = items.find((x) => x.kind === p.skill.kind && x.id === p.skill.id && x.scope === "osoba");
+  if (!item) return { id: p.id, stan: "BRAK_SKILLA", komunikat: "Nie ma Twojego prywatnego skilla tej propozycji w CDC." };
+  const r = await release(files, { handle: item.handle, kind: item.kind, note: p.text }, env);
+  if (!r.ok) return { id: p.id, stan: "NIE_WYDANO", linie: r.linie, komunikat: "Nie wydano skilla; propozycja czeka dalej." };
+  if (r.id && r.id !== p.skill.id) return { id: p.id, stan: "BLAD", kod: "INNY_SKILL" };
+  if (r.unchanged) {
+    const rel = typeof r.n === "number" ? (await client.itemReleases(item.kind, item.id)).find((x) => x.n === r.n) : void 0;
+    if (rel?.note?.trim() !== p.text.trim()) {
+      return { id: p.id, stan: "ZRODLO_BEZ_ZMIAN", komunikat: "\u0179r\xF3d\u0142o nie zmieni\u0142o si\u0119; popraw skill i powt\xF3rz." };
+    }
+  }
+  try {
+    const { proposal } = await client.acceptWorkRuleProposal(p.id, r.n);
+    return { id: p.id, stan: "OK", propozycja: view(proposal), wydanie: r.n, uchwyt: item.handle };
+  } catch (e) {
+    const why = refusal(e);
+    if (why.stan === "ROZSTRZYGNIETA" && why.status === "przyjeta") return { id: p.id, stan: "OK", propozycja: view(p), wydanie: r.n, uchwyt: item.handle };
+    return {
+      id: p.id,
+      stan: "WYDANO_BEZ_PRZYJECIA",
+      wydanie: r.n,
+      przyczyna: why,
+      komunikat: `Wydano wersj\u0119 ${r.n}, przyj\u0119cie w CDC nie powiod\u0142o si\u0119, powt\xF3rz /cognifly:naucz-przyjmij ${p.id}.`
+    };
+  }
+}
+async function decide(client, sub, id, byId, files, env) {
+  const p = byId.get(id);
+  if (!p) return { id, ...refusal(new CdcError(404)) };
+  const want = sub === "przyjmij" ? "przyjeta" : "odrzucona";
+  if (p.status === want) return { id, stan: "OK", propozycja: view(p), juz: true };
+  if (p.status !== "nowa") return { id, ...refusal(new CdcError(409, { dane: { reason: "DECIDED", status: p.status } })) };
+  if (sub === "przyjmij" && p.level === "skill" && p.skill) return acceptSkill(client, p, files, env);
+  try {
+    if (sub === "odrzuc") return { id, stan: "OK", propozycja: view(await client.rejectWorkRuleProposal(id)) };
+    const { proposal, rule } = await client.acceptWorkRuleProposal(id);
+    return { id, stan: "OK", propozycja: view(proposal), ...rule ? { regula: rule } : {} };
+  } catch (e) {
+    const why = refusal(e);
+    if (why.stan === "ROZSTRZYGNIETA" && why.status === want) return { id, stan: "OK", propozycja: view(p), juz: true };
+    return { id, ...why };
+  }
+}
+async function undoItem(client, kind, handle) {
+  const item = (await client.meItems()).find((x) => x.kind === kind && x.handle === handle && x.scope === "osoba");
+  if (!item) return { stan: "NIE_ZNALEZIONO", komunikat: `Nie ma Twojego prywatnego ${kind === "agent" ? "agenta" : "skilla"} \u201E${handle}\u201D.` };
+  const releases = await client.itemReleases(kind, item.id);
+  const pinned = releases.find((r) => r.pinned)?.n ?? item.n;
+  const older = releases.filter((r) => r.n < pinned).sort((a, b) => b.n - a.n)[0];
+  if (!older) return { stan: "NIE_MA_WCZESNIEJSZEJ", komunikat: "Nie ma wcze\u015Bniejszej wersji." };
+  await client.pinItemRelease(kind, item.id, older.n);
+  return { stan: "OK", uchwyt: handle, n: older.n, poprzednio: pinned };
+}
+async function nauka(deps, a, { folder, stdin, env, timeoutMs }) {
+  const bodies = a.sub === "zaproponuj" ? proposalsFrom(stdin, env) : null;
+  const { client } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
+  const firma = folder.org;
+  const call = async (run2) => {
+    try {
+      return await run2();
+    } catch (e) {
+      throw asStanOf(e);
+    }
+  };
+  switch (a.sub) {
+    case "zasady":
+      return { stan: "OK", firma, reguly: await call(() => client.meWorkRules()) };
+    case "lista": {
+      const [reguly, propozycje] = await call(() => Promise.all([client.meWorkRules(), client.workRuleProposals(a.status)]));
+      return { stan: "OK", firma, reguly, propozycje: propozycje.map(view) };
+    }
+    case "zaproponuj": {
+      const propozycje = [], odmowy = [];
+      for (const [i, body] of bodies.entries()) {
+        try {
+          propozycje.push(view(await client.proposeWorkRule(body)));
+        } catch (e) {
+          odmowy.push({ indeks: i + 1, ...refusal(e) });
+        }
+      }
+      return { stan: odmowy.length ? "NIE_WSZYSTKO" : "OK", firma, propozycje, odmowy };
+    }
+    case "przyjmij":
+    case "odrzuc": {
+      const all = await call(() => client.workRuleProposals());
+      const byId = new Map(all.map((p) => [p.id, p]));
+      const wyniki = [];
+      for (const id of a.ids) {
+        try {
+          wyniki.push(await decide(client, a.sub, id, byId, folder.files, env));
+        } catch (e) {
+          wyniki.push({ id, ...refusal(e) });
+        }
+      }
+      return { stan: overall(wyniki), firma, wyniki };
+    }
+    case "usun":
+      await call(() => client.deleteWorkRule(a.id));
+      return { stan: "OK", firma, regula: a.id };
+    default: {
+      if (a.what !== "regula") return { firma, ...await call(() => undoItem(client, a.what, a.name)) };
+      const me = await call(() => client.meWorkRules());
+      const rule = [...me.firma, ...me.osoba].find((r) => r.id === a.id);
+      if (!rule) return { stan: "NIE_ZNALEZIONO", firma, komunikat: TEXTS2.NIE_ZNALEZIONO() };
+      if (rule.n <= 1) return { stan: "NIE_MA_WCZESNIEJSZEJ", firma, komunikat: "Nie ma wcze\u015Bniejszej wersji." };
+      return { stan: "OK", firma, regula: await call(() => client.pinWorkRule(a.id, rule.n - 1)) };
+    }
+  }
+}
+function asStanOf(e) {
+  const { stan, ...dane } = refusal(e);
+  return new Stan(stan, dane);
+}
+
 // cli/lib/api.mjs
 var ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
 var DOMYSLNA_KONF = fileURLToPath(new URL("../../konfiguracja.json", import.meta.url));
@@ -1247,23 +1599,27 @@ function sessionDeps(ctx) {
     ...ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}
   };
 }
-var POLECENIA = ["zaloguj", "kod", "skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
-var PRACA = ["skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
+var POLECENIA = ["zaloguj", "kod", "skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis", "nauka"];
+var PRACA = ["skrzynka", "zadanie", "podsumowanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis", "nauka"];
 var AUTOSAVE = ["wlacz", "wylacz", "stan", "wyczysc"];
 var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
 var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
 var CZAS_PODSUMOWANIA = 1200;
-function budzet(polecenie) {
+var CZAS_ZASAD = 2e3;
+var CZAS_FOLDERU = 700;
+function budzet(polecenie, sub) {
   if (polecenie === "podsumowanie") return CZAS_PODSUMOWANIA;
+  if (polecenie === "nauka") return sub === "zasady" ? CZAS_ZASAD : 12e4;
   return CDC.includes(polecenie) ? 4e4 : 1e4;
 }
-function argumenty(polecenie, poz) {
+function argumenty(polecenie, poz, opcje) {
   const a = {};
   if (Z_ZADANIEM.includes(polecenie)) {
     a.id = poz[1];
     if (!ID_ZADANIA.test(a.id ?? "")) throw new Stan("NIE_ZNALEZIONO");
   }
   if (polecenie === "autozapis" && !AUTOSAVE.includes(poz[1])) throw new Stan("ZLE_PARAMETRY");
+  if (polecenie === "nauka") return naukaArgs(poz, opcje);
   return a;
 }
 function localAutosave(kat, sub) {
@@ -1281,11 +1637,13 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
     }
     if (polecenie === "konfiguruj") return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan("BLAD", { kod: "NIEZNANE_POLECENIE" });
-    const a = argumenty(polecenie, poz);
+    const a = argumenty(polecenie, poz, opcje);
     if (polecenie === "autozapis" && poz[1] !== "wyczysc") return localAutosave(kat, poz[1]);
-    const tekst = polecenie === "pakiet-zapisz" ? await readStdin(stdin ?? process.stdin) : void 0;
+    const czytajStdin = polecenie === "pakiet-zapisz" || polecenie === "nauka" && a.sub === "zaproponuj";
+    const tekst = czytajStdin ? await readStdin(stdin ?? process.stdin) : void 0;
     const start = Date.now();
-    const ctx = kontekst(env, opcje, AbortSignal.timeout(budzet(polecenie)));
+    const folder = polecenie === "nauka" ? await companyFolder(process.cwd(), env, CZAS_FOLDERU) : null;
+    const ctx = kontekst(env, folder ? { ...opcje, firma: folder.org } : opcje, AbortSignal.timeout(Math.max(1, start + budzet(polecenie, a.sub) - Date.now())));
     if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
     const deps = sessionDeps(ctx);
     switch (polecenie) {
@@ -1307,6 +1665,13 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
         return await packageDelete(deps, a.id, opcje.autozapis === true);
       case "autozapis":
         return await clearSnapshots(deps);
+      case "nauka":
+        return await nauka(deps, a, {
+          folder,
+          stdin: tekst,
+          env,
+          timeoutMs: a.sub === "zasady" ? Math.max(1, start + CZAS_ZASAD - Date.now()) : void 0
+        });
       default:
         return { stan: "BLAD", kod: "NIEZNANE_POLECENIE" };
     }

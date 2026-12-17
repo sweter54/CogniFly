@@ -136,6 +136,24 @@ export interface CdcClient {
   notifications(): Promise<{ items: CdcNotification[]; unread: number }>;
   /** Marks notifications read; returns how many CDC marked. */
   markRead(ids: string[]): Promise<number>;
+  /** Rules for the session start (`GET /me/work-rules`): company rules first, then the caller's own. */
+  meWorkRules(): Promise<MeWorkRules>;
+  /** Learning proposals the caller sees, ascending by id (`GET /work-rule-proposals[?status=]`). */
+  workRuleProposals(status?: WorkRuleProposalStatus): Promise<WorkRuleProposal[]>;
+  /** Creates a proposal; CDC masks `text`, `quote` and `sourceNote.text` and answers the masked one. */
+  proposeWorkRule(body: NewWorkRuleProposal): Promise<WorkRuleProposal>;
+  /** Accepts a proposal; `releaseN` only for level `skill`. */
+  acceptWorkRuleProposal(id: number, releaseN?: number): Promise<{ proposal: WorkRuleProposal; rule?: WorkRule }>;
+  /** Rejects a proposal. */
+  rejectWorkRuleProposal(id: number): Promise<WorkRuleProposal>;
+  /** Marks a rule deleted (204). */
+  deleteWorkRule(id: number): Promise<void>;
+  /** Pins version `n` of a rule. */
+  pinWorkRule(id: number, n: number): Promise<WorkRule>;
+  /** Releases of a skill or agent, newest first (`GET /{skills|agents}/{id}/releases`). */
+  itemReleases(kind: 'skill' | 'agent', id: string): Promise<ItemRelease[]>;
+  /** Pins release `n` of a skill or agent (`POST /{skills|agents}/{id}/pin`). */
+  pinItemRelease(kind: 'skill' | 'agent', id: string, n: number): Promise<void>;
 }
 
 /** Options of `cdcClient`. */
@@ -242,6 +260,40 @@ export interface ReleasePreview {
 }
 
 /** What is released: a skill or an agent of the company or of the person. */
+/** Scope of a work rule: one person's (`ownerSub`) or the company's. */
+export type WorkRuleScope = 'osoba' | 'firma';
+/** Level of a proposal: `osoba` and `firma` give a rule, `skill` a release of a private skill. */
+export type WorkRuleLevel = 'osoba' | 'skill' | 'firma';
+export type WorkRuleProposalStatus = 'nowa' | 'przyjeta' | 'odrzucona';
+/** `auto_memory`: summary of Claude's notes (`sourceNote` required, `quote` empty); `wypowiedz`: quote of the person. */
+export type WorkRuleSource = 'auto_memory' | 'wypowiedz';
+/** Skill or agent a rule or proposal is about. */
+export interface WorkRuleSkillRef { kind: 'skill' | 'agent'; id: string; handle?: string }
+/** Topic file of the memory directory (name without a path) and its text (masked by CDC). */
+export interface WorkRuleSourceNote { file: string; text: string }
+/** A rule in force: `text` of the pinned version `n`; versions 1..`versions` exist. */
+export interface WorkRule {
+  id: number; scope: WorkRuleScope; ownerSub?: string; skill?: WorkRuleSkillRef;
+  n: number; versions: number; text: string; createdBy: string; createdAt: string; updatedAt: string;
+}
+/** Limits of the company; a missing field means no limit. */
+export interface WorkRuleLimits { workRulesPerPerson?: number; firmWorkRules?: number; workRuleChars?: number }
+/** `GET /me/work-rules`. */
+export interface MeWorkRules { firma: WorkRule[]; osoba: WorkRule[]; limits: WorkRuleLimits }
+/** A learning proposal (`id` is the N of `/cognifly:naucz-przyjmij N`). */
+export interface WorkRuleProposal {
+  id: number; sub: string; sessionId?: string; level: WorkRuleLevel; skill?: WorkRuleSkillRef;
+  replacesRuleId?: number; text: string; source: WorkRuleSource; quote: string; sourceNote?: WorkRuleSourceNote;
+  status: WorkRuleProposalStatus; releaseN?: number; decidedBy?: string; decidedAt?: string; createdAt: string;
+}
+/** Body of `POST /work-rule-proposals`. */
+export interface NewWorkRuleProposal {
+  level: WorkRuleLevel; text: string; source: WorkRuleSource; quote?: string; sourceNote?: WorkRuleSourceNote;
+  sessionId?: string; skill?: { kind: 'skill' | 'agent'; id: string }; replaces?: number;
+}
+/** One release of a skill or agent as CDC lists it. */
+export interface ItemRelease { n: number; note?: string; pinned: boolean }
+
 export interface ReleaseTarget { kind: 'skill' | 'agent'; scope: 'firma' | 'osoba'; handle: string }
 
 /** Status and parsed JSON body of a successful call. */
@@ -449,6 +501,8 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
   const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
   const taskPath = (id: string): string => `${orgPath}/tasks/${encodeURIComponent(id)}`;
   const ctxPath = (id: string, slot: ContextSlot): string => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  const wrpPath = (id: number): string => `${orgPath}/work-rule-proposals/${encodeURIComponent(String(id))}`;
+  const itemPath = (kind: 'skill' | 'agent', id: string): string => `${orgPath}/${kind === 'agent' ? 'agents' : 'skills'}/${encodeURIComponent(id)}`;
 
   /** One attempt with the given token. */
   async function attempt(token: string, call: Call): Promise<{ status: number; text: string }> {
@@ -625,7 +679,85 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'POST', path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === 'number' ? body.marked : 0;
     },
+    async meWorkRules() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/me/work-rules` });
+      if (!isObject(body) || !Array.isArray(body.firma) || !Array.isArray(body.osoba)) throw local('CDC_NIEZGODNE');
+      return {
+        firma: body.firma.filter(isWorkRule), osoba: body.osoba.filter(isWorkRule),
+        limits: isObject(body.limits) ? body.limits as WorkRuleLimits : {},
+      };
+    },
+    async workRuleProposals(status) {
+      const query = status === undefined ? '' : `?status=${encodeURIComponent(status)}`;
+      const { body } = await send({ method: 'GET', path: `${orgPath}/work-rule-proposals${query}` });
+      if (!Array.isArray(body)) throw local('CDC_NIEZGODNE');
+      return body.filter(isProposal);
+    },
+    async proposeWorkRule(input) {
+      return proposalOf((await send({ method: 'POST', path: `${orgPath}/work-rule-proposals`, body: input })).body);
+    },
+    async acceptWorkRuleProposal(id, releaseN) {
+      const { body } = await send({
+        method: 'POST', path: `${wrpPath(id)}/accept`, body: releaseN === undefined ? {} : { releaseN },
+      });
+      if (!isObject(body)) throw local('CDC_NIEZGODNE');
+      return { proposal: proposalOf(body.proposal), ...(isWorkRule(body.rule) ? { rule: body.rule } : {}) };
+    },
+    async rejectWorkRuleProposal(id) {
+      return proposalOf((await send({ method: 'POST', path: `${wrpPath(id)}/reject`, body: {} })).body);
+    },
+    async deleteWorkRule(id) {
+      await send({ method: 'DELETE', path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}` });
+    },
+    async pinWorkRule(id, n) {
+      const { body } = await send({ method: 'POST', path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}/pin`, body: { n } });
+      if (!isWorkRule(body)) throw local('CDC_NIEZGODNE');
+      return body;
+    },
+    async itemReleases(kind, id) {
+      const { body } = await send({ method: 'GET', path: `${itemPath(kind, id)}/releases` });
+      if (!Array.isArray(body)) throw local('CDC_NIEZGODNE');
+      return body.filter((r): r is Record<string, unknown> => isObject(r) && typeof r.n === 'number').map((r) => ({
+        n: r.n as number, pinned: r.pinned === true, ...(typeof r.note === 'string' ? { note: r.note } : {}),
+      }));
+    },
+    async pinItemRelease(kind, id, n) {
+      await send({ method: 'POST', path: `${itemPath(kind, id)}/pin`, body: { n } });
+    },
   };
+}
+
+/**
+ * Tells whether a value has the fields of a work rule the plugin relies on.
+ *
+ * Call: `isWorkRule(v)`.
+ * Output: true for an object with a numeric `id`, `n`, `versions` and a string `text` and `scope`.
+ */
+function isWorkRule(v: unknown): v is WorkRule {
+  return isObject(v) && typeof v.id === 'number' && typeof v.n === 'number' && typeof v.versions === 'number'
+    && typeof v.text === 'string' && (v.scope === 'osoba' || v.scope === 'firma');
+}
+
+/**
+ * Tells whether a value has the fields of a proposal the plugin relies on.
+ *
+ * Call: `isProposal(v)`.
+ * Output: true for an object with a numeric `id` and a string `text`, `level` and `status`.
+ */
+function isProposal(v: unknown): v is WorkRuleProposal {
+  return isObject(v) && typeof v.id === 'number' && typeof v.text === 'string'
+    && typeof v.level === 'string' && typeof v.status === 'string';
+}
+
+/**
+ * Reads a proposal from CDC's answer.
+ *
+ * Call: `proposalOf(body)`.
+ * Throws: `CdcError` `CDC_NIEZGODNE` when it is not one.
+ */
+function proposalOf(v: unknown): WorkRuleProposal {
+  if (!isProposal(v)) throw local('CDC_NIEZGODNE');
+  return v;
 }
 
 /**

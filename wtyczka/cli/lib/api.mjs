@@ -6,6 +6,8 @@ import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, ko
 import { firmaPolecenia, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
 import { autosaveStatus, clearSnapshots, setAutosave } from './autosave.mjs';
 import { inbox, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
+import { nauka, naukaArgs } from './nauka.mjs';
+import { companyFolder } from './heartwood.mjs';
 
 export const ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
 const DOMYSLNA_KONF = fileURLToPath(new URL('../../konfiguracja.json', import.meta.url));
@@ -178,10 +180,10 @@ export function sessionDeps(ctx) {
 }
 
 /** Commands of the CLI (the v1 task changes are gone: CDC and the gateway do them). */
-const POLECENIA = ['zaloguj', 'kod', 'skrzynka', 'zadanie', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis'];
+const POLECENIA = ['zaloguj', 'kod', 'skrzynka', 'zadanie', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis', 'nauka'];
 
 /** Work commands: they run only with an active access (Identity). */
-const PRACA = ['skrzynka', 'zadanie', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis'];
+const PRACA = ['skrzynka', 'zadanie', 'podsumowanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usun', 'autozapis', 'nauka'];
 
 /** Subcommands of `autozapis`; only `wyczysc` goes to CDC, the rest is local. */
 const AUTOSAVE = ['wlacz', 'wylacz', 'stan', 'wyczysc'];
@@ -195,6 +197,10 @@ const CDC = ['skrzynka', 'zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usu
 /** Time budget of `podsumowanie` (the hook gives it 1,5 s in total). */
 const CZAS_PODSUMOWANIA = 1200;
 
+/** Time budget of `nauka zasady`, Heartwood answer included (its own hook gives it 2,5 s), and of that answer. */
+const CZAS_ZASAD = 2000;
+const CZAS_FOLDERU = 700;
+
 /**
  * Time budget of a command.
  *
@@ -202,8 +208,9 @@ const CZAS_PODSUMOWANIA = 1200;
  * Output: ms — the summary's short budget, 40 s for CDC commands
  * (API calls before and after a slow CDC), else 10 s.
  */
-function budzet(polecenie) {
+function budzet(polecenie, sub) {
   if (polecenie === 'podsumowanie') return CZAS_PODSUMOWANIA;
+  if (polecenie === 'nauka') return sub === 'zasady' ? CZAS_ZASAD : 120_000;
   return CDC.includes(polecenie) ? 40_000 : 10_000;
 }
 
@@ -215,13 +222,14 @@ function budzet(polecenie) {
  * Output: `{id}` for the commands taking a task id.
  * Throws: `Stan('NIE_ZNALEZIONO')` (bad task id), `Stan('ZLE_PARAMETRY')`.
  */
-function argumenty(polecenie, poz) {
+function argumenty(polecenie, poz, opcje) {
   const a = {};
   if (Z_ZADANIEM.includes(polecenie)) {
     a.id = poz[1];
     if (!ID_ZADANIA.test(a.id ?? '')) throw new Stan('NIE_ZNALEZIONO');
   }
   if (polecenie === 'autozapis' && !AUTOSAVE.includes(poz[1])) throw new Stan('ZLE_PARAMETRY');
+  if (polecenie === 'nauka') return naukaArgs(poz, opcje);
   return a;
 }
 
@@ -256,12 +264,15 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
     if (polecenie === 'wyloguj') { zapomnijDostep(kat); return wyloguj(kat); }
     if (polecenie === 'konfiguruj') return konfiguruj(kat, opcje);
     if (!POLECENIA.includes(polecenie)) throw new Stan('BLAD', { kod: 'NIEZNANE_POLECENIE' });
-    const a = argumenty(polecenie, poz);
+    const a = argumenty(polecenie, poz, opcje);
     if (polecenie === 'autozapis' && poz[1] !== 'wyczysc') return localAutosave(kat, poz[1]);
-    const tekst = polecenie === 'pakiet-zapisz' ? await readStdin(stdin ?? process.stdin) : undefined;
+    const czytajStdin = polecenie === 'pakiet-zapisz' || (polecenie === 'nauka' && a.sub === 'zaproponuj');
+    const tekst = czytajStdin ? await readStdin(stdin ?? process.stdin) : undefined;
 
     const start = Date.now();
-    const ctx = kontekst(env, opcje, AbortSignal.timeout(budzet(polecenie)));
+    // Learning works only for the company of the session folder, as the Heartwood client names it.
+    const folder = polecenie === 'nauka' ? await companyFolder(process.cwd(), env, CZAS_FOLDERU) : null;
+    const ctx = kontekst(env, folder ? { ...opcje, firma: folder.org } : opcje, AbortSignal.timeout(Math.max(1, start + budzet(polecenie, a.sub) - Date.now())));
     if (PRACA.includes(polecenie)) await wymagajDostepu(ctx, (await sesjaAktualna(ctx)).sesja);
     const deps = sessionDeps(ctx);
 
@@ -275,6 +286,9 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
       case 'pakiet-pokaz': return await packageShow(deps, a.id);
       case 'pakiet-usun': return await packageDelete(deps, a.id, opcje.autozapis === true);
       case 'autozapis': return await clearSnapshots(deps);
+      case 'nauka': return await nauka(deps, a, {
+        folder, stdin: tekst, env, timeoutMs: a.sub === 'zasady' ? Math.max(1, start + CZAS_ZASAD - Date.now()) : undefined,
+      });
       default: return { stan: 'BLAD', kod: 'NIEZNANE_POLECENIE' };
     }
   } catch (e) {

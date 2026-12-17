@@ -304,6 +304,8 @@ function cdcClient(opts) {
   const orgPath = `/orgs/${encodeURIComponent(opts.org)}`;
   const taskPath = (id) => `${orgPath}/tasks/${encodeURIComponent(id)}`;
   const ctxPath = (id, slot) => `${orgPath}/me/context/${encodeURIComponent(id)}/${slot}`;
+  const wrpPath = (id) => `${orgPath}/work-rule-proposals/${encodeURIComponent(String(id))}`;
+  const itemPath = (kind, id) => `${orgPath}/${kind === "agent" ? "agents" : "skills"}/${encodeURIComponent(id)}`;
   async function attempt(token, call) {
     const init = {
       method: call.method,
@@ -471,8 +473,68 @@ function cdcClient(opts) {
     async markRead(ids) {
       const { body } = await send({ method: "POST", path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === "number" ? body.marked : 0;
+    },
+    async meWorkRules() {
+      const { body } = await send({ method: "GET", path: `${orgPath}/me/work-rules` });
+      if (!isObject(body) || !Array.isArray(body.firma) || !Array.isArray(body.osoba)) throw local("CDC_NIEZGODNE");
+      return {
+        firma: body.firma.filter(isWorkRule),
+        osoba: body.osoba.filter(isWorkRule),
+        limits: isObject(body.limits) ? body.limits : {}
+      };
+    },
+    async workRuleProposals(status) {
+      const query = status === void 0 ? "" : `?status=${encodeURIComponent(status)}`;
+      const { body } = await send({ method: "GET", path: `${orgPath}/work-rule-proposals${query}` });
+      if (!Array.isArray(body)) throw local("CDC_NIEZGODNE");
+      return body.filter(isProposal);
+    },
+    async proposeWorkRule(input) {
+      return proposalOf((await send({ method: "POST", path: `${orgPath}/work-rule-proposals`, body: input })).body);
+    },
+    async acceptWorkRuleProposal(id, releaseN) {
+      const { body } = await send({
+        method: "POST",
+        path: `${wrpPath(id)}/accept`,
+        body: releaseN === void 0 ? {} : { releaseN }
+      });
+      if (!isObject(body)) throw local("CDC_NIEZGODNE");
+      return { proposal: proposalOf(body.proposal), ...isWorkRule(body.rule) ? { rule: body.rule } : {} };
+    },
+    async rejectWorkRuleProposal(id) {
+      return proposalOf((await send({ method: "POST", path: `${wrpPath(id)}/reject`, body: {} })).body);
+    },
+    async deleteWorkRule(id) {
+      await send({ method: "DELETE", path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}` });
+    },
+    async pinWorkRule(id, n) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/work-rules/${encodeURIComponent(String(id))}/pin`, body: { n } });
+      if (!isWorkRule(body)) throw local("CDC_NIEZGODNE");
+      return body;
+    },
+    async itemReleases(kind, id) {
+      const { body } = await send({ method: "GET", path: `${itemPath(kind, id)}/releases` });
+      if (!Array.isArray(body)) throw local("CDC_NIEZGODNE");
+      return body.filter((r) => isObject(r) && typeof r.n === "number").map((r) => ({
+        n: r.n,
+        pinned: r.pinned === true,
+        ...typeof r.note === "string" ? { note: r.note } : {}
+      }));
+    },
+    async pinItemRelease(kind, id, n) {
+      await send({ method: "POST", path: `${itemPath(kind, id)}/pin`, body: { n } });
     }
   };
+}
+function isWorkRule(v) {
+  return isObject(v) && typeof v.id === "number" && typeof v.n === "number" && typeof v.versions === "number" && typeof v.text === "string" && (v.scope === "osoba" || v.scope === "firma");
+}
+function isProposal(v) {
+  return isObject(v) && typeof v.id === "number" && typeof v.text === "string" && typeof v.level === "string" && typeof v.status === "string";
+}
+function proposalOf(v) {
+  if (!isProposal(v)) throw local("CDC_NIEZGODNE");
+  return v;
 }
 function toAgent(v) {
   const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason, catalogKey, catalogVersion } = v;
