@@ -14,18 +14,39 @@ export interface LoginScreen {
 }
 
 /**
+ * Lists the steps this person will really see.
+ *
+ * Call: `stepsToShow(true)`.
+ * Expects: whether the work folder is already set.
+ * Output: the steps in order; the folder step is left out when the
+ * folder is set (it would be skipped anyway), so the progress bar
+ * only shows steps that need an action.
+ */
+export function stepsToShow(hasFolder: boolean): LoginStep[] {
+  return hasFolder ? ['email', 'code', 'done'] : ['email', 'code', 'folder', 'done'];
+}
+
+/** Tells whether the work folder is set; replaced by `mountLogin`. */
+let folderSet: () => boolean = () => false;
+
+/**
  * Shows one step and marks progress.
  *
  * Call: `showStep('code')`.
  * Expects: main.html login markup (`data-pane`, `data-step`).
- * Output: none; the step's first input gets focus.
+ * Output: none; the step's first input gets focus. Steps that will not
+ * be shown are hidden and the others numbered again (1, 2, 3).
  */
 function showStep(step: LoginStep): void {
   const root = byId('screen-login');
-  const order: LoginStep[] = ['email', 'code', 'folder', 'done'];
+  const order = stepsToShow(folderSet());
   for (const pane of Array.from(root.querySelectorAll<HTMLElement>('[data-pane]'))) pane.hidden = pane.dataset.pane !== step;
   for (const li of Array.from(root.querySelectorAll<HTMLElement>('[data-step]'))) {
     const at = order.indexOf(li.dataset.step as LoginStep);
+    li.hidden = at < 0;
+    if (at < 0) continue;
+    li.dataset.label ??= (li.textContent ?? '').replace(/^\d+\.\s*/, '');
+    li.textContent = `${at + 1}. ${li.dataset.label}`;
     li.dataset.state = at < order.indexOf(step) ? 'done' : at === order.indexOf(step) ? 'current' : 'todo';
   }
   root.querySelector<HTMLElement>(`[data-pane="${step}"] input, [data-pane="${step}"] button`)?.focus();
@@ -101,6 +122,7 @@ function wireFolderStep(call: Call, onDone: () => void): void {
  * Output: a handle to reset the flow or jump to the folder step.
  */
 export function mountLogin(call: Call, hasFolder: () => boolean): LoginScreen {
+  folderSet = hasFolder;
   const emailForm = byId<HTMLFormElement>('email-form');
   const codeForm = byId<HTMLFormElement>('code-form');
   let email = '';
