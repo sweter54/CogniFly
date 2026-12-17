@@ -600,4 +600,5 @@ button.danger.secondary { background: transparent; color: var(--error); border-c
 .history-line .row-actions button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
 
 /* The "Zaawansowane" toggle is a full-size target like the other controls. */
-#screen-settings details > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; }
+#screen-settings details > summary { cursor: pointer; padding: 5px 0; } /* a full-size target that keeps its disclosure triangle */
+.learn-text code { font-family: var(--mono, ui-monospace, monospace); font-size: .92em; background: var(--surface-2, rgba(127,127,127,.18)); padding: 1px 4px; border-radius: 4px; }
