@@ -157,6 +157,26 @@ function sendButton(ctx: ListContext, label: string, params: { space?: string; p
   return b;
 }
 
+/** Question asked before a file's unsent change is thrown away. */
+const REVERT_QUESTION = 'Cofnąć zmiany w tym pliku? Wróci wersja z serwera, a Twoich zmian nie da się odzyskać. Kliknij jeszcze raz.';
+
+/**
+ * "Cofnij zmiany": throws away the unsent change of one file after a second click.
+ *
+ * Call: `revertButton(ctx, row)`.
+ * Expects: a waiting row.
+ * Output: the button; the file returns to the server's version, the lock stays.
+ */
+function revertButton(ctx: ListContext, w: WaitingRow): HTMLButtonElement {
+  const b = button('Cofnij zmiany', 'secondary danger');
+  armed(b, REVERT_QUESTION, () => runFileAction(b, async () => {
+    await ctx.call('files.revert', { space: w.space, path: w.path }, DAEMON_WAIT_MS);
+    ctx.changed();
+    return { text: 'Cofnięto zmiany w pliku.', kind: 'ok' };
+  }));
+  return b;
+}
+
 /**
  * One row of "Czeka na wysłanie".
  *
@@ -168,7 +188,7 @@ function waitingItem(ctx: ListContext, w: WaitingRow): HTMLLIElement {
   const rowEl = el('div', '', 'node-row');
   rowEl.title = `${w.dir ? `${w.dir}/` : ''}${w.name}\n${w.reason}`;
   const actions = el('span', '', 'row-actions');
-  actions.append(sendButton(ctx, 'Wyślij teraz', { space: w.space, path: w.path }));
+  actions.append(sendButton(ctx, 'Wyślij teraz', { space: w.space, path: w.path }), revertButton(ctx, w));
   rowEl.append(el('strong', shortName(w.name, NAME_CHARS), 'file-name'), el('span', w.reason, 'node-why'), actions);
   li.append(rowEl);
   return li;

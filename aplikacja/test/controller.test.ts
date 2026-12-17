@@ -1361,6 +1361,19 @@ describe('Controller', () => {
       ]);
     });
 
+    it('files.revert throws away one file only and refuses folders and bad paths', async () => {
+      const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
+      const sent: unknown[] = [];
+      hw.reply = (req) => { if (req.cmd === 'revert') sent.push(req); return req.cmd === 'status' ? STATUS_REPLY : { ok: true }; };
+      await c.start();
+      expect(await c.handlers()['files.revert']!({ space: 'ws:a', path: 'Dir/x.xlsx' })).toEqual({ ok: true });
+      expect(sent).toEqual([{ cmd: 'revert', space: 'ws:a', paths: ['Dir/x.xlsx'] }]);
+      for (const bad of [{ space: 'ws:a', path: '' }, { space: 'ws:a', path: 'Dir/' }, { space: 'ws:a', path: '../x' }, { space: 'ws:a' }, {}]) {
+        await expect(c.handlers()['files.revert']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      }
+      expect(sent).toHaveLength(1);
+    });
+
     it('files.send sends one file when asked and refuses a bad path', async () => {
       const { c, hw } = setup({ workFolder: '/Users/m/repo', tasks: [] });
       const sent: unknown[] = [];

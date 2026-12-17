@@ -212,8 +212,10 @@ czeka na zapis) albo „zmieniony/usunięty/przeniesiony, jeszcze nie wysłany�
 „Wyślij teraz” (jeden plik) i „Wyślij wszystko teraz” wołają `files.send`:
 kontroler czyta świeży `status`, grupuje zmiany po przestrzeniach i wysyła
 `send` z `keepLock: true` (blokady zostają). Podczas pierwszego pobierania
-pasek stanu pokazuje „Pobieranie plików: X z Y” (pole `download`). Nie ma
-„Cofnij zmiany” (`revert`) ani historii i przywracania wersji w interfejsie:
+pasek stanu pokazuje „Pobieranie plików: X z Y” (pole `download`). „Cofnij zmiany” (przy wierszu, po drugim kliknięciu) woła `files.revert`:
+`revert` demona dla jednego pliku (`space` + `paths`), plik wraca do wersji z
+serwera, blokada zostaje; „cofnij wszystko” celowo nie ma. Nie ma historii i
+przywracania wersji w interfejsie:
 RPC `files.history`/`files.download`/`files.restore` zostały, ekranu nie ma
 (usunięty razem z przeglądarką przestrzeni).
 

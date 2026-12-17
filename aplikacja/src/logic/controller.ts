@@ -492,6 +492,10 @@ export class Controller {
         return { ok: true };
       },
       'files.send': async (p) => this.sendNow(p),
+      'files.revert': async (p) => {
+        await this.fileAction({ cmd: 'revert', ...revertParams(p) });
+        return { ok: true };
+      },
       'files.pickPath': () => this.pickPath(),
       'files.tree': async (p) => this.tree(treeParams(p)),
       'files.lockFor': async (p) => {
@@ -2570,6 +2574,20 @@ function spacePathParams(params: unknown, folderOk = false): { space: string; pa
   const path = field(params, 'path');
   if (!isName(space) || typeof path !== 'string' || !isSpacePath(path, folderOk)) throw new AppError('BAD_REQUEST');
   return { space, path };
+}
+
+/**
+ * Reads the params of `files.revert`: one file, never "all".
+ *
+ * Call: `revertParams(params)`.
+ * Expects: anything as params.
+ * Output: `{ space, paths: [path] }` as the daemon's `revert` takes it.
+ * Throws: `AppError('BAD_REQUEST')` for a bad space or path, or a folder.
+ */
+function revertParams(params: unknown): { space: string; paths: string[] } {
+  const { space, path } = spacePathParams(params);
+  if (path === '' || path.endsWith('/')) throw new AppError('BAD_REQUEST');
+  return { space, paths: [path] };
 }
 
 /**
