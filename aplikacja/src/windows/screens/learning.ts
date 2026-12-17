@@ -44,15 +44,18 @@ export interface LearningScreen {
 /**
  * Builds the row of a proposal.
  *
- * Call: `proposalItem(row)`.
+ * Call: `proposalItem(row, ask, admin, review)`.
  * Output: the `<li>`: its text, level, source, date and the command
- * to accept it; the person's words or Claude's note it came from.
+ * to accept it; the person's words or Claude's note it came from. A
+ * change of a company skill is accepted only in Claude (the app does not
+ * edit its source): the admin gets "Przyjmij w Claude" (`review` opens
+ * Claude with `/cognifly:naucz`), the author sees it goes to the admin.
  */
-function proposalItem(p: ProposalRow, ask: Ask): HTMLLIElement {
+function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => void): HTMLLIElement {
   const li = document.createElement('li');
   li.append(el('p', p.text, 'learn-text'));
   const meta = el('div', '', 'learn-meta');
-  const level = el('span', LEVEL_LABEL[p.level], 'badge');
+  const level = el('span', p.firmSkill ? 'Skill firmy' : LEVEL_LABEL[p.level], 'badge');
   meta.append(el('strong', `Propozycja ${p.id}`), level, el('span', SOURCE_LABEL[p.source]));
   if (p.date) meta.append(el('span', p.date));
   if (p.skill) meta.append(el('span', `skill: ${p.skill}`));
@@ -64,10 +67,15 @@ function proposalItem(p: ProposalRow, ask: Ask): HTMLLIElement {
     details.append(el('summary', `Notatka źródłowa: ${p.note.file}`), el('pre', p.note.text));
     li.append(details);
   }
-  li.append(actions([
-    ['Przyjmij', () => ask({ kind: 'decide', decision: 'przyjmij', proposal: p })],
-    ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p })],
-  ]));
+  const reject: [string, () => void] = ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p })];
+  if (!p.firmSkill) li.append(actions([['Przyjmij', () => ask({ kind: 'decide', decision: 'przyjmij', proposal: p })], reject]));
+  else if (admin) {
+    li.append(el('p', 'Zmiana skilla firmy: przyjmujesz ją w Claude, który zmieni źródło skilla pod blokadą i wyda jego nową wersję.', 'muted'));
+    li.append(actions([['Przyjmij w Claude', review], reject]));
+  } else {
+    li.append(el('p', 'Trafi do admina firmy: to on przyjmie zmianę skilla firmy. Możesz ją wycofać.', 'muted'));
+    li.append(actions([reject]));
+  }
   const how = el('div', 'Albo w Claude: ', 'learn-meta');
   const copy = button('Kopiuj', 'link');
   copy.addEventListener('click', () => copyText(p.command, 'polecenie'));
@@ -135,7 +143,7 @@ function fill<T>(id: string, rows: T[] | null, item: (row: T) => HTMLLIElement, 
  * Call: `render(view)`.
  * Output: none.
  */
-function render(v: LearningView, ask: Ask): void {
+function render(v: LearningView, ask: Ask, review: () => void): void {
   const note = byId('learning-note');
   note.textContent = v.note ?? '';
   note.hidden = v.note === null;
@@ -143,7 +151,7 @@ function render(v: LearningView, ask: Ask): void {
   byId('learning-proposals-count').textContent = waiting;
   byId('learning-proposals-count').hidden = waiting === '';
   byId('learning-count').textContent = v.proposals && v.proposals.length > 0 ? waiting : '';
-  fill('learning-proposals', v.proposals, (p) => proposalItem(p, ask), 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
+  fill('learning-proposals', v.proposals, (p) => proposalItem(p, ask, v.admin, review), 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
   fill('learning-firm', v.firm, (r) => ruleItem(r, v.admin ? ask : null, true), 'Firma nie ma jeszcze zasad.');
   fill('learning-mine', v.mine, (r) => ruleItem(r, ask, false), 'Nie masz jeszcze reguł.');
   fill('learning-items', v.items, (i) => itemRow(i, ask), 'Nie masz prywatnych skilli ani agentów.');
@@ -168,6 +176,13 @@ export function mountLearning(call: Call): LearningScreen {
   let busy = false;
   /** The change the open window asks about. */
   let pending: LearningAction | null = null;
+
+  /** Opens Claude with `/cognifly:naucz` in the company folder ("Przejrzyj w Claude", "Przyjmij w Claude"). */
+  const review = (): void => {
+    call('learning.review', {})
+      .then(() => setStatus('Otwieram Claude z komendą /cognifly:naucz. Wyślij ją, żeby przejrzeć propozycje.', 'ok'))
+      .catch((e) => setStatus(messageFor(e), 'error'));
+  };
   const dlg = byId<HTMLDialogElement>('learn-dialog');
 
   /** Opens the confirmation window of a change. */
@@ -214,9 +229,9 @@ export function mountLearning(call: Call): LearningScreen {
     refresh.disabled = true;
     try {
       const view = await call('learning.list', {}) as LearningView;
-      if (mine === latest) render(view, ask);
+      if (mine === latest) render(view, ask, review);
     } catch (e) {
-      if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask);
+      if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask, review);
     } finally {
       if (mine === latest) refresh.disabled = false;
     }
@@ -231,10 +246,6 @@ export function mountLearning(call: Call): LearningScreen {
     if (action) void run(action);
   });
   byId('learning-refresh').addEventListener('click', () => void load());
-  byId('learning-review').addEventListener('click', () => {
-    call('learning.review', {})
-      .then(() => setStatus('Otwieram Claude z komendą /cognifly:naucz. Wyślij ją, żeby przejrzeć propozycje.', 'ok'))
-      .catch((e) => setStatus(messageFor(e), 'error'));
-  });
+  byId('learning-review').addEventListener('click', review);
   return { show: () => void load() };
 }

@@ -617,6 +617,28 @@ describe('work rules (Nauka z poprawek, read only)', () => {
     expect(calls[1]!.url).toBe('https://cdc.example.test/orgs/pilot/work-rule-proposals');
   });
 
+  test('proposals_of_stage_2_keep_the_admin_source_the_item_scope_and_who_decided', async () => {
+    const firmSkill = { id: 12, sub: 'sub-m', level: 'skill', skill: { kind: 'skill', id: 'skl_f' }, itemScope: 'firma', text: 't', source: 'auto_memory', quote: '', status: 'przyjeta', decidedBy: 'sub-admin', createdAt: '2026-12-17T09:00:00Z' };
+    const admin = { id: 13, sub: 'sub-admin', level: 'firma', text: 'Zasada.', source: 'admin', quote: '', status: 'przyjeta', decidedBy: 'sub-admin', createdAt: '2026-12-17T09:00:00Z' };
+    const out = await client(fake(reply(200, [firmSkill, admin, { ...admin, id: 14, itemScope: 'inny' }])).fetchFn).workRuleProposals();
+    expect(out[0]).toMatchObject({ id: 12, itemScope: 'firma', decidedBy: 'sub-admin' });
+    expect(out[1]).toMatchObject({ id: 13, source: 'admin', decidedBy: 'sub-admin' });
+    expect(out[2]).not.toHaveProperty('itemScope');
+  });
+
+  test('write_firm_rule_is_one_post_with_source_admin_and_reads_either_answer', async () => {
+    const proposal = { id: 13, sub: 'sub-admin', level: 'firma', text: 'Zasada <NIP>.', source: 'admin', quote: '', status: 'przyjeta', createdAt: '2026-12-17T09:00:00Z' };
+    const rule = { id: 3, scope: 'firma', n: 2, versions: 2, text: 'Zasada <NIP>.' };
+    const both = fake(reply(201, { proposal, rule }));
+    expect(await client(both.fetchFn).writeFirmRule({ text: 'Zasada 5250001009.', replaces: 3, sessionId: 's' })).toEqual({
+      proposal: expect.objectContaining({ id: 13, source: 'admin' }), rule: { id: 3, scope: 'firma', n: 2, versions: 2, text: rule.text },
+    });
+    expect([both.calls[0]!.init.method, both.calls[0]!.url]).toEqual(['POST', 'https://cdc.example.test/orgs/pilot/work-rule-proposals']);
+    expect(JSON.parse(String(both.calls[0]!.init.body))).toEqual({ level: 'firma', source: 'admin', text: 'Zasada 5250001009.', replaces: 3, sessionId: 's' });
+    const alone = await client(fake(reply(201, proposal)).fetchFn).writeFirmRule({ text: 'x' });
+    expect(alone).toEqual({ proposal: expect.objectContaining({ id: 13 }) });
+  });
+
   test('work_rules_refusal_keeps_the_plan_limit_data', async () => {
     const e = await client(fake(reply(403, { code: 'PLAN_LIMIT', limit: 3, kind: 'workRulesPerPerson' })).fetchFn).meWorkRules().catch((x: unknown) => x) as CdcError;
     expect([e.status, e.code, e.dane.limit, e.dane.kind]).toEqual([403, 'PLAN_LIMIT', 3, 'workRulesPerPerson']);

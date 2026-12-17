@@ -56,7 +56,9 @@ else if (a[0] === 'skille' && a[1] === '--json') {
 } else if (a[0] === 'skille' && a[1] === 'aktualizuj') {
   r = spec.aktualizuj ?? { code: 0 };
   for (const [p, t] of Object.entries(r.pisz ?? {})) { fs.mkdirSync(require('path').dirname(p), { recursive: true }); fs.writeFileSync(p, t); }
-} else r = spec.wydaj;
+} else if (a[0] === 'wyslij') r = spec.wyslij ?? { code: 0 };
+else if (a[0] === 'zablokuj') r = spec.zablokuj ?? { code: 0 };
+else r = spec.wydaj;
 setTimeout(() => {
   if (r.out) process.stdout.write(r.out);
   if (r.err) process.stderr.write(r.err);
@@ -450,6 +452,213 @@ describe('cofnij skill: źródło wraca do przypiętego wydania (przypadek z pil
     const none = await cli(['nauka', 'cofnij', 'skill', 'notatki-dnia', '7']);
     expect(none.json).toMatchObject({ stan: 'NIE_MA_WYDANIA', komunikat: 'Nie ma wydania 7 (są: 1, 2).' });
     expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 1 }, { n: 1 }]);
+  });
+});
+
+describe('zasada-firmy (admin, etap 2)', () => {
+  const TEKST = 'Kwoty w pismach podawaj netto i brutto, NIP 5250001009.';
+  const MASKED = 'Kwoty w pismach podawaj netto i brutto, NIP <NIP>.';
+
+  it('jedno wywołanie CDC ze source admin; wynik to tekst z CDC (zamaskowany)', async () => {
+    let sent;
+    trasy[`POST ${ORG}/work-rule-proposals`] = (r) => {
+      sent = r.body;
+      return { status: 201, body: { proposal: proposal({ id: 20, level: 'firma', source: 'admin', text: MASKED, status: 'przyjeta', sourceNote: undefined, decidedBy: 'sub-ja' }), rule: rule({ id: 3, scope: 'firma', n: 2, versions: 2, text: MASKED }) } };
+    };
+    const r = await cli(['nauka', 'zasada-firmy', TEKST, '--zastepuje', '3']);
+    expect(sent).toEqual({ level: 'firma', source: 'admin', text: TEKST, replaces: 3, sessionId: SESSION });
+    expect(r.json).toMatchObject({ stan: 'OK', firma: 'pilot', tekst: MASKED, regula: { id: 3, n: 2 }, propozycja: { id: 20, stan: 'przyjeta' } });
+    expect(cdc.log.filter((x) => x.method === 'POST')).toHaveLength(1);
+  });
+
+  it('CDC odpowiada samą propozycją: tekst z niej', async () => {
+    trasy[`POST ${ORG}/work-rule-proposals`] = () => ({ status: 201, body: proposal({ id: 21, level: 'firma', source: 'admin', text: MASKED, status: 'przyjeta', sourceNote: undefined }) });
+    expect((await cli(['nauka', 'zasada-firmy', TEKST])).json).toMatchObject({ stan: 'OK', tekst: MASKED });
+  });
+
+  it('nie-admin: jasna odmowa, nic nie zapisano', async () => {
+    trasy[`POST ${ORG}/work-rule-proposals`] = () => ({ status: 403, body: { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' } });
+    const r = await cli(['nauka', 'zasada-firmy', TEKST]);
+    expect(r.json.stan).toBe('TYLKO_ADMIN');
+    expect(r.json.komunikat).toMatch(/^Zasadę firmy wpisuje tylko admin firmy; nic nie zapisano/);
+  });
+
+  it('złe argumenty: ZLE_PARAMETRY bez sieci', async () => {
+    for (const a of [[], ['a', 'b'], ['dwie\nlinie'], ['  '], [TEKST, '--zastepuje', 'x'], [TEKST, '--firma']]) {
+      expect((await cli(['nauka', 'zasada-firmy', ...a])).json.stan, JSON.stringify(a)).toBe('ZLE_PARAMETRY');
+    }
+    expect(cdc.log).toHaveLength(0);
+  });
+});
+
+describe('sprzątanie notatek: tylko autor (etap 2, poprawka 6)', () => {
+  let mem;
+  beforeEach(() => {
+    mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(mem, 'MEMORY.md'), ['a', 'b', 'c', 'd', 'e'].map((x) => `- [${x}](${x}.md) — x\n`).join(''));
+    for (const x of ['a', 'b', 'c', 'd', 'e']) writeFileSync(join(mem, `${x}.md`), 'treść');
+  });
+  const note = (x) => ({ file: `${x}.md`, text: 't' });
+
+  it('admin decyduje o cudzej propozycji: jego notatka o tej samej nazwie zostaje', async () => {
+    const cudza = proposal({ id: 30, sub: 'sub-malwina', level: 'firma', sourceNote: note('a') });
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [cudza] });
+    trasy[`POST ${ORG}/work-rule-proposals/30/accept`] = () => ({ status: 200, body: { proposal: { ...cudza, status: 'przyjeta', decidedBy: 'sub-ja' }, rule: rule({ id: 4, scope: 'firma' }) } });
+    const r = await cli(['nauka', 'przyjmij', '30']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'OK' });
+    expect(r.json.wyniki[0].pamiec).toBeUndefined();
+    expect(existsSync(join(mem, 'a.md'))).toBe(true);
+  });
+
+  it('sprzataj usuwa notatki własnych propozycji, o których zdecydował ktoś inny; resztę zostawia', async () => {
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [
+      proposal({ id: 1, status: 'przyjeta', decidedBy: 'sub-admin', sourceNote: note('a') }), // own, decided by the admin: goes
+      proposal({ id: 2, status: 'odrzucona', decidedBy: 'sub-admin', sourceNote: note('b') }), // own, rejected by the admin: goes
+      proposal({ id: 3, status: 'przyjeta', decidedBy: 'sub-ja', sourceNote: note('c') }), // own, decided by me: not this cleanup
+      proposal({ id: 4, sub: 'sub-malwina', status: 'przyjeta', decidedBy: 'sub-ja', sourceNote: note('d') }), // someone else's
+      proposal({ id: 5, status: 'odrzucona', decidedBy: 'sub-admin', sourceNote: note('e') }),
+      proposal({ id: 6, status: 'nowa', sourceNote: note('e') }), // the same note still waits
+    ] });
+    const r = await cli(['nauka', 'sprzataj']);
+    expect(r.json).toEqual({ stan: 'OK', firma: 'pilot', pamiec: [
+      { plik: 'a.md', usunieto: true, linia: true }, { plik: 'b.md', usunieto: true, linia: true }, { plik: 'e.md', zostaje: [6] },
+    ] });
+    for (const [x, there] of [['a', false], ['b', false], ['c', true], ['d', true], ['e', true]]) expect(existsSync(join(mem, `${x}.md`)), x).toBe(there);
+    expect(readFileSync(join(mem, 'MEMORY.md'), 'utf8')).toBe(['c', 'd', 'e'].map((x) => `- [${x}](${x}.md) — x\n`).join(''));
+    // the next summary does not report the same notes again
+    expect((await cli(['nauka', 'sprzataj'])).json.pamiec).toEqual([{ plik: 'e.md', zostaje: [6] }]);
+    expect(cdc.log.every((x) => x.method === 'GET')).toBe(true);
+  });
+});
+
+describe('skill firmy: przyjęcie u admina i cofnięcie (etap 2)', () => {
+  const TEXT = 'Przed wysłaniem faktury sprawdź NIP na białej liście.';
+  const firmProposal = (over = {}) => proposal({ id: 40, sub: 'sub-malwina', level: 'skill', skill: { kind: 'skill', id: 'skl_f' }, itemScope: 'firma', text: TEXT, ...over });
+  const items = [
+    { kind: 'skill', id: 'skl_1', handle: 'faktury', scope: 'osoba', source: 'heartwood', n: 1 },
+    { kind: 'skill', id: 'skl_f', handle: 'faktury', scope: 'firma', source: 'heartwood', n: 4, canRelease: true },
+  ];
+  let accepts, role, releases;
+  beforeEach(() => {
+    accepts = [];
+    role = 'admin';
+    releases = [{ n: 4, pinned: true, note: 'poprzednie' }];
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [firmProposal()] });
+    trasy[`GET ${ORG}/me/items?all=1`] = () => ({ status: 200, body: items });
+    trasy[`GET ${ORG}/me`] = () => ({ status: 200, body: { role } });
+    trasy[`GET ${ORG}/skills/skl_f/releases`] = () => ({ status: 200, body: releases });
+    trasy[`POST ${ORG}/work-rule-proposals/40/accept`] = (r) => { accepts.push(r.body); return { status: 200, body: { proposal: firmProposal({ status: 'przyjeta', decidedBy: 'sub-ja', releaseN: 5 }) } }; };
+  });
+  const released = (n, unchanged = false) => ({ code: 0, out: JSON.stringify({ handle: 'faktury', kind: 'skill', scope: 'firma', n, id: 'skl_f', unchanged }) + '\n' });
+  const src = () => join(firma, 'claude', 'faktury', 'SKILL.md');
+
+  it('kolejność: prawo w CDC, wyslij --release, wydaj --firma, przyjęcie z releaseN, aktualizuj', async () => {
+    hw.wydaj = released(5);
+    const r = await cli(['nauka', 'przyjmij', '40']);
+    expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 40, stan: 'OK', wydanie: 5, uchwyt: 'faktury', zakres: 'firma', aktualizacja: true }] });
+    expect(hwLog().map((l) => l.args)).toEqual([
+      ['status', '--json'],
+      ['wyslij', src(), '--release'],
+      ['skille', 'wydaj', 'faktury', '--firma', '--notatka', TEXT, '--json'],
+      ['skille', 'aktualizuj'],
+    ]);
+    expect(accepts).toEqual([{ releaseN: 5 }]);
+    const order = cdc.log.map((x) => `${x.method} ${x.url}`);
+    expect(order.indexOf(`GET ${ORG}/me`)).toBeLessThan(order.indexOf(`POST ${ORG}/work-rule-proposals/40/accept`));
+  });
+
+  it('nie-admin: nic nie wysłano ani nie wydano, komunikat mówi, jak cofnąć zmianę spod blokady', async () => {
+    role = 'member';
+    const r = await cli(['nauka', 'przyjmij', '40']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'TYLKO_ADMIN', lokalnie: 'claude/faktury/SKILL.md' });
+    expect(r.json.wyniki[0].komunikat).toMatch(/heartwood zwolnij --odrzuc claude\/faktury\/SKILL\.md/);
+    expect(hwLog().map((l) => l.args[0])).toEqual(['status']);
+    expect(accepts).toEqual([]);
+  });
+
+  it('wysyłka odmówiona: nic nie wydano, propozycja czeka', async () => {
+    hw.wyslij = { code: 1, err: 'Brak blokady z prawem zapisu na claude/faktury/SKILL.md.' };
+    const r = await cli(['nauka', 'przyjmij', '40']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'NIE_WYSLANO', linie: ['Brak blokady z prawem zapisu na claude/faktury/SKILL.md.'] });
+    expect(hwLog().some((l) => l.args[1] === 'wydaj')).toBe(false);
+    expect(accepts).toEqual([]);
+  });
+
+  it('powtórka po nieudanym przyjęciu (N13): bez ponownej wysyłki, unchanged z notą równą tekstowi przyjmuje', async () => {
+    releases = [{ n: 5, pinned: true, note: TEXT }, { n: 4, pinned: false, note: 'poprzednie' }];
+    hw.wydaj = released(5, true);
+    const r = await cli(['nauka', 'przyjmij', '40']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'OK', wydanie: 5 });
+    expect(hwLog().some((l) => l.args[0] === 'wyslij')).toBe(false);
+    expect(accepts).toEqual([{ releaseN: 5 }]);
+  });
+
+  it('autor (nie-admin) przyjmuje swoją propozycję skilla firmy: odmowa; wycofanie (odrzuć) działa i sprząta jego notatkę', async () => {
+    role = 'member';
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [firmProposal({ sub: 'sub-ja' })] });
+    trasy[`POST ${ORG}/work-rule-proposals/40/reject`] = () => ({ status: 200, body: firmProposal({ sub: 'sub-ja', status: 'odrzucona', decidedBy: 'sub-ja' }) });
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(mem, 'nazewnictwo-plikow-faktur.md'), 'treść');
+    expect((await cli(['nauka', 'przyjmij', '40'])).json.wyniki[0].stan).toBe('TYLKO_ADMIN');
+    const r = await cli(['nauka', 'odrzuc', '40']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'OK', pamiec: { plik: 'nazewnictwo-plikow-faktur.md', usunieto: true } });
+  });
+
+  it('cofnij skill --firma: przypina wydanie firmy i przywraca źródło w claude/<nazwa>/ pod blokadą, potem je wysyła', async () => {
+    const R4 = '---\nname: faktury\n---\nStara treść.\n';
+    const R5 = '---\nname: faktury\n---\nStara treść.\nSprawdź NIP.\n';
+    const inst = join(firma, '.claude', 'skills', 'faktury', 'SKILL.md');
+    mkdirSync(dirname(src()), { recursive: true });
+    mkdirSync(dirname(inst), { recursive: true });
+    writeFileSync(src(), R5);
+    writeFileSync(inst, R5);
+    releases = [{ n: 5, pinned: true }, { n: 4, pinned: false }];
+    let pinned;
+    trasy[`POST ${ORG}/skills/skl_f/pin`] = (r) => { pinned = r.body; return { status: 200, body: {} }; };
+    const lista = (n) => ({ code: 0, out: JSON.stringify({ firms: [{ org: 'pilot', items: [{ id: 'skl_f', kind: 'skill', name: 'faktury', source: 'firma', installed: n, released: n }] }] }) });
+    hw.lista = [lista(5), lista(4)];
+    hw.aktualizuj = { code: 0, pisz: { [inst]: R4 } };
+    const r = await cli(['nauka', 'cofnij', 'skill', 'faktury', '--firma']);
+    expect(r.json).toMatchObject({ stan: 'OK', n: 4, poprzednio: 5, zrodlo: { stan: 'PRZYWROCONE', sciezka: join('claude', 'faktury') } });
+    expect(pinned).toEqual({ n: 4 });
+    expect(readFileSync(src(), 'utf8')).toBe(R4);
+    expect(hwLog().map((l) => l.args)).toEqual([
+      ['status', '--json'], ['skille', '--json'], ['skille', 'aktualizuj'], ['skille', '--json'],
+      ['zablokuj', src()], ['wyslij', src(), '--release'],
+    ]);
+  });
+
+  it('cofnij skill --firma: blokadę trzyma ktoś inny, źródło bez zmian', async () => {
+    const R4 = '---\nname: faktury\n---\nA\n';
+    const R5 = '---\nname: faktury\n---\nB\n';
+    const inst = join(firma, '.claude', 'skills', 'faktury', 'SKILL.md');
+    mkdirSync(dirname(src()), { recursive: true });
+    mkdirSync(dirname(inst), { recursive: true });
+    writeFileSync(src(), R5);
+    writeFileSync(inst, R5);
+    releases = [{ n: 5, pinned: true }, { n: 4, pinned: false }];
+    trasy[`POST ${ORG}/skills/skl_f/pin`] = () => ({ status: 200, body: {} });
+    const lista = (n) => ({ code: 0, out: JSON.stringify({ firms: [{ org: 'pilot', items: [{ id: 'skl_f', kind: 'skill', name: 'faktury', source: 'firma', installed: n }] }] }) });
+    hw.lista = [lista(5), lista(4)];
+    hw.aktualizuj = { code: 0, pisz: { [inst]: R4 } };
+    hw.zablokuj = { code: 1, err: 'Plik zablokowała Malwina.' };
+    const r = await cli(['nauka', 'cofnij', 'skill', 'faktury', '--firma']);
+    expect(r.json.zrodlo).toMatchObject({ stan: 'NIE_PRZYWROCONO' });
+    expect(r.json.zrodlo.komunikat).toMatch(/Plik zablokowała Malwina\./);
+    expect(readFileSync(src(), 'utf8')).toBe(R5);
+    expect(hwLog().some((l) => l.args[0] === 'wyslij')).toBe(false);
+  });
+
+  it('cofnij --firma: tylko skill; nie-admin dostaje odmowę CDC', async () => {
+    for (const a of [['agent', 'x', '--firma'], ['regula', '3', '--firma']]) {
+      expect((await cli(['nauka', 'cofnij', ...a])).json.stan, a.join(' ')).toBe('ZLE_PARAMETRY');
+    }
+    trasy[`POST ${ORG}/skills/skl_f/pin`] = () => ({ status: 403, body: { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' } });
+    releases = [{ n: 5, pinned: true }, { n: 4, pinned: false }];
+    hw.lista = [{ code: 1, err: 'x' }];
+    expect((await cli(['nauka', 'cofnij', 'skill', 'faktury', '--firma'])).json.stan).toBe('TYLKO_ADMIN');
   });
 });
 

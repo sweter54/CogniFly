@@ -2,18 +2,26 @@
 // „Uczenie z poprawek”, version 3). The company is the one of the session
 // folder (Heartwood client); CDC masks, checks rights and limits; the CLI
 // only passes data on. A private skill's proposal is accepted as a new
-// release made by `heartwood skille wydaj --json` (N13 handled here).
-import { decideProposal, learningRefusal, proposalView as view, undoItem, undoRule } from '@cognifly/wspolne/nauka';
+// release made by `heartwood skille wydaj --json` (N13 handled here); a
+// company skill's (the admin, design g2) after sending its source edited
+// under the lock (`heartwood wyslij … --release`) and with `--firma`.
+// `zasada-firmy` writes a company rule as the admin in one CDC call;
+// `sprzataj` removes the notes of the person's own proposals someone else
+// decided (run first by `/cognifly:naucz-podsumuj`).
+import { cleanUpDecidedByOthers, decideProposal, learningRefusal, proposalView as view, undoItem, undoRule } from '@cognifly/wspolne/nauka';
 import { Stan } from './sesja.mjs';
 import { asStan, openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN } from './threads.mjs';
-import { release } from './heartwood.mjs';
+import { pushFirmSkill, release, run } from './heartwood.mjs';
 import { join } from 'node:path';
 import { forgetNote } from './pamiec.mjs';
 import { pinWithSource } from './zrodlo.mjs';
 
 /** Subcommands of `nauka`; the first two only read. */
-export const SUBCOMMANDS = ['zasady', 'lista', 'zaproponuj', 'przyjmij', 'odrzuc', 'usun', 'cofnij'];
+export const SUBCOMMANDS = ['zasady', 'lista', 'zaproponuj', 'przyjmij', 'odrzuc', 'usun', 'cofnij', 'zasada-firmy', 'sprzataj'];
+
+/** Longest company rule text CDC takes (400 above it); the plan's `workRuleChars` may be lower, and CDC checks that. */
+const MAX_RULE = 2000;
 
 const LEVELS = ['osoba', 'skill', 'firma'];
 const STATUSES = ['nowa', 'przyjeta', 'odrzucona'];
@@ -34,14 +42,24 @@ const bad = (komunikat) => new Stan('ZLE_PARAMETRY', { komunikat });
  *
  * Call: `const a = naukaArgs(poz, opcje)`.
  * Expects: the parsed command line (`poz[0]` is `nauka`).
- * Output: `{sub, ids?, id?, what?, name?, n?, status?}`.
+ * Output: `{sub, ids?, id?, what?, name?, n?, status?, scope?, text?, replaces?}`
+ * (`scope: 'firma'` for `cofnij skill <name> --firma`; `--firma` is a
+ * flag of `nauka`, see `parsuj`).
  * Throws: `Stan('ZLE_PARAMETRY', {komunikat})`.
  */
 export function naukaArgs(poz, opcje) {
   const sub = poz[1];
   const rest = poz.slice(2);
   if (!SUBCOMMANDS.includes(sub)) throw bad(`Nieznane polecenie nauki. Dostępne: ${SUBCOMMANDS.join(', ')}.`);
-  if (sub === 'zasady') return { sub };
+  if (opcje.firma !== undefined && sub !== 'cofnij') throw bad('--firma działa tylko z cofnij skill <nazwa> --firma.');
+  if (sub === 'zasady' || sub === 'sprzataj') return { sub };
+  if (sub === 'zasada-firmy') {
+    const usage = "Użycie: zasada-firmy '<tekst zasady w jednej linii>' [--zastepuje <numer reguły>].";
+    if (rest.length !== 1 || typeof rest[0] !== 'string' || !rest[0].trim() || /[\r\n]/.test(rest[0])) throw bad(usage);
+    if ([...rest[0]].length > MAX_RULE) throw bad(`Zasada może mieć najwyżej ${MAX_RULE} znaków.`);
+    if (opcje.zastepuje !== undefined && !NUMBER.test(String(opcje.zastepuje))) throw bad(usage);
+    return { sub, text: rest[0].trim(), ...(opcje.zastepuje !== undefined ? { replaces: Number(opcje.zastepuje) } : {}) };
+  }
   if (sub === 'lista') {
     const status = opcje.stan ?? 'nowa';
     if (status !== 'wszystkie' && !STATUSES.includes(status)) throw bad('--stan: nowa, przyjeta, odrzucona albo wszystkie.');
@@ -60,13 +78,17 @@ export function naukaArgs(poz, opcje) {
     return { sub, id: Number(rest[0]) };
   }
   const [what, name] = rest;
+  const firm = opcje.firma !== undefined;
+  const usage = 'Użycie: cofnij regula <numer> [wersja] albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]); skill firmy: cofnij skill <nazwa> [wydanie] --firma.';
+  if (firm && (opcje.firma !== true || what !== 'skill')) throw bad(usage);
   if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && what === 'regula' && NUMBER.test(name)) {
     return { sub, what, id: Number(name), ...(rest[2] ? { n: Number(rest[2]) } : {}) };
   }
-  if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && (what === 'skill' || what === 'agent') && HANDLE.test(name)) {
-    return { sub, what, name: HANDLE.exec(name)[1], ...(rest[2] ? { n: Number(rest[2]) } : {}) };
+  // a company skill has no `moj-` on disk: its handle is taken as it is
+  if ((rest.length === 2 || (rest.length === 3 && NUMBER.test(rest[2]))) && (what === 'skill' || what === 'agent') && HANDLE.test(name) && !(firm && name.startsWith('moj-'))) {
+    return { sub, what, name: firm ? name : HANDLE.exec(name)[1], ...(rest[2] ? { n: Number(rest[2]) } : {}), ...(firm ? { scope: 'firma' } : {}) };
   }
-  throw bad('Użycie: cofnij regula <numer> [wersja] albo cofnij skill <nazwa> [wydanie] (także agent <nazwa> [wydanie]).');
+  throw bad(usage);
 }
 
 /**
@@ -160,10 +182,30 @@ const overall = (results) => (results.every((r) => r.stan === 'OK') ? 'OK' : 'NI
  * Throws: `Stan` (login, access, CDC address, …).
  */
 export async function nauka(deps, a, { folder, env, timeoutMs }) {
-  const { client } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
+  const { client, sub: me } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
   const firma = folder.org;
   const call = async (run) => { try { return await run(); } catch (e) { throw asStanOf(e); } };
   switch (a.sub) {
+    case 'zasada-firmy': {
+      const sessionId = CLI_SESSION_PATTERN.test(String(env.CLAUDE_CODE_SESSION_ID)) ? env.CLAUDE_CODE_SESSION_ID : undefined;
+      try {
+        const { proposal, rule } = await client.writeFirmRule({ text: a.text, ...(a.replaces ? { replaces: a.replaces } : {}), ...(sessionId ? { sessionId } : {}) });
+        // the text as CDC stored it (masked), not as typed
+        return { stan: 'OK', firma, propozycja: view(proposal), ...(rule ? { regula: rule } : {}), tekst: rule?.text ?? proposal.text };
+      } catch (e) {
+        const why = refusal(e);
+        if (why.stan === 'TYLKO_ADMIN') {
+          why.komunikat = 'Zasadę firmy wpisuje tylko admin firmy; nic nie zapisano. Zaproponuj ją przez /cognifly:naucz-podsumuj (poziom firma): trafi do admina.';
+        }
+        const { stan, ...dane } = why;
+        throw new Stan(stan, dane);
+      }
+    }
+    case 'sprzataj': {
+      if (!me) return { stan: 'OK', firma, pamiec: [] };
+      const all = await call(() => client.workRuleProposals());
+      return { stan: 'OK', firma, pamiec: await cleanUpDecidedByOthers({ forget: forgetIn(folder.files) }, all, me) };
+    }
     case 'zasady':
       return { stan: 'OK', firma, reguly: await call(() => client.meWorkRules()) };
     case 'lista': {
@@ -181,7 +223,11 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
     case 'odrzuc': {
       const all = await call(() => client.workRuleProposals());
       const byId = new Map(all.map((p) => [p.id, p]));
-      const deps = { client, refusal, release: (target) => release(folder.files, target, env), forget: forgetIn(folder.files) };
+      const deps = {
+        client, refusal, me, release: (target) => release(folder.files, target, env), forget: forgetIn(folder.files),
+        push: (handle) => pushFirmSkill(folder.files, handle, env),
+        update: async () => (await run(['skille', 'aktualizuj'], { cwd: folder.files, env, timeoutMs: 60_000 })).code === 0,
+      };
       const wyniki = [];
       for (const id of a.ids) {
         try { wyniki.push(await decideProposal(deps, a.sub, id, byId)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
@@ -193,8 +239,9 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       return { stan: 'OK', firma, regula: a.id };
     default: {
       if (a.what !== 'regula') {
-        const pin = () => call(() => undoItem(client, a.what, a.name, a.n));
-        return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, pin })) };
+        const scope = a.scope ?? 'osoba';
+        const pin = () => call(() => undoItem(client, a.what, a.name, a.n, scope));
+        return { firma, ...(await pinWithSource({ files: folder.files, env, kind: a.what, handle: a.name, scope, pin })) };
       }
       return { firma, ...(await call(() => undoRule(client, a.id, a.n))) };
     }

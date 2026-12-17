@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from 'vitest';
 import { CdcError, type CdcClient, type WorkRuleProposal } from '../src/cdc.js';
-import { decideProposal, learningRefusal, parseRelease, undoItem, undoRule, type DecideDeps } from '../src/nauka.js';
+import { cleanUpDecidedByOthers, decideProposal, learningRefusal, parseRelease, undoItem, undoRule, type DecideDeps } from '../src/nauka.js';
 
 const P: WorkRuleProposal = {
-  id: 8, level: 'osoba', text: 'Pisma od „Dzień dobry”.', source: 'auto_memory', status: 'nowa',
+  id: 8, sub: 'sub-ja', level: 'osoba', text: 'Pisma od „Dzień dobry”.', source: 'auto_memory', status: 'nowa',
   sourceNote: { file: 'feedback_pisma.md', text: 'n' }, createdAt: '2026-12-17T09:00:00Z',
 };
 const SKILL: WorkRuleProposal = { ...P, id: 9, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: 'Najpierw biała lista.' };
@@ -18,7 +18,7 @@ function client(over: Partial<CdcClient>): CdcClient {
 function deps(c: CdcClient, rel: Awaited<ReturnType<DecideDeps['release']>> = { ok: true, n: 3, id: 'skl_1', unchanged: false }) {
   const release = vi.fn(async () => rel);
   const forget = vi.fn(async (_file: string) => ({ file: true, line: true }));
-  return { client: c, release, refusal: (e: unknown) => ({ stan: 'INNE', e }), forget } satisfies DecideDeps;
+  return { client: c, release, refusal: (e: unknown) => ({ stan: 'INNE', e }), forget, me: 'sub-ja' } satisfies DecideDeps;
 }
 
 const byId = (...ps: WorkRuleProposal[]) => new Map(ps.map((p) => [p.id, p]));
@@ -121,7 +121,7 @@ describe('decideProposal', () => {
     const accept = vi.fn(async () => ({ proposal: { ...SKILL, status: 'przyjeta' as const, releaseN: 3 } }));
     const d = deps(client({ meItems: async () => [ITEM], acceptWorkRuleProposal: accept }));
     const r = await decideProposal(d, 'przyjmij', 9, byId(SKILL));
-    expect(d.release).toHaveBeenCalledWith({ handle: 'pisma', kind: 'skill', note: SKILL.text });
+    expect(d.release).toHaveBeenCalledWith({ handle: 'pisma', kind: 'skill', note: SKILL.text, scope: 'osoba' });
     expect(accept).toHaveBeenCalledWith(9, 3);
     expect(r).toMatchObject({ stan: 'OK', wydanie: 3, uchwyt: 'pisma' });
   });
@@ -173,5 +173,121 @@ describe('undo', () => {
     expect(pin).toHaveBeenCalledWith('skill', 'skl_1', 2);
     expect(await undoItem(c, 'skill', 'pisma', 7)).toEqual({ stan: 'NIE_MA_WYDANIA', komunikat: 'Nie ma wydania 7 (są: 1, 2).' });
     expect(pin).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('etap 2: notes leave only the memory of the author', () => {
+  const note = { file: 'feedback_pisma.md', text: 'n' };
+  test('a_decision_about_someone_elses_proposal_or_without_me_removes_no_note', async () => {
+    const theirs: WorkRuleProposal = { ...P, sub: 'sub-malwina', level: 'firma', sourceNote: note };
+    const admin = deps(client({ acceptWorkRuleProposal: async () => ({ proposal: { ...theirs, status: 'przyjeta' as const, decidedBy: 'sub-ja' } }) }));
+    const r = await decideProposal(admin, 'przyjmij', 8, byId(theirs));
+    expect(r).toMatchObject({ stan: 'OK' });
+    expect(r).not.toHaveProperty('pamiec');
+    expect(admin.forget).not.toHaveBeenCalled();
+    const unknown = { ...deps(client({ rejectWorkRuleProposal: async () => ({ ...P, status: 'odrzucona' as const }) })), me: null };
+    expect(await decideProposal(unknown, 'odrzuc', 8, byId(P))).not.toHaveProperty('pamiec');
+    expect(unknown.forget).not.toHaveBeenCalled();
+  });
+
+  test('clean_up_removes_notes_of_own_proposals_someone_else_decided', async () => {
+    const forget = vi.fn(async (file: string) => ({ file: file !== 'gone.md', line: false }));
+    const own = (id: number, file: string, over: Partial<WorkRuleProposal>): WorkRuleProposal => ({ ...P, id, sourceNote: { file, text: 't' }, ...over });
+    const all = [
+      own(1, 'b.md', { status: 'przyjeta', decidedBy: 'sub-admin' }),
+      own(2, 'a.md', { status: 'odrzucona', decidedBy: 'sub-admin' }),
+      own(3, 'c.md', { status: 'przyjeta', decidedBy: 'sub-ja' }),
+      own(4, 'd.md', { status: 'przyjeta', decidedBy: 'sub-ja', sub: 'sub-malwina' }),
+      own(5, 'e.md', { status: 'przyjeta' }),
+      own(6, 'f.md', { status: 'odrzucona', decidedBy: 'sub-admin' }),
+      own(7, 'f.md', { status: 'nowa' }),
+      own(8, 'gone.md', { status: 'odrzucona', decidedBy: 'sub-admin' }),
+    ];
+    expect(await cleanUpDecidedByOthers({ forget }, all, 'sub-ja')).toEqual([
+      { plik: 'a.md', usunieto: true, linia: false }, { plik: 'b.md', usunieto: true, linia: false }, { plik: 'f.md', zostaje: [7] },
+    ]);
+    expect(forget.mock.calls.map((c) => c[0])).toEqual(['a.md', 'b.md', 'gone.md']);
+    expect(await cleanUpDecidedByOthers({ forget }, all, null)).toEqual([]);
+  });
+});
+
+describe('etap 2: company skill', () => {
+  const TEXT = 'Przed wysłaniem faktury sprawdź NIP.';
+  const FIRM: WorkRuleProposal = { ...P, id: 40, sub: 'sub-malwina', level: 'skill', skill: { kind: 'skill', id: 'skl_f' }, itemScope: 'firma', text: TEXT };
+  const FIRM_ITEM = { kind: 'skill' as const, id: 'skl_f', handle: 'faktury', scope: 'firma' as const, source: 'heartwood' as const, n: 4, canRelease: true };
+
+  function firmDeps(over: Partial<CdcClient> = {}, opts: { push?: { ok: boolean; linie: string[] }; rel?: Awaited<ReturnType<DecideDeps['release']>>; releases?: { n: number; note?: string; pinned: boolean }[] } = {}) {
+    const calls: string[] = [];
+    const c = client({
+      meItems: async () => [ITEM, FIRM_ITEM],
+      myRole: async () => { calls.push('role'); return 'admin'; },
+      itemReleases: async () => opts.releases ?? [{ n: 4, note: 'stara', pinned: true }],
+      acceptWorkRuleProposal: async (_id: number, n?: number) => { calls.push(`accept ${n}`); return { proposal: { ...FIRM, status: 'przyjeta' as const, releaseN: n } }; },
+      ...over,
+    });
+    const d = deps(c, opts.rel ?? { ok: true, n: 5, id: 'skl_f', unchanged: false });
+    d.release.mockImplementation(async () => { calls.push('release'); return opts.rel ?? { ok: true, n: 5, id: 'skl_f', unchanged: false }; });
+    const push = vi.fn(async (handle: string) => { calls.push(`push ${handle}`); return opts.push ?? { ok: true, linie: [] }; });
+    const update = vi.fn(async () => { calls.push('update'); return true; });
+    return { deps: { ...d, push, update }, calls };
+  }
+
+  test('order_right_push_release_accept_update', async () => {
+    const { deps: d, calls } = firmDeps();
+    const r = await decideProposal(d, 'przyjmij', 40, byId(FIRM));
+    expect(calls).toEqual(['role', 'push faktury', 'release', 'accept 5', 'update']);
+    expect(d.release).toHaveBeenCalledWith({ handle: 'faktury', kind: 'skill', note: TEXT, scope: 'firma' });
+    expect(r).toMatchObject({ stan: 'OK', wydanie: 5, uchwyt: 'faktury', zakres: 'firma', aktualizacja: true });
+    // the admin decided about Malwina's proposal: her note stays with her
+    expect(r).not.toHaveProperty('pamiec');
+  });
+
+  test('without_the_right_nothing_reaches_the_shared_space', async () => {
+    const { deps: d, calls } = firmDeps({ myRole: async () => { calls.push('role'); return 'member'; } });
+    const r = await decideProposal(d, 'przyjmij', 40, byId(FIRM));
+    expect(r).toMatchObject({ stan: 'TYLKO_ADMIN', lokalnie: 'claude/faktury/SKILL.md' });
+    expect(String(r.komunikat)).toMatch(/heartwood zwolnij --odrzuc claude\/faktury\/SKILL\.md/);
+    expect(calls).toEqual(['role']);
+  });
+
+  test('a_failed_push_stops_before_the_release', async () => {
+    const { deps: d, calls } = firmDeps({}, { push: { ok: false, linie: ['Brak blokady.'] } });
+    expect(await decideProposal(d, 'przyjmij', 40, byId(FIRM))).toMatchObject({ stan: 'NIE_WYSLANO', linie: ['Brak blokady.'] });
+    expect(calls).toEqual(['role', 'push faktury']);
+  });
+
+  test('a_repeat_after_a_failed_accept_takes_the_release_over_without_sending_again', async () => {
+    const { deps: d, calls } = firmDeps({}, { releases: [{ n: 5, note: TEXT, pinned: true }, { n: 4, note: 'stara', pinned: false }], rel: { ok: true, n: 5, id: 'skl_f', unchanged: true } });
+    expect(await decideProposal(d, 'przyjmij', 40, byId(FIRM))).toMatchObject({ stan: 'OK', wydanie: 5 });
+    expect(calls).toEqual(['role', 'release', 'accept 5', 'update']);
+  });
+
+  test('the_app_has_no_push_a_company_skill_is_accepted_in_claude', async () => {
+    const { deps: full, calls } = firmDeps();
+    const { push: _p, update: _u, ...d } = full;
+    expect(await decideProposal(d, 'przyjmij', 40, byId(FIRM))).toMatchObject({ stan: 'W_CLAUDE' });
+    expect(calls).toEqual([]);
+  });
+
+  test('not_from_heartwood_agents_and_an_older_cdc', async () => {
+    const own = firmDeps({ meItems: async () => [{ ...FIRM_ITEM, source: 'wlasny' as const }] });
+    expect(await decideProposal(own.deps, 'przyjmij', 40, byId(FIRM))).toMatchObject({ stan: 'NIE_Z_HEARTWOOD' });
+    const agent = firmDeps({ meItems: async () => [{ ...FIRM_ITEM, kind: 'agent' as const }] });
+    expect(await decideProposal(agent.deps, 'przyjmij', 40, byId({ ...FIRM, skill: { kind: 'agent', id: 'skl_f' } }))).toMatchObject({ stan: 'AGENT_FIRMY' });
+    // a CDC without itemScope: the person's own item first, else the company's
+    const old = firmDeps({ meItems: async () => [FIRM_ITEM] });
+    const { itemScope: _s, ...noScope } = FIRM;
+    expect(await decideProposal(old.deps, 'przyjmij', 40, byId(noScope))).toMatchObject({ stan: 'OK', zakres: 'firma' });
+    expect(learningRefusal(new CdcError(403, { code: 'FORBIDDEN', dane: { reason: 'NOT_FROM_HEARTWOOD' } }))?.stan).toBe('NIE_Z_HEARTWOOD');
+    expect(learningRefusal(new CdcError(400, { code: 'VALIDATION', dane: { field: 'skill', reason: 'NOT_FROM_HEARTWOOD' } }))?.stan).toBe('NIE_Z_HEARTWOOD');
+  });
+
+  test('undo_of_a_company_skill_pins_the_company_item_only', async () => {
+    const pin = vi.fn(async () => undefined);
+    const c = client({ meItems: async () => [ITEM, FIRM_ITEM], itemReleases: async () => [{ n: 4, pinned: true }, { n: 3, pinned: false }], pinItemRelease: pin });
+    expect(await undoItem(c, 'skill', 'faktury', undefined, 'firma')).toEqual({ stan: 'OK', uchwyt: 'faktury', n: 3, poprzednio: 4 });
+    expect(pin).toHaveBeenCalledWith('skill', 'skl_f', 3);
+    expect(await undoItem(client({ meItems: async () => [ITEM] }), 'skill', 'pisma', undefined, 'firma')).toMatchObject({ stan: 'NIE_ZNALEZIONO', komunikat: 'Nie ma skilla firmy „pisma”.' });
+    expect(await undoItem(client({ meItems: async () => [{ ...FIRM_ITEM, source: 'katalog' as const }] }), 'skill', 'faktury', undefined, 'firma')).toMatchObject({ stan: 'NIE_Z_HEARTWOOD' });
   });
 });

@@ -10,6 +10,10 @@
 // `heartwood skille wydaj` does not bring the undone change back.
 // The source is overwritten only when it held exactly the release that was
 // installed before (no edits of the person would be lost).
+// A company skill (scope `firma`, released by the admin with `heartwood
+// skille wydaj --firma`) has its source in the space `claude`
+// (`claude/<name>/`) and is installed as `.claude/skills/<name>/` under the
+// same name; writing its source (the CLI's port) takes the locks first.
 //
 // One logic for the CLI and the app; each gives only the ports (reading
 // and writing the files, running the Heartwood client).
@@ -19,14 +23,23 @@ export type Tree = Map<string, Uint8Array>;
 
 export type ItemKind = 'skill' | 'agent';
 
+/** Whose item: the person's private one or the company's. */
+export type ItemScope = 'osoba' | 'firma';
+
 /**
- * Where a private item lives, relative to the company folder.
+ * Where an item lives, relative to the company folder.
  *
- * Call: `places('skill', 'notatki-dnia')`.
- * Output: `{name, installed, source}`: the installed name `moj-<handle>`
- * and the paths with `/` (a folder for a skill, a file for an agent).
+ * Call: `places('skill', 'notatki-dnia')` or `places('skill', 'faktury', 'firma')`.
+ * Output: `{name, installed, source}`: the installed name (`moj-<handle>`
+ * for a private item, `<handle>` for a company skill) and the paths with
+ * `/` (a folder for a skill, a file for an agent).
+ * Throws: for a company agent (learning changes only company skills).
  */
-export function places(kind: ItemKind, handle: string): { name: string; installed: string; source: string } {
+export function places(kind: ItemKind, handle: string, scope: ItemScope = 'osoba'): { name: string; installed: string; source: string } {
+  if (scope === 'firma') {
+    if (kind !== 'skill') throw new Error('FIRM_AGENT');
+    return { name: handle, installed: `.claude/skills/${handle}`, source: `claude/${handle}` };
+  }
   const name = `moj-${handle}`;
   return kind === 'agent'
     ? { name, installed: `.claude/agents/${name}.md`, source: `Prywatne/agenci/${handle}.md` }
@@ -76,18 +89,20 @@ export function sameTree(a: Tree, b: Tree): boolean {
 }
 
 /**
- * The installed release of a private item in `heartwood skille --json`.
+ * The installed release of an item in `heartwood skille --json`.
  *
- * Call: `installedRelease(stdout, 'skill', 'moj-notatki-dnia')`.
+ * Call: `installedRelease(stdout, 'skill', 'moj-notatki-dnia')` or
+ * `installedRelease(stdout, 'skill', 'faktury', 'firma')`.
  * Output: the whole number `installed`, or `null` (no answer, no such
- * private item, nothing installed).
+ * item of that scope — `source` `prywatny` or `firma` —, nothing installed).
  */
-export function installedRelease(stdout: string, kind: ItemKind, name: string): number | null {
+export function installedRelease(stdout: string, kind: ItemKind, name: string, scope: ItemScope = 'osoba'): number | null {
+  const source = scope === 'firma' ? 'firma' : 'prywatny';
   let j: unknown;
   try { j = JSON.parse(stdout); } catch { return null; }
   const firms = (j as { firms?: unknown })?.firms;
   const items = (Array.isArray(firms) ? firms : []).flatMap((f: { items?: unknown }) => (Array.isArray(f?.items) ? f.items : []));
-  const item = items.find((x: Record<string, unknown> | null) => x?.kind === kind && x?.name === name && x?.source === 'prywatny') as { installed?: unknown } | undefined;
+  const item = items.find((x: Record<string, unknown> | null) => x?.kind === kind && x?.name === name && x?.source === source) as { installed?: unknown } | undefined;
   return typeof item?.installed === 'number' && Number.isInteger(item.installed) ? item.installed : null;
 }
 
@@ -99,7 +114,11 @@ export interface SourcePorts {
   read(): Promise<{ source: Tree; installed: Tree }>;
   /** `heartwood skille aktualizuj`; its outcome is checked through `installed()`. */
   update(): Promise<unknown>;
-  /** Makes the source hold exactly `target` (`current` is what it holds now); throws on failure. */
+  /**
+   * Makes the source hold exactly `target` (`current` is what it holds
+   * now); throws on failure: an `Error` with `komunikat` is told as it is
+   * (e.g. a lock someone else holds, nothing written).
+   */
   write(target: Tree, current: Tree): Promise<void>;
 }
 
@@ -125,11 +144,11 @@ export type Pinned = { stan: string; n?: unknown; [k: string]: unknown };
  */
 export async function pinWithSource<T extends Pinned>(
   ports: SourcePorts,
-  item: { kind: ItemKind; handle: string; retry: (n: number) => string },
+  item: { kind: ItemKind; handle: string; scope?: ItemScope; retry: (n: number) => string },
   pin: () => Promise<T>,
 ): Promise<T & { zrodlo?: SourceResult }> {
   const { kind, handle } = item;
-  const p = places(kind, handle);
+  const p = places(kind, handle, item.scope);
   // before the pin: did the source hold exactly the installed release (any;
   // after a failed download the new pin is already in CDC)?
   let before: number | null = null;
@@ -172,8 +191,9 @@ export async function pinWithSource<T extends Pinned>(
   }
   try {
     await ports.write(target, current);
-  } catch {
-    return no(`Nie udało się zapisać źródła (${sciezka}), może być zmienione tylko w części: ${compare}.`);
+  } catch (e) {
+    const told = e instanceof Error ? (e as Error & { komunikat?: unknown }).komunikat : undefined;
+    return no(typeof told === 'string' ? told :`Nie udało się zapisać źródła (${sciezka}), może być zmienione tylko w części: ${compare}.`);
   }
   return { ...out, zrodlo: { stan: 'PRZYWROCONE', sciezka } };
 }
