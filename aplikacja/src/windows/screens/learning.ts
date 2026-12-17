@@ -10,7 +10,7 @@
 import {
   confirmation, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
 } from '../../logic/learning.js';
-import { button, byId, el, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
 
 /** Time limit of a change (a skill's release and download may take a while). */
 const CHANGE_WAIT_MS = 300_000;
@@ -68,7 +68,9 @@ function proposalItem(p: ProposalRow, ask: Ask): HTMLLIElement {
     ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p })],
   ]));
   const how = el('div', 'Albo w Claude: ', 'learn-meta');
-  how.append(el('code', p.command, 'command'));
+  const copy = button('Kopiuj', 'link');
+  copy.addEventListener('click', () => copyText(p.command, 'polecenie'));
+  how.append(el('code', p.command, 'command'), copy);
   li.append(how);
   return li;
 }

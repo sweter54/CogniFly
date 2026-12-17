@@ -4,14 +4,14 @@
 import type { Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification } from '@cognifly/wspolne/cdc';
 import { flagLabels } from '../../logic/actions.js';
-import { isFinished, STATE_BADGES, taskMark, taskMeta } from '../../logic/inbox-view.js';
+import { isFinished, matchesQuery, STATE_BADGES, taskMark, taskMeta } from '../../logic/inbox-view.js';
 import { peopleCache, personLabel } from '../../logic/people-cache.js';
 import { descriptionText, hasOwnDescription, needsExpand } from '../../logic/task-description.js';
 import { followSection, keepSelection, sectionCounts, sectionFor, sectionTasks, SECTION_TITLES, type SectionId } from '../../logic/sections.js';
 import { filesViewModel, syncSummary } from '../../logic/files-view.js';
 import type { HwState } from '../../logic/heartwood.js';
 import type { InboxView } from '../protocol.js';
-import { button, byId, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, flasher, messageFor, setStatus, type Call } from '../ui.js';
 import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
 
@@ -53,6 +53,7 @@ export function mountInbox(call: Call): InboxScreen {
   let filesState: HwState = 'no_folder';
   const peopleOf = peopleCache(() => call('people.list', {}).then((r) => r.people));
   let section: SectionId = 'moje';
+  let query = ''; // the text of the list search
   let selectedId: string | null = null;
   let lostId: string | null = null;
   /** `updatedAt` of the view whose status line was shown last. */
@@ -154,6 +155,7 @@ export function mountInbox(call: Call): InboxScreen {
     (li.querySelector('.flags') as HTMLElement).replaceChildren(...flagLabels(task, nameOf).map((l) => el('li', l)));
     (li.querySelector('.saved') as HTMLElement).textContent = v.savedState[task.id] ?? '';
     (li.querySelector('.meta') as HTMLElement).textContent = taskMeta(task, nameOf, v.sub);
+    li.querySelector('.copy-id')?.addEventListener('click', () => copyText(task.id, 'identyfikator zadania'));
     wireActions(li, task, {
       sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
@@ -364,17 +366,18 @@ export function mountInbox(call: Call): InboxScreen {
     autosave.hidden = !next.autosave;
     reveal(next);
     const visible = sectionTasks(section, next.tasks, next.sub);
+    const shown = visible.filter((t) => matchesQuery(t, query, nameOf, next.sub)); // the search narrows the list, not the selection
     renderSidebar(sectionCounts(next.tasks, next.sub), next.notifications.length);
     byId('section-title').textContent = SECTION_TITLES[section];
     const showNotes = section === 'nowe' && next.notifications.length > 0;
     byId('notifications-title').hidden = !showNotes;
     byId('notifications').replaceChildren(...(showNotes ? next.notifications.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
-    byId('rows').replaceChildren(...visible.map(row));
+    byId('rows').replaceChildren(...shown.map(row));
     if (focusedRow) rowElement(focusedRow)?.querySelector<HTMLElement>('.row-main')?.focus(); // a redraw keeps the keyboard where it was
     const empty = byId('rows-empty');
-    empty.hidden = visible.length > 0;
-    empty.textContent = section === 'alarmy'
+    empty.hidden = shown.length > 0;
+    empty.textContent = query.trim() !== '' && visible.length > 0 ? 'Nic nie pasuje do wyszukiwania.' : section === 'alarmy'
       ? 'Brak alarmów w zadaniach, w których bierzesz udział. Alarmy wolnych zadań widać na ich liście w „Nowe”.'
       : 'Brak zadań w tej sekcji.';
     renderDetail(next, visible);
@@ -437,6 +440,16 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   byId('refresh').addEventListener('click', refresh);
+  const search = byId<HTMLInputElement>('task-search');
+  search.addEventListener('input', () => { query = search.value; if (view) render(view); });
+  search.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key !== 'Escape') return;
+    e.stopPropagation();
+    search.value = '';
+    query = '';
+    search.blur();
+    if (view) render(view);
+  });
   byId('rows').addEventListener('keydown', (e) => {
     const key = (e as KeyboardEvent).key;
     if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
