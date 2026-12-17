@@ -17,6 +17,8 @@ fn main() {
         "heartwood_setting",
         "heartwood_release",
         "claude_memory_forget",
+        "item_source_read",
+        "item_source_write",
         "heartwood_item_text",
         "pick_files",
         "pick_folder",

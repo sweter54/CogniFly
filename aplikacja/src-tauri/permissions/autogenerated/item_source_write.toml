@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-item-source-write"
+description = "Enables the item_source_write command without any pre-configured scope."
+commands.allow = ["item_source_write"]
+
+[[permission]]
+identifier = "deny-item-source-write"
+description = "Denies the item_source_write command without any pre-configured scope."
+commands.deny = ["item_source_write"]

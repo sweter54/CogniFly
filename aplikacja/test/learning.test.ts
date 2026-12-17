@@ -117,6 +117,9 @@ describe('decisions (buttons)', () => {
       release: async (...a) => { calls.release.push(a); return { code: 0, stdout: '{"n":4,"id":"skl_1","unchanged":false}', stderr: '' }; },
       forget: async (...a) => { calls.forget.push(a); return { file: true, line: true }; },
       update: async (name) => { calls.update.push(name); return { code: 0, stdout: '' }; },
+      list: async () => ({ code: 0, stdout: '' }),
+      readSource: async () => ({ source: {}, installed: {} }),
+      writeSource: async () => ({}),
     };
     return { deps, calls };
   }
@@ -177,7 +180,9 @@ describe('decisions (buttons)', () => {
     });
     expect(await deleteRule(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 usunięta; nie będzie się już ładować.' });
     expect(await undoRuleVersion(deps, 7)).toEqual({ ok: true, text: 'Reguła 7 wróciła do wersji 1.' });
-    expect(await undoItemRelease(deps, 'skill', 'pisma')).toEqual({ ok: true, text: 'Skill pisma wrócił do wydania 1. Pobrano nową wersję skilla na dysk.' });
+    expect(await undoItemRelease(deps, 'skill', 'pisma')).toEqual({
+      ok: false, text: 'Skill pisma wrócił do wydania 1. Wydanie 1 jest przypięte, ale nie udało się go pobrać na ten komputer, więc źródło (Prywatne/skille/pisma) zostało bez zmian. Powtórz w Claude: /cognifly:naucz-cofnij skill pisma 1 (nie pobieraj go wcześniej na ekranie Skille i agenci: komenda sama je pobierze i przywróci źródło).',
+    });
     expect(pinItem).toHaveBeenCalledWith('skill', 'skl_1', 1);
     expect(calls.update).toEqual(['']);
     const admin = decisionDeps({ deleteWorkRule: () => Promise.reject(new CdcError(403, { code: 'FORBIDDEN', dane: { reason: 'ADMIN_ONLY' } })) });
@@ -238,5 +243,104 @@ describe('private items on the screen', () => {
     expect(v.items).toEqual([{ kind: 'skill', handle: 'pisma', n: 2 }]);
     expect(v.proposals![0]!.skill).toBe('pisma');
     expect(v.admin).toBe(true);
+  });
+});
+
+describe('undo of a private skill brings its source back (the pilot case)', () => {
+  const head = (name: string): string => `---\nname: ${name}\ndescription: Notatki dnia.\n---\n\nZbierz notatki z dzisiejszych zadań.\n`;
+  const R1 = head('notatki-dnia');
+  const R2 = `${R1}\nZaczynaj każdą notatkę dnia nagłówkiem z datą.\n`;
+  const inst = (r: string): string => r.replace('name: notatki-dnia', 'name: moj-notatki-dnia');
+  const bytes = (s: string): number[] => Array.from(new TextEncoder().encode(s));
+  const text = (b: number[] | undefined): string => new TextDecoder().decode(Uint8Array.from(b ?? []));
+  const list = (installed: number): string => JSON.stringify({ firms: [{ org: 'pilot', items: [{ kind: 'skill', name: 'moj-notatki-dnia', source: 'prywatny', installed, released: 2 }] }] });
+
+  /** Deps around a company folder in memory: CDC pins, the client downloads, the source is read and written. */
+  function folder(source: string, installed: string, opts: { download?: string; folder?: string } = {}) {
+    const disk = { source: { 'SKILL.md': bytes(source) } as Record<string, number[]>, installed: { 'SKILL.md': bytes(installed) } as Record<string, number[]>, n: 2 };
+    const calls = { list: 0, update: [] as string[], writes: [] as unknown[][], pins: [] as unknown[][], log: [] as string[] };
+    const c = {
+      meItems: async () => [{ kind: 'skill', id: 'skl_1', handle: 'notatki-dnia', scope: 'osoba', source: 'heartwood', n: 2 }],
+      itemReleases: async () => [{ n: 2, pinned: true }, { n: 1, pinned: false }],
+      pinItemRelease: async (...a: unknown[]) => { calls.pins.push(a); },
+    } as unknown as CdcClient;
+    const deps: DecisionDeps = {
+      cdc: async () => c,
+      folder: async () => opts.folder ?? '/Users/m/Heartwood/pilot',
+      release: async () => ({ code: 0, stdout: '', stderr: '' }),
+      forget: async () => ({ file: false, line: false }),
+      update: async (name) => {
+        calls.update.push(name);
+        if (opts.download === undefined) return { code: 1, stdout: '' };
+        disk.installed = { 'SKILL.md': bytes(opts.download) };
+        disk.n = 1;
+        return { code: 0, stdout: '' };
+      },
+      list: async () => { calls.list++; return { code: 0, stdout: list(disk.n) }; },
+      readSource: async () => ({ source: { ...disk.source }, installed: { ...disk.installed } }),
+      writeSource: async (...a) => { calls.writes.push(a); disk.source = a[3]; return {}; },
+      log: (line) => calls.log.push(line),
+    };
+    return { deps, disk, calls };
+  }
+
+  it('pins 1, downloads it and writes release 1 back to the source', async () => {
+    const { deps, disk, calls } = folder(R2, inst(R2), { download: inst(R1) });
+    expect(await undoItemRelease(deps, 'skill', 'notatki-dnia')).toEqual({
+      ok: true, text: 'Skill notatki-dnia wrócił do wydania 1. Pobrano je na dysk i przywrócono źródło (Prywatne/skille/notatki-dnia), więc następne wydanie nie wróci do cofniętej zmiany.',
+    });
+    expect(text(disk.source['SKILL.md'])).toBe(R1);
+    expect(calls.pins).toEqual([['skill', 'skl_1', 1]]);
+    expect(calls.update).toEqual(['']);
+    expect(calls.writes.map((w) => [...w.slice(0, 3), w[4]])).toEqual([['/Users/m/Heartwood/pilot', 'skill', 'notatki-dnia', []]]);
+  });
+
+  it('removes only the files it read that release 1 does not have', async () => {
+    const { deps, disk, calls } = folder(R2, inst(R2), { download: inst(R1) });
+    const extra = Array.from(new TextEncoder().encode('x'));
+    disk.source['wzory/a.md'] = extra;
+    disk.installed['wzory/a.md'] = extra;
+    const read = deps.readSource;
+    deps.readSource = async (...a) => { const t = await read(...a); if (disk.n === 1) delete t.installed['wzory/a.md']; return t; };
+    expect((await undoItemRelease(deps, 'skill', 'notatki-dnia')).ok).toBe(true);
+    expect(calls.writes[0]?.[4]).toEqual(['wzory/a.md']);
+  });
+
+  it('own edits in the source stay; the text says why', async () => {
+    const { deps, disk, calls } = folder(`${R2}moja zmiana\n`, inst(R2), { download: inst(R1) });
+    const out = await undoItemRelease(deps, 'skill', 'notatki-dnia');
+    expect(out.ok).toBe(false);
+    expect(out.text).toMatch(/^Skill notatki-dnia wrócił do wydania 1\. Źródło \(Prywatne\/skille\/notatki-dnia\) ma zmiany spoza wydania 2/);
+    expect(text(disk.source['SKILL.md'])).toBe(`${R2}moja zmiana\n`);
+    expect(calls.writes).toEqual([]);
+  });
+
+  it('without the company folder CDC still pins, the source is not touched and the text says so', async () => {
+    const { deps, calls } = folder(R2, inst(R2), { download: inst(R1), folder: '' });
+    expect(await undoItemRelease(deps, 'skill', 'notatki-dnia')).toEqual({
+      ok: false,
+      text: 'Skill notatki-dnia wrócił do wydania 1. Folder plików firmy nie działa (Heartwood). Otwórz „Pliki”, żeby zobaczyć, czego brakuje. Źródło (Prywatne/skille/notatki-dnia) zostało bez zmian; gdy folder zadziała, powtórz w Claude: /cognifly:naucz-cofnij skill notatki-dnia 1 (nie pobieraj go wcześniej na ekranie Skille i agenci: komenda sama je pobierze i przywróci źródło).',
+    });
+    expect(calls.pins).toHaveLength(1);
+    expect(calls.list + calls.update.length + calls.writes.length).toBe(0);
+  });
+
+  it('a refused pin reads but writes nothing; a failed write says the source may be changed in part', async () => {
+    const none = folder(R2, inst(R2), { download: inst(R1) });
+    (none.deps as { cdc: () => Promise<CdcClient> }).cdc = async () => ({ meItems: async () => [] }) as unknown as CdcClient;
+    expect(await undoItemRelease(none.deps, 'skill', 'notatki-dnia')).toEqual({ ok: false, text: 'Nie ma Twojego prywatnego skilla „notatki-dnia”.' });
+    expect([...none.calls.update, ...none.calls.writes]).toEqual([]);
+    const failed = folder(R2, inst(R2), { download: inst(R1) });
+    failed.deps.writeSource = async () => { throw 'WRITE_FAILED'; };
+    expect((await undoItemRelease(failed.deps, 'skill', 'notatki-dnia')).text).toContain('Nie udało się zapisać źródła (Prywatne/skille/notatki-dnia), może być zmienione tylko w części');
+    expect(failed.calls.log).toEqual(['learning source write: WRITE_FAILED']);
+  });
+
+  it('the confirmation names the source', () => {
+    const c = confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'asystent', n: 3 } });
+    expect(c.lines).toEqual([
+      'CDC przypnie wydanie sprzed obecnego (3), a aplikacja pobierze je na dysk.',
+      'Źródło w Heartwood (Prywatne/agenci/asystent.md) wróci do tego wydania, jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.',
+    ]);
   });
 });
