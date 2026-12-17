@@ -2,7 +2,7 @@
 // overlay of the sidebar (two-pane mode). The numbers come from
 // `logic/layout.ts`; this file only moves them between the DOM and
 // `localStorage` (wrapped in try/catch: storage can be blocked).
-import { clampPanes, DEFAULT_PANES, layoutMode, parseLayout, serializeLayout, type Panes } from '../logic/layout.js';
+import { CHROME, clampPanes, COMPACT_SIDE, DEFAULT_PANES, DETAIL_MIN, layoutMode, LIST_MIN, parseLayout, serializeLayout, sideCompact, type Panes } from '../logic/layout.js';
 import { byId } from './ui.js';
 
 const STORAGE_KEY = 'cognifly.layout';
@@ -45,12 +45,19 @@ export function mountLayout(): void {
 
   /** Puts the wanted widths (limited to the window) into the CSS variables. */
   const apply = (): void => {
+    const compact = sideCompact(window.innerWidth);
+    app.dataset.compact = String(compact);
     if (layoutMode(window.innerWidth) !== 'three') {
       app.style.removeProperty('--side');
       app.style.removeProperty('--list');
       return;
     }
     const p = clampPanes(wanted, window.innerWidth);
+    if (compact) { // icon sidebar: the CSS sets its width, the list may use what is left
+      app.style.removeProperty('--side');
+      app.style.setProperty('--list', `${Math.max(LIST_MIN, Math.min(p.list, window.innerWidth - COMPACT_SIDE - CHROME - DETAIL_MIN))}px`);
+      return;
+    }
     app.style.setProperty('--side', `${p.side}px`);
     app.style.setProperty('--list', `${p.list}px`);
   };
@@ -110,7 +117,7 @@ export function mountLayout(): void {
   });
 
   window.addEventListener('resize', () => {
-    if (layoutMode(window.innerWidth) !== 'two') setOverlay(false);
+    if (!sideCompact(window.innerWidth)) setOverlay(false); // the full sidebar is only an overlay while the sidebar is icon-only
     apply();
   });
   apply();

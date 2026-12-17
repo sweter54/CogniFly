@@ -18,6 +18,21 @@ export const DETAIL_MIN = 340;
 /** Width taken by the padding of the content area (2 × 20 px) and the two dividers (2 × 9 px). */
 export const CHROME = 58;
 
+/** Windows narrower than this show the sidebar as icons only (the labels take room from the panes). */
+export const COMPACT_SIDE_BELOW = 1100;
+/** Width of the icon-only sidebar. */
+export const COMPACT_SIDE = 56;
+
+/**
+ * Whether the sidebar is icon-only for a window width.
+ *
+ * Call: `sideCompact(window.innerWidth)`.
+ * Output: true below `COMPACT_SIDE_BELOW` px (also for zero, negative and NaN widths).
+ */
+export function sideCompact(width: number): boolean {
+  return !(width >= COMPACT_SIDE_BELOW);
+}
+
 /**
  * Mode for a window width.
  *
