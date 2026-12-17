@@ -152,6 +152,7 @@ export const heartwoodPort: HeartwoodPort = {
   info: (company) => invoke<HwInfo>('heartwood_info', { company, folder: '' }), // the folder is Heartwood's to say
   call: (folder, request) => invoke<HwReply>('heartwood_call', { folder, request }),
   skills: (folder, update) => invoke<{ code: number; stdout: string }>('heartwood_skills', { folder, update }),
+  setting: (folder, name, mins) => invoke<{ code: number; stdout: string }>('heartwood_setting', { folder, name, mins }),
   itemText: (folder, kind, name) => invoke<unknown>('heartwood_item_text', { folder, kind, name }),
   release: (folder, handle, kind, note) => invoke<{ code: number; stdout: string; stderr: string }>('heartwood_release', { folder, handle, kind, note }),
   forgetMemory: (folder, file) => invoke<{ file: boolean; line: boolean }>('claude_memory_forget', { folder, file }),

@@ -4,7 +4,7 @@ import type { Task } from '@cognifly/wspolne/api';
 import { classifyTasks, summaryLine, type TaskGroups } from '@cognifly/wspolne/podsumowanie';
 import type { InboxView, Screen } from '../windows/protocol.js';
 import { conflictKey, conflictRows, spaceName } from './files-view.js';
-import { hwMessage } from './heartwood.js';
+import { hwMessage, unsentPerSpace } from './heartwood.js';
 import { oneLine } from './notify.js';
 import { clip, shortPath } from './text.js';
 
@@ -167,12 +167,13 @@ function conflictItems(view: InboxView): AttentionItem[] {
  *
  * Call: `unsentItems(view)`.
  * Expects: a logged-in view.
- * Output: one item per space with `unsent > 0`, opening the files
+ * Output: one item per space with changes waiting (`unsentPerSpace`), opening the files
  * screen.
  */
 function unsentItems(view: InboxView): AttentionItem[] {
-  return (view.files.status?.spaces ?? []).filter((s) => s.unsent > 0).map((s) => ({
-    key: `unsent:${s.space}`, text: `↑ Do wysłania: ${spaceName(s.space)} (${s.unsent})`, action: { kind: 'screen', screen: 'files' },
+  const status = view.files.status;
+  return [...(status ? unsentPerSpace(status) : [])].filter(([, n]) => n > 0).map(([space, n]) => ({
+    key: `unsent:${space}`, text: `↑ Do wysłania: ${spaceName(space)} (${n})`, action: { kind: 'screen', screen: 'files' },
   }));
 }
 

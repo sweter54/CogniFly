@@ -26,6 +26,7 @@
     "allow-heartwood-info",
     "allow-heartwood-call",
     "allow-heartwood-skills",
+    "allow-heartwood-setting",
     "allow-heartwood-release",
     "allow-claude-memory-forget",
     "allow-item-source-read",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-heartwood-setting"
+description = "Enables the heartwood_setting command without any pre-configured scope."
+commands.allow = ["heartwood_setting"]
+
+[[permission]]
+identifier = "deny-heartwood-setting"
+description = "Denies the heartwood_setting command without any pre-configured scope."
+commands.deny = ["heartwood_setting"]

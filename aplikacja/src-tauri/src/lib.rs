@@ -164,6 +164,7 @@ pub fn run() {
             heartwood::heartwood_info,
             heartwood::heartwood_call,
             heartwood::skills::heartwood_skills,
+            heartwood::skills::heartwood_setting,
             heartwood::skills::heartwood_release,
             heartwood::memory::claude_memory_forget,
             heartwood::memory::item_source_read,

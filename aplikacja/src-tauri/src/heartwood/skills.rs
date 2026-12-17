@@ -153,6 +153,40 @@ pub async fn heartwood_skills(folder: String, update: Value) -> Result<Value, St
     run(&bin, Path::new(&folder), args, limit).await
 }
 
+/// Builds the arguments of `heartwood settings`.
+///
+/// Call: `setting_args("edit-prompt-delay", 15)`.
+/// Expects: one of the two settings of the client and minutes in its range.
+/// Output: `["settings", name, minutes]`; `BAD_REQUEST` for any other
+/// name or for minutes outside the range (1-60 and 15-1440).
+pub fn setting_args(name: &str, mins: u32) -> Result<Vec<String>, String> {
+    let range = match name {
+        "edit-prompt-delay" => 1..=60,
+        "lock-release-after" => 15..=1440,
+        _ => return Err("BAD_REQUEST".into()),
+    };
+    if !range.contains(&mins) {
+        return Err("BAD_REQUEST".into());
+    }
+    Ok(vec!["settings".into(), name.into(), mins.to_string()])
+}
+
+/// Changes one setting of the Heartwood client.
+///
+/// Call: `invoke('heartwood_setting', { folder, name, mins })`.
+/// Expects: the company folder from `heartwood_info` (absolute); `name`
+/// `edit-prompt-delay` (1-60) or `lock-release-after` (15-1440); the
+/// Heartwood client installed.
+/// Output: `{ code, stdout }`; `BAD_REQUEST`, `NOT_INSTALLED`,
+/// `TIMEOUT` or `BAD_RESPONSE`.
+#[tauri::command]
+pub async fn heartwood_setting(folder: String, name: String, mins: u32) -> Result<Value, String> {
+    let args = setting_args(&name, mins)?;
+    service::socket_for(&folder)?; // rejects a relative or odd folder
+    let bin = find_binary(home().as_deref()).ok_or_else(|| "NOT_INSTALLED".to_string())?;
+    run(&bin, Path::new(&folder), args, LIST_WAIT).await
+}
+
 /// Runs the client and keeps its error output too (a release refused
 /// by its checks explains itself there).
 ///
@@ -214,6 +248,15 @@ mod tests {
         }
         for bad in ["", "-a", "A", "a b", "../a", "a/b", "moj-", "a_b", &"a".repeat(64), "moj--"] {
             assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn settings_take_only_the_two_names_within_their_range() {
+        assert_eq!(setting_args("edit-prompt-delay", 15).unwrap(), ["settings", "edit-prompt-delay", "15"]);
+        assert_eq!(setting_args("lock-release-after", 1440).unwrap(), ["settings", "lock-release-after", "1440"]);
+        for (name, mins) in [("edit-prompt-delay", 0), ("edit-prompt-delay", 61), ("lock-release-after", 14), ("lock-release-after", 1441), ("--help", 5), ("", 5)] {
+            assert_eq!(setting_args(name, mins).unwrap_err(), "BAD_REQUEST", "{name} {mins}");
         }
     }
 

@@ -1,6 +1,6 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
-import { displayOrder, isFinished, STATE_BADGES, taskMark, taskMeta } from '../src/logic/inbox-view.js';
+import { displayOrder, isFinished, matchesQuery, STATE_BADGES, taskMark, taskMeta } from '../src/logic/inbox-view.js';
 
 const t = (n: number, state: TaskState, over: Partial<Task> = {}): Task => ({
   id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title: `Zadanie ${n}`, description: '', state, version: 1, candidates: [],
@@ -50,9 +50,32 @@ describe('taskMeta', () => {
 describe('taskMark', () => {
   const base = { id: 'zad_0123456789ab', createdAt: '2026-12-11T10:00:00' } as Task;
   it('shows_the_end_of_the_id_and_the_creation_day', () => {
-    expect(taskMark(base)).toBe('#89ab · 11.12');
+    expect(taskMark(base, undefined, new Date('2026-12-17T10:00:00'))).toBe('#89ab · 11.12');
+  });
+  it('puts_the_person_first_and_adds_the_year_of_an_older_task', () => {
+    expect(taskMark(base, 'Ty', new Date('2026-12-17T10:00:00'))).toBe('Ty · #89ab · 11.12');
+    expect(taskMark(base, 'Ania', new Date('2027-01-02T10:00:00'))).toBe('Ania · #89ab · 11.12.2026');
   });
   it('keeps_only_the_id_when_the_date_is_unreadable', () => {
     expect(taskMark({ ...base, createdAt: 'x' })).toBe('#89ab');
+  });
+});
+
+describe('matchesQuery', () => {
+  const t = { id: 'zad_0123456789ab', title: 'Zestawienie niezapłaconych faktur', state: 'w_trakcie', ownerSub: 'sub-ania' } as Task;
+  const names = (sub: string) => (sub === 'sub-ania' ? 'Ania Nowak' : sub);
+  it('an_empty_text_matches_everything', () => {
+    expect(matchesQuery(t, '')).toBe(true);
+    expect(matchesQuery(t, '   ')).toBe(true);
+  });
+  it('every_word_must_occur_in_title_id_person_or_state_in_any_case', () => {
+    expect(matchesQuery(t, 'FAKTUR ania', names)).toBe(true);
+    expect(matchesQuery(t, '89ab', names)).toBe(true);
+    expect(matchesQuery(t, 'w trakcie', names)).toBe(true);
+    expect(matchesQuery(t, 'faktur piotr', names)).toBe(false);
+  });
+  it('ty_finds_the_own_tasks', () => {
+    expect(matchesQuery(t, 'ty', names, 'sub-ania')).toBe(true);
+    expect(matchesQuery(t, 'ty', names, 'sub-inny')).toBe(false);
   });
 });

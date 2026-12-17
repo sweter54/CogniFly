@@ -9,7 +9,10 @@
   <body>
     <header class="top">
       <strong class="brand">CogniFly</strong>
-      <button type="button" id="company-chip" class="chip" data-go="settings" title="Aktywna firma — kliknij, aby zmienić" hidden></button>
+      <span class="company-switch">
+        <button type="button" id="company-chip" class="chip" aria-haspopup="menu" aria-expanded="false" title="Aktywna firma — kliknij, aby zmienić" hidden></button>
+        <ul id="company-menu" class="company-menu" role="menu" hidden></ul>
+      </span>
       <span class="spacer"></span>
       <span id="who" class="muted"></span>
       <button type="button" id="logout" class="secondary" hidden>Wyloguj</button>
@@ -22,11 +25,11 @@
       <nav>
         <button type="button" id="menu-toggle" class="nav-item" aria-label="Menu" aria-expanded="false" title="Menu"><span class="icon" aria-hidden="true">☰</span></button>
         <button type="button" class="nav-item" data-section="moje" title="Moje"><span class="icon" aria-hidden="true">◉</span><span class="label">Moje</span><span class="count"></span></button>
-        <button type="button" class="nav-item" data-section="nowe" title="Nowe"><span class="icon" aria-hidden="true">✦</span><span class="label">Nowe</span><span class="notes" title="Nieprzeczytane powiadomienia"></span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="nowe" title="Nowe"><span class="icon" aria-hidden="true">✦</span><span class="label">Nowe</span><span class="count" title="Powiadomienia i zadania do wzięcia"></span></button>
         <button type="button" class="nav-item" data-section="do_akceptacji" title="Do akceptacji"><span class="icon" aria-hidden="true">✓</span><span class="label">Do akceptacji</span><span class="count"></span></button>
         <button type="button" class="nav-item" data-section="alarmy" title="Alarmy"><span class="icon" aria-hidden="true">⚠</span><span class="label">Alarmy</span><span class="count"></span></button>
         <button type="button" class="nav-item" data-section="zakonczone" title="Zakończone"><span class="icon" aria-hidden="true">✔</span><span class="label">Zakończone</span><span class="count"></span></button>
-        <button type="button" class="nav-item" data-section="wszystkie" title="Aktywne: wszystkie niezakończone zadania"><span class="icon" aria-hidden="true">≡</span><span class="label">Aktywne</span><span class="count"></span></button>
+        <button type="button" class="nav-item" data-section="wszystkie" title="Wszystkie niezakończone zadania"><span class="icon" aria-hidden="true">≡</span><span class="label">Wszystkie otwarte</span><span class="count"></span></button>
         <hr />
         <button type="button" class="nav-item" data-go="files" title="Pliki"><span class="icon" aria-hidden="true">▤</span><span class="label">Pliki</span></button>
         <button type="button" class="nav-item" data-go="skills" title="Skille i agenci"><span class="icon" aria-hidden="true">◈</span><span class="label">Skille i agenci</span></button>
@@ -125,6 +128,7 @@
                 <button type="button" id="refresh" class="secondary">Odśwież</button>
               </div>
             </div>
+            <input type="search" id="task-search" class="task-search" placeholder="Szukaj w tej liście (/)" aria-label="Szukaj zadań w tej liście" autocomplete="off" spellcheck="false" />
             <h2 id="notifications-title" hidden>Powiadomienia</h2>
             <ul id="notifications" class="notifications"></ul>
             <ul id="rows" class="row-list"></ul>
@@ -134,6 +138,7 @@
           <div id="detail-pane">
             <button type="button" id="detail-back" class="secondary">← Wstecz</button>
             <p id="detail-note" class="muted">Wybierz zadanie z listy.</p>
+            <div id="tiles" class="tiles" hidden></div>
             <button type="button" id="detail-goto" class="secondary" hidden></button>
             <ul id="detail" class="tasks"></ul>
           </div>
@@ -143,6 +148,7 @@
             <span class="badge"></span>
             <p class="desc"></p>
             <p class="meta"></p>
+            <button type="button" class="link copy-id" title="Kopiuj pełny identyfikator zadania">Kopiuj ID</button>
             <ul class="flags"></ul>
             <ul class="action-list"></ul>
             <p class="description"></p>
@@ -272,7 +278,7 @@
           <h1 id="files-title">Pliki</h1>
         </div>
         <div class="status-strip">
-          <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span></div>
+          <div class="status-main"><span id="files-dot" class="dot" data-state="busy" aria-hidden="true"></span><span id="files-state">Uruchamianie plików…</span><span id="files-checked" class="muted"></span></div>
           <span class="strip-actions">
             <button type="button" id="files-refresh" class="icon-btn secondary" title="Odśwież" aria-label="Odśwież"><span class="btn-caption">Odśwież</span></button>
             <button type="button" id="files-reveal-root" class="icon-btn secondary" title="Otwórz folder w Finderze" aria-label="Otwórz folder w Finderze" hidden><span class="btn-caption">Finder</span></button>
@@ -329,15 +335,18 @@
         </dl>
         <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <div id="company-list" class="company-list"></div>
-        <h2>Folder pracy</h2>
-        <p class="hint">Tu Claude pracuje, gdy firma nie ma jeszcze folderu plików.</p>
-        <div class="folder-row">
-          <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
-          <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
-        </div>
         <details id="sync-details" class="sync-details">
-          <summary id="sync-title">Wybrane przestrzenie</summary>
-          <p class="hint" id="sync-hint">Zaawansowane: które działy aktywnej firmy są kopiowane do jej folderu.</p>
+          <summary>Zaawansowane</summary>
+          <h3>Skróty</h3>
+          <p class="hint"><kbd>⌘1</kbd>…<kbd>⌘0</kbd> przełączają ekrany, <kbd>⌘R</kbd> odświeża, <kbd>/</kbd> szuka na liście zadań, <kbd>Esc</kbd> czyści wyszukiwanie.</p>
+          <h3>Parametry Heartwooda</h3>
+          <form id="hw-settings" class="settings-form" novalidate>
+            <label>Pytaj o blokadę edytowanego pliku po (min, 1–60) <input name="edit-prompt-delay" type="number" min="1" max="60" inputmode="numeric" /></label>
+            <label>Zwolnij blokadę zamkniętego pliku po (min, 15–1440) <input name="lock-release-after" type="number" min="15" max="1440" inputmode="numeric" placeholder="bieżącej wartości demon nie podaje" /></label>
+            <div class="actions start"><button type="submit" class="secondary">Zapisz</button><button type="button" id="copy-status" class="secondary">Kopiuj stan (JSON)</button></div>
+          </form>
+          <h3 id="sync-title">Przestrzenie</h3>
+          <p class="hint" id="sync-hint">Które działy aktywnej firmy są kopiowane do jej folderu.</p>
           <p id="sync-note" class="muted" hidden></p>
           <ul id="sync-spaces" class="rows"></ul>
           <div class="actions start"><button type="button" id="space-open" class="secondary">Dodaj…</button></div>
@@ -349,6 +358,12 @@
             <button type="submit">Dodaj</button>
           </div>
         </form>
+          <h3>Folder pracy</h3>
+          <p class="hint">Tu Claude pracuje, gdy firma nie ma jeszcze folderu plików.</p>
+          <div class="folder-row">
+            <code id="work-folder" class="path muted" aria-label="Folder pracy"></code>
+            <button type="button" id="pick-folder" class="secondary">Wybierz…</button>
+          </div>
         </details>
       </section>
     </main>

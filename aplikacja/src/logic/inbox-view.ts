@@ -8,7 +8,7 @@ const FINISHED_STATES: readonly TaskState[] = ['zrobione', 'anulowane'];
 
 /** Badge text per state (what the user sees first). */
 export const STATE_BADGES: Record<TaskState, string> = {
-  wolne: 'Wolne', w_trakcie: 'W trakcie', do_akceptacji: 'Do akceptacji', zrobione: 'Zrobione ✓', anulowane: 'Anulowane',
+  wolne: 'Do wzięcia', w_trakcie: 'W trakcie', do_akceptacji: 'Do akceptacji', zrobione: 'Zrobione ✓', anulowane: 'Anulowane',
 };
 
 /**
@@ -20,6 +20,24 @@ export const STATE_BADGES: Record<TaskState, string> = {
  */
 export function isFinished(task: Task): boolean {
   return FINISHED_STATES.includes(task.state);
+}
+
+/**
+ * Tells whether a task matches the text typed into the list search.
+ *
+ * Call: `matchesQuery(task, 'faktur ania', nameOf, mySub)`.
+ * Expects: a task; the typed text (any case); `nameOf` turning a `sub` into
+ * a name; `mySub` of the person ("Ty" is searchable for their own tasks).
+ * Output: true when every word of the text occurs in the title, the id (whole
+ * or its last 4 characters), the doer's name or the state's badge;
+ * an empty text matches everything.
+ */
+export function matchesQuery(task: Task, query: string, nameOf: (sub: string) => string = (s) => s, mySub: string | null = null): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const who = task.ownerSub ? (task.ownerSub === mySub ? 'ty' : nameOf(task.ownerSub)) : '';
+  const hay = `${task.title} ${task.id} ${who} ${STATE_BADGES[task.state]}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
 }
 
 /**
@@ -54,15 +72,19 @@ export function taskMeta(task: Task, nameOf: (sub: string) => string = (s) => s,
 /**
  * Short marker that tells apart tasks with the same title.
  *
- * Call: `taskMark(task)`.
- * Expects: a task (`id` like `zad_0123456789ab`, `createdAt` an ISO time).
- * Output: `#<last 4 characters of the id> · <dd.mm>` of the creation day;
- * only the id part when the date cannot be read.
+ * Call: `taskMark(task, who?, now?)`.
+ * Expects: a task (`id` like `zad_0123456789ab`, `createdAt` an ISO time);
+ * `who` the name of the person doing it (when the task has one).
+ * Output: `[<who> · ]#<last 4 characters of the id> · <dd.mm>` of the
+ * creation day (with the year when it is not the current one); only the
+ * id part when the date cannot be read.
  */
-export function taskMark(task: Task): string {
+export function taskMark(task: Task, who?: string, now: Date = new Date()): string {
   const tag = `#${task.id.slice(-4)}`;
+  const prefix = who ? `${who} · ` : '';
   const created = new Date(task.createdAt);
-  if (Number.isNaN(created.getTime())) return tag;
+  if (Number.isNaN(created.getTime())) return prefix + tag;
   const two = (n: number): string => String(n).padStart(2, '0');
-  return `${tag} · ${two(created.getDate())}.${two(created.getMonth() + 1)}`;
+  const year = created.getFullYear() === now.getFullYear() ? '' : `.${created.getFullYear()}`;
+  return `${prefix}${tag} · ${two(created.getDate())}.${two(created.getMonth() + 1)}${year}`;
 }
