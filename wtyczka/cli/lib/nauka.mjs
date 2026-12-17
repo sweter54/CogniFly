@@ -253,15 +253,14 @@ async function undoItem(client, kind, handle) {
 /**
  * Runs one `nauka` subcommand against the company's CDC.
  *
- * Call: `await nauka(deps, args, { folder, stdin, env, timeoutMs })`.
+ * Call: `await nauka(deps, args, { folder, env, timeoutMs })`.
  * Expects: `deps` from `sessionDeps(ctx)` with the folder's company,
- * validated `args` (`naukaArgs`), the company folder
- * (`companyFolder`), the stdin text of `zaproponuj`.
+ * validated `args` (`naukaArgs`; for `zaproponuj` with `bodies` from
+ * `proposalsFrom`), the company folder (`companyFolder`).
  * Output: one JSON-able object with `stan` and `firma`.
  * Throws: `Stan` (login, access, CDC address, …).
  */
-export async function nauka(deps, a, { folder, stdin, env, timeoutMs }) {
-  const bodies = a.sub === 'zaproponuj' ? proposalsFrom(stdin, env) : null;
+export async function nauka(deps, a, { folder, env, timeoutMs }) {
   const { client } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
   const firma = folder.org;
   const call = async (run) => { try { return await run(); } catch (e) { throw asStanOf(e); } };
@@ -274,7 +273,7 @@ export async function nauka(deps, a, { folder, stdin, env, timeoutMs }) {
     }
     case 'zaproponuj': {
       const propozycje = [], odmowy = [];
-      for (const [i, body] of bodies.entries()) {
+      for (const [i, body] of a.bodies.entries()) {
         try { propozycje.push(view(await client.proposeWorkRule(body))); } catch (e) { odmowy.push({ indeks: i + 1, ...refusal(e) }); }
       }
       return { stan: odmowy.length ? 'NIE_WSZYSTKO' : 'OK', firma, propozycje, odmowy };

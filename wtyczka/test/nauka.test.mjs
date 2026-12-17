@@ -1,0 +1,347 @@
+// `cognifly nauka` (proxy to the learning routes of CDC#50) and the
+// SessionStart hook `zasady.mjs`, against fakes of Platforma Identity, CDC
+// and the Heartwood client (design „Uczenie z poprawek”, version 3).
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fakeServer, freshCli, makeCert } from './helpers/fakes.mjs';
+import { MAX_CHARS, REMINDER, text } from '../hooks/zasady.mjs';
+
+const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
+const HOOK = join(KORZEN, 'hooks', 'zasady.mjs');
+const ORG = '/orgs/pilot';
+const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+let bazaTmp, built, cert, cdc, cdcHandler;
+beforeAll(async () => {
+  bazaTmp = mkdtempSync(join(tmpdir(), 'cog-nauka-'));
+  built = await freshCli(bazaTmp);
+  cert = makeCert(bazaTmp);
+  cdc = await fakeServer((r) => cdcHandler(r), cert);
+}, 30_000);
+afterAll(() => { cdc.s.close(); rmSync(bazaTmp, { recursive: true, force: true }); });
+
+let tmp, kat, konf, firma, api, trasy, hw;
+beforeEach(async () => {
+  tmp = mkdtempSync(join(tmpdir(), 'cog-n-'));
+  kat = join(tmp, 'kat'); mkdirSync(kat, { mode: 0o700 });
+  konf = join(tmp, 'konf.json');
+  firma = join(tmp, 'firma'); mkdirSync(firma);
+  // the configured default company is another one: learning must use the folder's company
+  writeFileSync(konf, JSON.stringify({ adresTozsamosci: 'http://x', region: 'eu-central-1', klientCognito: 'KLIENT1', firmaDomyslna: 'inna' }));
+  writeFileSync(join(kat, 'sesja.json'), JSON.stringify({ accessToken: 'ACC', idToken: 'ID', refreshToken: 'REF', wygasa: Date.now() + 3_600_000, klient: 'KLIENT1' }), { mode: 0o600 });
+  api = await fakeServer((r) => (r.url === '/me'
+    ? { status: 200, body: { sub: 'sub-ja', orgs: ['pilot', 'inna'].map((org) => ({ org, status: 'active', endpoints: { cdc: cdc.url } })) } }
+    : { status: 404, body: {} }));
+  trasy = {};
+  cdc.log.length = 0;
+  cdcHandler = (r) => trasy[`${r.method} ${r.url}`]?.(r) ?? { status: 404, body: { code: 'NOT_FOUND' } };
+  // fake Heartwood client: answers from hw.status / hw.wydaj, logs its calls
+  hw = { status: { code: 0, out: JSON.stringify({ ok: true, folder: { path: firma, org: 'pilot', server: 'https://hw', files: firma } }) }, wydaj: { code: 0, out: '' } };
+  writeFileSync(join(tmp, 'heartwood'), `#!/usr/bin/env node
+const fs = require('fs');
+const spec = JSON.parse(fs.readFileSync(process.env.FAKE_HW, 'utf8'));
+fs.appendFileSync(process.env.FAKE_HW + '.log', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');
+const r = process.argv[2] === 'status' ? spec.status : spec.wydaj;
+if (r.out) process.stdout.write(r.out);
+if (r.err) process.stderr.write(r.err);
+process.exit(r.code);
+`);
+  chmodSync(join(tmp, 'heartwood'), 0o755);
+});
+afterEach(() => { api.s.close(); rmSync(tmp, { recursive: true, force: true }); });
+
+const hwLog = () => (existsSync(join(tmp, 'hw.json.log')) ? readFileSync(join(tmp, 'hw.json.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+function cli(args, stdin, extraEnv = {}) {
+  writeFileSync(join(tmp, 'hw.json'), JSON.stringify(hw));
+  return new Promise((ok) => {
+    const p = spawn(process.execPath, [built.cli, ...args], {
+      cwd: join(firma),
+      env: {
+        PATH: process.env.PATH, COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf, COGNIFLY_ADRES_TOZSAMOSCI: api.url,
+        COGNIFLY_COGNITO_ENDPOINT: 'http://127.0.0.1:9', COGNIFLY_ADRES_CDC: cdc.host, NODE_EXTRA_CA_CERTS: cert.certPath,
+        COGNIFLY_HEARTWOOD: join(tmp, 'heartwood'), FAKE_HW: join(tmp, 'hw.json'), CLAUDE_CODE_SESSION_ID: SESSION, ...extraEnv,
+      },
+    });
+    let out = '';
+    p.stdout.on('data', (c) => (out += c));
+    p.stdin.on('error', () => {});
+    p.stdin.end(stdin);
+    p.on('close', (code) => { let json; try { json = JSON.parse(out); } catch {} ok({ code, json, out }); });
+  });
+}
+
+const rule = (over = {}) => ({ id: 7, scope: 'osoba', ownerSub: 'sub-ja', n: 1, versions: 1, text: 'Pisma zaczynaj od „Dzień dobry”.', createdBy: 'sub-ja', createdAt: 'x', updatedAt: 'x', ...over });
+const proposal = (over = {}) => ({ id: 8, sub: 'sub-ja', level: 'osoba', text: 'Pliki faktur nazywaj RRRR-MM_<klient>_<nr>.pdf.', source: 'auto_memory', quote: '', sourceNote: { file: 'nazewnictwo-plikow-faktur.md', text: '…' }, status: 'nowa', createdAt: 'x', ...over });
+const me = (over = {}) => ({ firma: [], osoba: [rule()], limits: { workRulesPerPerson: 10 }, ...over });
+
+describe('firma z folderu sesji (klient Heartwood)', () => {
+  it('poza folderem firmy: POZA_FOLDEREM_FIRMY, nic nie idzie do sieci', async () => {
+    hw.status = { code: 1, err: 'Wskaż folder: uruchom polecenie w folderze Heartwood albo podaj --folder.' };
+    const r = await cli(['nauka', 'lista']);
+    expect(r.json.stan).toBe('POZA_FOLDEREM_FIRMY');
+    expect(api.log).toHaveLength(0);
+    expect(cdc.log).toHaveLength(0);
+  });
+
+  it('brak klienta Heartwood albo odpowiedź bez firmy: też poza folderem', async () => {
+    expect((await cli(['nauka', 'zasady'], undefined, { COGNIFLY_HEARTWOOD: join(tmp, 'nie-ma') })).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+    hw.status = { code: 0, out: '{"ok":true}' };
+    expect((await cli(['nauka', 'zasady'])).json.stan).toBe('POZA_FOLDEREM_FIRMY');
+  });
+
+  it('lista: firma folderu (nie firmaDomyslna), reguły i propozycje „nowa”', async () => {
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    trasy[`GET ${ORG}/work-rule-proposals?status=nowa`] = () => ({ status: 200, body: [proposal()] });
+    const r = await cli(['nauka', 'lista']);
+    expect(r.json).toEqual({
+      stan: 'OK', firma: 'pilot', reguly: me(),
+      propozycje: [{ id: 8, poziom: 'osoba', tekst: proposal().text, stan: 'nowa', notatka: proposal().sourceNote }],
+    });
+    expect(hwLog()[0]).toEqual({ args: ['status', '--json'], cwd: expect.stringContaining('firma') });
+    expect(cdc.log.every((x) => x.headers.authorization === 'Bearer ACC')).toBe(true);
+  });
+});
+
+describe('zaproponuj --zrodlo auto_memory', () => {
+  const lista = [
+    { poziom: 'osoba', tekst: 'Faktury: RRRR-MM_<klient>_<nr>.pdf', notatka: { plik: 'nazewnictwo-plikow-faktur.md', tekst: 'NIP 1234567890' } },
+    { poziom: 'skill', skill: 'skill:skl_1', tekst: 'Najpierw sprawdź NIP na białej liście.', notatka: { plik: 'b.md', tekst: 'y' }, zastepuje: undefined },
+    { poziom: 'osoba', zastepuje: 7, tekst: 'Zawsze „Dzień dobry”.', notatka: { plik: 'c.md', tekst: 'z' } },
+  ];
+
+  it('przekazuje dane bez zmian (maskuje CDC), z sesją; odmowę jednej pokazuje obok pozostałych', async () => {
+    let n = 20;
+    trasy[`POST ${ORG}/work-rule-proposals`] = (r) => (r.body.text.startsWith('Najpierw')
+      ? { status: 403, body: { code: 'PLAN_LIMIT', limit: 300, kind: 'workRuleChars' } }
+      : { status: 201, body: proposal({ id: n++, text: r.body.text.replace(/\d{10}/, '<NIP>'), sourceNote: r.body.sourceNote }) });
+    const r = await cli(['nauka', 'zaproponuj', '--zrodlo', 'auto_memory'], JSON.stringify(lista));
+    const sent = cdc.log.filter((x) => x.method === 'POST').map((x) => x.body);
+    expect(sent).toEqual([
+      { level: 'osoba', source: 'auto_memory', text: lista[0].tekst, sourceNote: { file: 'nazewnictwo-plikow-faktur.md', text: 'NIP 1234567890' }, sessionId: SESSION },
+      { level: 'skill', source: 'auto_memory', text: lista[1].tekst, sourceNote: { file: 'b.md', text: 'y' }, sessionId: SESSION, skill: { kind: 'skill', id: 'skl_1' } },
+      { level: 'osoba', source: 'auto_memory', text: lista[2].tekst, sourceNote: { file: 'c.md', text: 'z' }, sessionId: SESSION, replaces: 7 },
+    ]);
+    expect(r.json.stan).toBe('NIE_WSZYSTKO');
+    expect(r.json.propozycje.map((p) => p.id)).toEqual([20, 21]);
+    expect(r.json.odmowy).toEqual([{ indeks: 2, stan: 'LIMIT', rodzaj: 'workRuleChars', limit: 300, komunikat: 'Osiągnięto limit firmy (workRuleChars: 300).' }]);
+  });
+
+  it('zła lista albo brak --zrodlo auto_memory: ZLE_PARAMETRY i nic nie wysłano', async () => {
+    for (const [args, stdin] of [
+      [['--zrodlo', 'auto_memory'], 'nie json'],
+      [['--zrodlo', 'auto_memory'], JSON.stringify([{ poziom: 'osoba', tekst: 'x', notatka: { plik: '../MEMORY.md', tekst: '' } }])],
+      [['--zrodlo', 'auto_memory'], JSON.stringify([{ poziom: 'skill', tekst: 'x', notatka: { plik: 'a.md', tekst: '' } }])],
+      [['--zrodlo', 'wypowiedz'], JSON.stringify(lista)],
+      [[], JSON.stringify(lista)],
+    ]) {
+      const r = await cli(['nauka', 'zaproponuj', ...args], stdin);
+      expect(r.json.stan, stdin).toBe('ZLE_PARAMETRY');
+    }
+    expect(cdc.log).toHaveLength(0);
+    expect(api.log).toHaveLength(0);
+  });
+});
+
+describe('przyjmij i odrzuc', () => {
+  it('poziom osoba: przyjęcie z regułą; już przyjęta i 409 DECIDED tak samo jak przyjęta to OK', async () => {
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [proposal(), proposal({ id: 9, status: 'przyjeta' }), proposal({ id: 10 })] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/accept`] = () => ({ status: 200, body: { proposal: proposal({ status: 'przyjeta' }), rule: rule({ id: 11 }) } });
+    trasy[`POST ${ORG}/work-rule-proposals/10/accept`] = () => ({ status: 409, body: { code: 'CONFLICT', reason: 'DECIDED', status: 'przyjeta' } });
+    const r = await cli(['nauka', 'przyjmij', '8', '9', '10', '99']);
+    expect(r.json.stan).toBe('NIE_WSZYSTKO');
+    const [a, b, c, d] = r.json.wyniki;
+    expect(a).toMatchObject({ id: 8, stan: 'OK', regula: { id: 11 }, propozycja: { notatka: { file: 'nazewnictwo-plikow-faktur.md' } } });
+    expect(b).toMatchObject({ id: 9, stan: 'OK', juz: true });
+    expect(c).toMatchObject({ id: 10, stan: 'OK', juz: true });
+    expect(d).toMatchObject({ id: 99, stan: 'NIE_ZNALEZIONO' });
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{}, {}]);
+  });
+
+  it('odmowy CDC po polsku: limit, tylko admin, zastępowana reguła usunięta', async () => {
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [proposal({ id: 1 }), proposal({ id: 2, level: 'firma' }), proposal({ id: 3, replacesRuleId: 7 })] });
+    trasy[`POST ${ORG}/work-rule-proposals/1/accept`] = () => ({ status: 403, body: { code: 'PLAN_LIMIT', limit: 3, kind: 'workRulesPerPerson' } });
+    trasy[`POST ${ORG}/work-rule-proposals/2/accept`] = () => ({ status: 403, body: { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' } });
+    trasy[`POST ${ORG}/work-rule-proposals/3/accept`] = () => ({ status: 409, body: { code: 'CONFLICT', reason: 'RULE_DELETED' } });
+    const r = await cli(['nauka', 'przyjmij', '1', '2', '3']);
+    expect(r.json.wyniki.map((w) => w.stan)).toEqual(['LIMIT', 'TYLKO_ADMIN', 'REGULA_USUNIETA']);
+    expect(r.json.wyniki[0].komunikat).toBe('Osiągnięto limit firmy (workRulesPerPerson: 3).');
+  });
+
+  it('odrzucenie zwraca propozycję z notatką do sprzątnięcia', async () => {
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [proposal()] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/reject`] = () => ({ status: 200, body: proposal({ status: 'odrzucona' }) });
+    const r = await cli(['nauka', 'odrzuc', '8']);
+    expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 8, stan: 'OK', propozycja: { stan: 'odrzucona', notatka: { file: 'nazewnictwo-plikow-faktur.md' } } }] });
+  });
+
+  it('złe numery: ZLE_PARAMETRY bez sieci', async () => {
+    for (const a of [['przyjmij'], ['przyjmij', 'x'], ['odrzuc', '0'], ['usun', '1', '2'], ['cofnij', 'regula'], ['cofnij', 'skill', 'Zła Nazwa'], ['nieznane']]) {
+      expect((await cli(['nauka', ...a])).json.stan, a.join(' ')).toBe('ZLE_PARAMETRY');
+    }
+    expect(cdc.log).toHaveLength(0);
+  });
+});
+
+describe('poziom skill: wydanie przez heartwood skille wydaj --json (N13)', () => {
+  const TEXT = 'Najpierw sprawdź NIP na białej liście.';
+  const skillProposal = () => proposal({ id: 8, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: TEXT });
+  let accepts;
+  beforeEach(() => {
+    accepts = [];
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: [skillProposal()] });
+    trasy[`GET ${ORG}/me/items?all=1`] = () => ({ status: 200, body: [
+      { kind: 'skill', id: 'skl_1', handle: 'sprawdz-fakture', scope: 'osoba', source: 'heartwood', n: 1 },
+      { kind: 'skill', id: 'skl_f', handle: 'sprawdz-fakture', scope: 'firma', source: 'heartwood', n: 4 },
+    ] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/accept`] = (r) => { accepts.push(r.body); return { status: 200, body: { proposal: skillProposal() } }; };
+  });
+  const released = (n, unchanged = false) => ({ code: 0, out: JSON.stringify({ handle: 'sprawdz-fakture', kind: 'skill', scope: 'osoba', n, id: 'skl_1', unchanged }) + '\n' });
+
+  it('nowe wydanie: wydaj z tekstem propozycji jako notatką, w folderze firmy; przyjęcie z releaseN', async () => {
+    hw.wydaj = released(2);
+    const r = await cli(['nauka', 'przyjmij', '8']);
+    expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 8, stan: 'OK', wydanie: 2, uchwyt: 'sprawdz-fakture' }] });
+    expect(hwLog()[1]).toEqual({ args: ['skille', 'wydaj', 'sprawdz-fakture', '--notatka', TEXT, '--json'], cwd: expect.stringContaining('firma') });
+    expect(accepts).toEqual([{ releaseN: 2 }]);
+  });
+
+  it('wydanie zrobione, przyjęcie nieudane: komunikat z prośbą o powtórzenie komendy', async () => {
+    hw.wydaj = released(2);
+    trasy[`POST ${ORG}/work-rule-proposals/8/accept`] = () => ({ status: 500, body: {} });
+    const r = await cli(['nauka', 'przyjmij', '8']);
+    expect(r.json.wyniki[0]).toMatchObject({
+      stan: 'WYDANO_BEZ_PRZYJECIA', wydanie: 2,
+      komunikat: 'Wydano wersję 2, przyjęcie w CDC nie powiodło się, powtórz /cognifly:naucz-przyjmij 8.',
+    });
+  });
+
+  it('powtórzenie: unchanged z tym samym n przyjmuje tylko, gdy nota wydania n to tekst propozycji', async () => {
+    hw.wydaj = released(2, true);
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 2, note: TEXT, pinned: true }, { n: 1, pinned: false }] });
+    expect((await cli(['nauka', 'przyjmij', '8'])).json.wyniki[0]).toMatchObject({ stan: 'OK', wydanie: 2 });
+    expect(accepts).toEqual([{ releaseN: 2 }]);
+
+    accepts.length = 0;
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 2, note: 'inna zmiana', pinned: true }] });
+    const r = await cli(['nauka', 'przyjmij', '8']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'ZRODLO_BEZ_ZMIAN', komunikat: 'Źródło nie zmieniło się; popraw skill i powtórz.' });
+    expect(accepts).toEqual([]);
+  });
+
+  it('powtórzenie po udanym przyjęciu w CDC (409 DECIDED przyjeta) to sukces', async () => {
+    hw.wydaj = released(2, true);
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 2, note: TEXT, pinned: true }] });
+    trasy[`POST ${ORG}/work-rule-proposals/8/accept`] = () => ({ status: 409, body: { code: 'CONFLICT', reason: 'DECIDED', status: 'przyjeta' } });
+    expect((await cli(['nauka', 'przyjmij', '8'])).json.wyniki[0]).toMatchObject({ stan: 'OK', wydanie: 2 });
+  });
+
+  it('wydaj odmawia (kod 1: sprawdzenia, niewysłane zmiany): propozycja czeka, linie klienta w wyniku', async () => {
+    hw.wydaj = { code: 1, err: 'Nie wydano skilla sprawdz-fakture:\n  niewysłane zmiany: skille/sprawdz-fakture/SKILL.md\n' };
+    const r = await cli(['nauka', 'przyjmij', '8']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'NIE_WYDANO', linie: ['Nie wydano skilla sprawdz-fakture:', '  niewysłane zmiany: skille/sprawdz-fakture/SKILL.md'] });
+    expect(accepts).toEqual([]);
+  });
+
+  it('wydanie innego skilla niż w propozycji nie jest przyjmowane', async () => {
+    hw.wydaj = { code: 0, out: JSON.stringify({ n: 5, id: 'skl_inny', unchanged: false }) };
+    expect((await cli(['nauka', 'przyjmij', '8'])).json.wyniki[0]).toMatchObject({ stan: 'BLAD', kod: 'INNY_SKILL' });
+    expect(accepts).toEqual([]);
+  });
+});
+
+describe('usun i cofnij', () => {
+  it('usun: DELETE reguły', async () => {
+    trasy[`DELETE ${ORG}/work-rules/7`] = () => ({ status: 204 });
+    expect((await cli(['nauka', 'usun', '7'])).json).toEqual({ stan: 'OK', firma: 'pilot', regula: 7 });
+    trasy[`DELETE ${ORG}/work-rules/8`] = () => ({ status: 403, body: { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' } });
+    expect((await cli(['nauka', 'usun', '8'])).json.stan).toBe('TYLKO_ADMIN');
+  });
+
+  it('cofnij regula: przypina n-1; przy pierwszej wersji odmowa bez zmiany', async () => {
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me({ osoba: [rule({ n: 3, versions: 3 }), rule({ id: 9 })] }) });
+    trasy[`POST ${ORG}/work-rules/7/pin`] = (r) => ({ status: 200, body: rule({ n: r.body.n, versions: 3 }) });
+    expect((await cli(['nauka', 'cofnij', 'regula', '7'])).json).toMatchObject({ stan: 'OK', regula: { id: 7, n: 2 } });
+    expect((await cli(['nauka', 'cofnij', 'regula', '9'])).json).toMatchObject({ stan: 'NIE_MA_WCZESNIEJSZEJ', komunikat: 'Nie ma wcześniejszej wersji.' });
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 2 }]);
+  });
+
+  it('cofnij skill: przypina wydanie sprzed przypiętego (nazwa z moj- albo bez)', async () => {
+    trasy[`GET ${ORG}/me/items?all=1`] = () => ({ status: 200, body: [{ kind: 'skill', id: 'skl_1', handle: 'sprawdz-fakture', scope: 'osoba', source: 'heartwood', n: 3 }] });
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 4, pinned: false }, { n: 3, pinned: true }, { n: 1, pinned: false }] });
+    trasy[`POST ${ORG}/skills/skl_1/pin`] = () => ({ status: 200, body: {} });
+    expect((await cli(['nauka', 'cofnij', 'skill', 'moj-sprawdz-fakture'])).json).toEqual({ stan: 'OK', firma: 'pilot', uchwyt: 'sprawdz-fakture', n: 1, poprzednio: 3 });
+    trasy[`GET ${ORG}/skills/skl_1/releases`] = () => ({ status: 200, body: [{ n: 1, pinned: true }] });
+    expect((await cli(['nauka', 'cofnij', 'skill', 'sprawdz-fakture'])).json.stan).toBe('NIE_MA_WCZESNIEJSZEJ');
+    expect(cdc.log.filter((x) => x.method === 'POST').map((x) => x.body)).toEqual([{ n: 1 }]);
+  });
+});
+
+describe('hook SessionStart zasady.mjs', () => {
+  /** Runs the hook with the CLI of `root` and the hook input. */
+  const hook = (root, input, env = {}) => new Promise((ok) => {
+    const start = Date.now();
+    const p = spawn(process.execPath, [HOOK], { env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: root, ...env } });
+    let out = '', err = '';
+    p.stdout.on('data', (c) => (out += c));
+    p.stderr.on('data', (c) => (err += c));
+    p.on('close', (code) => ok({ out, err, code, ms: Date.now() - start }));
+    p.stdin.end(JSON.stringify(input));
+  });
+
+  it('tekst: najpierw zasady firmy, potem reguły osoby, na końcu zdanie o podsumowaniu', () => {
+    const out = text({ stan: 'OK', firma: 'pilot', reguly: me({ firma: [rule({ id: 1, scope: 'firma', text: 'Zasada\nfirmy' })], osoba: [rule({ skill: { kind: 'skill', id: 's', handle: 'sprawdz-fakture' } })] }) });
+    expect(out).toBe('Zasady firmy pilot (ustala admin firmy; mają pierwszeństwo):\n- [1] Zasada firmy\n\n'
+      + 'Reguły tej osoby (przyjęte przez nią komendą; przy skillu podana jego nazwa):\n- [7] Pisma zaczynaj od „Dzień dobry”. (skill: sprawdz-fakture)\n\n'
+      + `${REMINDER}\n`);
+    expect(text({ stan: 'OK', firma: 'pilot', reguly: me({ osoba: [] }) })).toBe(`${REMINDER}\n`);
+    expect(REMINDER).toBe('Gdy notatek o pracy jest dużo, zaproponuj osobie /cognifly:naucz-podsumuj.');
+  });
+
+  it('tekst: poza folderem nic; bez odpowiedzi CDC linia „reguły niedostępne”; za długi przycięty', () => {
+    expect(text({ stan: 'POZA_FOLDEREM_FIRMY' })).toBe('');
+    for (const j of [null, { stan: 'BLAD_SIECI' }, { stan: 'CDC_NIEDOSTEPNE', komunikat: 'CDC nie odpowiada.' }, { stan: 'OK', reguly: {} }]) {
+      expect(text(j)).toMatch(/^CogniFly: reguły niedostępne \(.+\)\. Sesja działa bez reguł firmy i osoby\.\nGdy notatek/);
+    }
+    const many = Array.from({ length: 200 }, (_, i) => rule({ id: i + 1, text: 'x'.repeat(100) }));
+    const long = text({ stan: 'OK', firma: 'pilot', reguly: me({ osoba: many }) });
+    expect(long.length).toBeLessThanOrEqual(MAX_CHARS);
+    expect(long).toMatch(/\[ucięto: reszta reguł w \/cognifly:naucz\]\nGdy notatek[^\n]*\n$/);
+  });
+
+  it('prawdziwe CLI, CDC nie odpowiada w czasie: „reguły niedostępne” w limicie hooka, kod 0, bez stderr; bez kopii w katalogu CLI', async () => {
+    writeFileSync(join(tmp, 'hw.json'), JSON.stringify(hw));
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me(), delay: 5000 });
+    const env = {
+      COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf, COGNIFLY_ADRES_TOZSAMOSCI: api.url, COGNIFLY_COGNITO_ENDPOINT: 'http://127.0.0.1:9',
+      COGNIFLY_ADRES_CDC: cdc.host, NODE_EXTRA_CA_CERTS: cert.certPath, COGNIFLY_HEARTWOOD: join(tmp, 'heartwood'), FAKE_HW: join(tmp, 'hw.json'),
+    };
+    const r = await hook(built.root, { cwd: firma, hook_event_name: 'SessionStart' }, env);
+    expect(r.out).toMatch(/^CogniFly: reguły niedostępne/);
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(r.ms).toBeLessThan(3000);
+    expect(hwLog()[0].cwd).toContain('firma'); // the CLI ran in the session folder from the hook input
+    // the same with CDC answering: the rules; nothing is stored next to the session
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    const ok = await hook(built.root, { cwd: firma }, env);
+    expect(ok.out).toContain('Reguły tej osoby');
+    expect(ok.out).toContain('- [7] Pisma zaczynaj od „Dzień dobry”.');
+    expect(readFileSync(join(kat, 'sesja.json'), 'utf8')).toContain('ACC');
+    expect(existsSync(join(kat, 'nauka'))).toBe(false);
+  }, 15_000);
+
+  it('poza folderem firmy hook milczy; zawieszone CLI nie przekracza limitu', async () => {
+    const root = join(tmp, 'wt'); mkdirSync(join(root, 'cli', 'dist'), { recursive: true });
+    writeFileSync(join(root, 'cli', 'dist', 'cognifly.mjs'), 'process.stdout.write(JSON.stringify({stan:"POZA_FOLDEREM_FIRMY"}));');
+    expect(await hook(root, { cwd: tmp })).toMatchObject({ out: '', err: '', code: 0 });
+    writeFileSync(join(root, 'cli', 'dist', 'cognifly.mjs'), 'setTimeout(() => {}, 10000);');
+    const r = await hook(root, { cwd: tmp });
+    expect(r.out).toMatch(/^CogniFly: reguły niedostępne \(brak odpowiedzi\)/);
+    expect(r.ms).toBeLessThan(3000);
+  }, 10_000);
+});

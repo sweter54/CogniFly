@@ -181,3 +181,36 @@ describe('hooks and versions', () => {
     expect(marketplace.plugins.find((p) => p.name === 'cognifly').version).toBe('0.9.0');
   });
 });
+
+describe('komendy nauki z poprawek', () => {
+  const NAMES = ['naucz', 'naucz-podsumuj', 'naucz-przyjmij', 'naucz-odrzuc', 'naucz-usun', 'naucz-cofnij'];
+
+  it('każda komenda ma disable-model-invocation (model jej nie wywoła) i woła CLI wtyczki', () => {
+    for (const name of NAMES) {
+      const cmd = read('commands', `${name}.md`);
+      const front = cmd.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+      expect(front, name).toMatch(/^disable-model-invocation: true$/m);
+      expect(front, name).toMatch(/^description: .+/m);
+      expect(cmd, name).toContain('node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka ');
+    }
+  });
+
+  it('sprzątanie notatki tylko po potwierdzeniu z CDC; podsumowanie niczego nie usuwa i czeka na osobę', () => {
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) {
+      const cmd = read('commands', `${name}.md`);
+      expect(cmd, name).toMatch(/tylko dla wyników `OK`/);
+      expect(cmd, name).toContain('propozycja.notatka.plik');
+      expect(cmd, name).toContain('MEMORY.md');
+    }
+    const sum = read('commands', 'naucz-podsumuj.md');
+    expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
+    expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
+    expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
+  });
+
+  it('zasada 2 skilla cognifly mówi, że zmianę nauki robi tylko komenda osoby', () => {
+    const rule2 = SKILL.match(/^2\. .*$/m)?.[0] ?? '';
+    expect(rule2).toContain('/cognifly:naucz-podsumuj');
+    expect(rule2).toMatch(/robi wyłącznie osoba komendami `\/cognifly:naucz-…`/);
+  });
+});

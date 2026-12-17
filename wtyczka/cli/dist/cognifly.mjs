@@ -1422,8 +1422,7 @@ async function undoItem(client, kind, handle) {
   await client.pinItemRelease(kind, item.id, older.n);
   return { stan: "OK", uchwyt: handle, n: older.n, poprzednio: pinned };
 }
-async function nauka(deps, a, { folder, stdin, env, timeoutMs }) {
-  const bodies = a.sub === "zaproponuj" ? proposalsFrom(stdin, env) : null;
+async function nauka(deps, a, { folder, env, timeoutMs }) {
   const { client } = await openCdc(deps, timeoutMs ? { timeoutMs } : {});
   const firma = folder.org;
   const call = async (run2) => {
@@ -1442,7 +1441,7 @@ async function nauka(deps, a, { folder, stdin, env, timeoutMs }) {
     }
     case "zaproponuj": {
       const propozycje = [], odmowy = [];
-      for (const [i, body] of bodies.entries()) {
+      for (const [i, body] of a.bodies.entries()) {
         try {
           propozycje.push(view(await client.proposeWorkRule(body)));
         } catch (e) {
@@ -1641,6 +1640,7 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
     if (polecenie === "autozapis" && poz[1] !== "wyczysc") return localAutosave(kat, poz[1]);
     const czytajStdin = polecenie === "pakiet-zapisz" || polecenie === "nauka" && a.sub === "zaproponuj";
     const tekst = czytajStdin ? await readStdin(stdin ?? process.stdin) : void 0;
+    if (polecenie === "nauka" && a.sub === "zaproponuj") a.bodies = proposalsFrom(tekst, env);
     const start = Date.now();
     const folder = polecenie === "nauka" ? await companyFolder(process.cwd(), env, CZAS_FOLDERU) : null;
     const ctx = kontekst(env, folder ? { ...opcje, firma: folder.org } : opcje, AbortSignal.timeout(Math.max(1, start + budzet(polecenie, a.sub) - Date.now())));
@@ -1668,7 +1668,6 @@ async function wykonaj(argv, env = process.env, stdin = void 0) {
       case "nauka":
         return await nauka(deps, a, {
           folder,
-          stdin: tekst,
           env,
           timeoutMs: a.sub === "zasady" ? Math.max(1, start + CZAS_ZASAD - Date.now()) : void 0
         });

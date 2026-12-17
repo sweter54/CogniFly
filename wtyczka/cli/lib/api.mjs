@@ -6,7 +6,7 @@ import { Stan, katalog, czytaj, zapisz, usun, punktCognito, odswiez, zaloguj, ko
 import { firmaPolecenia, wymagajDostepu, zapomnijDostep } from './dostep.mjs';
 import { autosaveStatus, clearSnapshots, setAutosave } from './autosave.mjs';
 import { inbox, packageDelete, packageSave, packageShow, readStdin, summary, taskDetails } from './work.mjs';
-import { nauka, naukaArgs } from './nauka.mjs';
+import { nauka, naukaArgs, proposalsFrom } from './nauka.mjs';
 import { companyFolder } from './heartwood.mjs';
 
 export const ID_ZADANIA = /^zad_([0-9a-f]{12}|[0-9a-f]{24})$/;
@@ -268,6 +268,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
     if (polecenie === 'autozapis' && poz[1] !== 'wyczysc') return localAutosave(kat, poz[1]);
     const czytajStdin = polecenie === 'pakiet-zapisz' || (polecenie === 'nauka' && a.sub === 'zaproponuj');
     const tekst = czytajStdin ? await readStdin(stdin ?? process.stdin) : undefined;
+    if (polecenie === 'nauka' && a.sub === 'zaproponuj') a.bodies = proposalsFrom(tekst, env); // before any I/O
 
     const start = Date.now();
     // Learning works only for the company of the session folder, as the Heartwood client names it.
@@ -287,7 +288,7 @@ export async function wykonaj(argv, env = process.env, stdin = undefined) {
       case 'pakiet-usun': return await packageDelete(deps, a.id, opcje.autozapis === true);
       case 'autozapis': return await clearSnapshots(deps);
       case 'nauka': return await nauka(deps, a, {
-        folder, stdin: tekst, env, timeoutMs: a.sub === 'zasady' ? Math.max(1, start + CZAS_ZASAD - Date.now()) : undefined,
+        folder, env, timeoutMs: a.sub === 'zasady' ? Math.max(1, start + CZAS_ZASAD - Date.now()) : undefined,
       });
       default: return { stan: 'BLAD', kod: 'NIEZNANE_POLECENIE' };
     }
