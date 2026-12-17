@@ -321,7 +321,7 @@ export class Controller {
    */
   handlers(): Record<keyof Methods, Handler> {
     return {
-      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient(), this.isAdmin())),
+      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient(), this.isAdmin(), this.view.sub)),
       'learning.decide': (p) => this.guarded(() => decide(this.learningDeps(), decisionParam(p), numberParam(p, 'id'))),
       'learning.deleteRule': (p) => this.guarded(() => deleteRule(this.learningDeps(), numberParam(p, 'id'))),
       'learning.undoRule': (p) => this.guarded(() => undoRuleVersion(this.learningDeps(), numberParam(p, 'id'), field(p, 'n') === undefined ? undefined : numberParam(p, 'n'))),
@@ -2163,6 +2163,7 @@ export class Controller {
       folder: () => this.companySessionFolder(),
       release: (folder, handle, kind, note) => this.ports.heartwood.release(folder, handle, kind, note),
       forget: (folder, file) => this.ports.heartwood.forgetMemory(folder, file),
+      me: () => this.view.sub,
       update: async (name) => this.ports.heartwood.skills(await this.companySessionFolder(), name),
       list: async () => this.ports.heartwood.skills(await this.companySessionFolder(), null),
       readSource: (folder, kind, handle) => this.ports.heartwood.readItemSource(folder, kind, handle),

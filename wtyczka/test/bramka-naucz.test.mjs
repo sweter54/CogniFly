@@ -134,7 +134,7 @@ describe('bramka nauki: zaproponuj --zrodlo auto_memory', () => {
 
 describe('rozpoznanie poleceń', () => {
   it('typedCommand czyta nazwę i argumenty znacznika komendy', () => {
-    expect(typedCommand(typed('naucz-przyjmij', ' 3  5 7 ').message.content)).toEqual({ name: 'naucz-przyjmij', args: ['3', '5', '7'] });
+    expect(typedCommand(typed('naucz-przyjmij', ' 3  5 7 ').message.content)).toEqual({ name: 'naucz-przyjmij', args: ['3', '5', '7'], raw: '3  5 7' });
     expect(typedCommand('<command-name>/inna:naucz-przyjmij</command-name>')).toBeNull();
     expect(typedCommand('/cognifly:naucz-przyjmij 3')).toBeNull();
   });
@@ -145,6 +145,43 @@ describe('rozpoznanie poleceń', () => {
     expect(changeOf("git commit -F - <<'EOF'\nx\nEOF")).toBeNull();
     expect(changeOf("cat > opis.md <<'EOF'\nnode cognifly.mjs nauka przyjmij 7\nEOF")).toBeNull();
     expect(changeOf('echo "nauka przyjmij 7"')).toBe('przyjmij');
+    expect(changeOf(`${CLI} nauka zasada-firmy 'Tekst'`)).toBe('zasada-firmy');
+    expect(changeOf(`${CLI} nauka sprzataj`)).toBeNull();
+  });
+});
+
+describe('bramka nauki: zasada firmy i skill firmy (etap 2)', () => {
+  const TEKST = 'Kwoty w pismach podawaj netto i brutto (zawsze).';
+
+  it('przepuszcza zapis zasady tylko po wpisanej komendzie z tym samym tekstem w cudzysłowach', () => {
+    const t = [said('cześć'), typed('naucz-zasada-firmy', `'${TEKST}' --zastepuje 3`), expansion()];
+    expect(decide(t, `${CLI} nauka zasada-firmy '${TEKST}' --zastepuje 3`)).toBeNull();
+    expect(decide([typed('naucz-zasada-firmy', `'${TEKST}'`)], `${CLI} nauka zasada-firmy '${TEKST}'`)).toBeNull();
+  });
+
+  it('blokuje inny tekst, inną zastępowaną regułę, tekst bez cudzysłowów i kilka linii', () => {
+    const t = [typed('naucz-zasada-firmy', `'${TEKST}'`)];
+    expect(decide(t, `${CLI} nauka zasada-firmy 'Inny tekst.'`)).toMatch(/zasadę firmy zapisuje wyłącznie admin/);
+    expect(decide(t, `${CLI} nauka zasada-firmy '${TEKST}' --zastepuje 3`)).not.toBeNull();
+    // typed without quotes: the words differ from the one quoted argument
+    expect(decide([typed('naucz-zasada-firmy', TEKST)], `${CLI} nauka zasada-firmy '${TEKST}'`)).not.toBeNull();
+    expect(decide([typed('naucz-zasada-firmy', "'a\nb'")], `${CLI} nauka zasada-firmy 'a\nb'`)).not.toBeNull();
+    // the model writes the rule itself (no typed command, or a plain message)
+    expect(decide([said(`dopisz zasadę: ${TEKST}`)], `${CLI} nauka zasada-firmy '${TEKST}'`)).not.toBeNull();
+    // another command's marker does not allow it
+    expect(decide([typed('naucz-przyjmij', `'${TEKST}'`)], `${CLI} nauka zasada-firmy '${TEKST}'`)).not.toBeNull();
+  });
+
+  it('jedna wpisana komenda, jedna zmiana; złożone polecenie blokuje', () => {
+    const t = [typed('naucz-zasada-firmy', `'${TEKST}'`), ...ran(`${CLI} nauka zasada-firmy '${TEKST}'`, '{"stan":"OK"}')];
+    expect(decide(t, `${CLI} nauka zasada-firmy '${TEKST}'`)).toMatch(/została już wykonana/);
+    expect(decide([typed('naucz-zasada-firmy', `'${TEKST}'`)], `${CLI} nauka zasada-firmy '${TEKST}' && echo x`)).not.toBeNull();
+  });
+
+  it('cofnij skill --firma: argumenty co do słowa, ze znacznikiem', () => {
+    const t = [typed('naucz-cofnij', 'skill faktury --firma')];
+    expect(decide(t, `${CLI} nauka cofnij skill faktury --firma`)).toBeNull();
+    expect(decide(t, `${CLI} nauka cofnij skill faktury`)).not.toBeNull();
   });
 });
 

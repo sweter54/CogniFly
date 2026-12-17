@@ -68,12 +68,16 @@ function konfiguruj(kat, opcje) {
 
 const FLAGI = ['autozapis']; // opcje bez wartości
 
+/** Options of the learning command without a value: `--firma` marks a company skill there (its company is the folder's). */
+const FLAGI_NAUKI = [...FLAGI, 'firma'];
+
 export function parsuj(argv) {
   const poz = [], opcje = {};
+  const flagi = argv[0] === 'nauka' ? FLAGI_NAUKI : FLAGI;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i].startsWith('--')) {
       const n = argv[i].slice(2);
-      if (FLAGI.includes(n)) opcje[n] = true; else { opcje[n] = argv[i + 1]; i++; }
+      if (flagi.includes(n)) opcje[n] = true; else { opcje[n] = argv[i + 1]; i++; }
     } else poz.push(argv[i]);
   }
   return { poz, opcje };

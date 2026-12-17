@@ -24,7 +24,7 @@ import { errorCode, LoginRequiredError, planLimitText, RefusalError } from './er
 export const LEVEL_LABEL: Record<WorkRuleProposal['level'], string> = { osoba: 'Moja reguła', skill: 'Mój skill', firma: 'Zasada firmy' };
 
 /** Polish names of where a proposal came from. */
-export const SOURCE_LABEL: Record<WorkRuleProposal['source'], string> = { auto_memory: 'Z notatek Claude', wypowiedz: 'Z Twojej wypowiedzi' };
+export const SOURCE_LABEL: Record<WorkRuleProposal['source'], string> = { auto_memory: 'Z notatek Claude', wypowiedz: 'Z Twojej wypowiedzi', admin: 'Wpisana przez admina' };
 
 /** One proposal waiting for the person. Every text is data, never HTML. */
 export interface ProposalRow {
@@ -43,6 +43,14 @@ export interface ProposalRow {
   skill?: string;
   /** Whether `skill` names a skill or an agent. */
   skillKind?: 'skill' | 'agent';
+  /**
+   * A change of a company skill (level `skill`, `itemScope: 'firma'`): the
+   * admin accepts it in Claude only (the app does not edit the source), the
+   * author sees it goes to the admin.
+   */
+  firmSkill?: boolean;
+  /** The proposal is the person's own (its note lies in their memory); false when either side is unknown. */
+  mine: boolean;
   /** Day and month of the proposal, `''` when unreadable. */
   date: string;
   /** What the person types in Claude to accept it. */
@@ -111,7 +119,7 @@ export interface LearningView {
  * `LoginRequiredError` of an ended session, which the window shows as
  * an error; the next poll logs out).
  */
-export async function readLearning(cdc: () => Promise<CdcClient>, admin = false): Promise<LearningView> {
+export async function readLearning(cdc: () => Promise<CdcClient>, admin = false, me: string | null = null): Promise<LearningView> {
   let client: CdcClient;
   try {
     client = await cdc();
@@ -137,6 +145,7 @@ export async function readLearning(cdc: () => Promise<CdcClient>, admin = false)
     items.status === 'fulfilled' ? items.value.all : null,
     admin,
     items.status === 'fulfilled' ? items.value.latest : undefined,
+    me,
   );
 }
 
@@ -163,20 +172,22 @@ async function latestReleases(client: CdcClient, items: CdcMeItem[]): Promise<Ma
 /**
  * Shapes CDC's answers for the window.
  *
- * Call: `learningView(rules, proposals, note, items?, admin?, latest?)`.
+ * Call: `learningView(rules, proposals, note, items?, admin?, latest?, me?)`.
  * Expects: `GET /me/work-rules` and the proposals, either `null` when
- * not read; `latest`: `kind:id` → highest release of a private item.
+ * not read; `latest`: `kind:id` → highest release of a private item;
+ * `me`: the person's `sub`.
  * Output: the view; only proposals with status `nowa` are listed; an
  * item missing from `latest` has `latest: null`.
  */
 export function learningView(
   rules: MeWorkRules | null, proposals: WorkRuleProposal[] | null, note: string | null, items: CdcMeItem[] | null = null, admin = false,
-  latest: Map<string, number | null> = new Map(),
+  latest: Map<string, number | null> = new Map(), me: string | null = null,
 ): LearningView {
   const own = items === null ? null : items.filter((i) => i.scope === 'osoba');
-  const names = new Map((own ?? []).map((i) => [`${i.kind}:${i.id}`, i.handle]));
+  // names of the company's items too: a proposal may be about a company skill
+  const names = new Map((items ?? []).map((i) => [`${i.kind}:${i.id}`, i.handle]));
   return {
-    proposals: proposals === null ? null : proposals.filter((p) => p.status === 'nowa').sort((a, b) => a.id - b.id).map((p) => proposalRow(p, names)),
+    proposals: proposals === null ? null : proposals.filter((p) => p.status === 'nowa').sort((a, b) => a.id - b.id).map((p) => proposalRow(p, names, me)),
     firm: rules === null ? null : rules.firma.map(ruleRow),
     mine: rules === null ? null : rules.osoba.map(ruleRow),
     mineCount: rules === null ? '' : counter(rules.osoba.length, rules.limits.workRulesPerPerson),
@@ -191,16 +202,19 @@ export function learningView(
 /**
  * One proposal for the window.
  *
- * Call: `proposalRow(p)`.
+ * Call: `proposalRow(p, names, me)`.
+ * Expects: handles by `kind:id`; the person's `sub` (`null` when unknown).
  * Output: its row with the acceptance command.
  */
-function proposalRow(p: WorkRuleProposal, names: Map<string, string>): ProposalRow {
+function proposalRow(p: WorkRuleProposal, names: Map<string, string>, me: string | null): ProposalRow {
   return {
+    mine: me !== null && p.sub === me,
     id: p.id, text: p.text, level: p.level, source: p.source, date: shortDate(p.createdAt), command: `/cognifly:naucz-przyjmij ${p.id}`,
     ...(p.quote ? { quote: p.quote } : {}),
     ...(p.sourceNote ? { note: p.sourceNote } : {}),
     ...(p.replacesRuleId !== undefined ? { replaces: p.replacesRuleId } : {}),
     ...(p.skill ? { skill: names.get(`${p.skill.kind}:${p.skill.id}`) ?? p.skill.handle ?? p.skill.id, skillKind: p.skill.kind } : {}),
+    ...(p.level === 'skill' && p.itemScope === 'firma' ? { firmSkill: true } : {}),
   };
 }
 
@@ -262,6 +276,8 @@ export interface DecisionDeps {
   release(folder: string, handle: string, kind: 'skill' | 'agent', note: string): Promise<{ code: number; stdout: string; stderr: string }>;
   /** Removes a note of Claude's memory and its index line; rejects with a code. */
   forget(folder: string, file: string): Promise<{ file: boolean; line: boolean }>;
+  /** `sub` of the logged-in person (notes leave memory only for their own proposals), `null` when unknown. */
+  me(): string | null;
   /** `heartwood skille aktualizuj` (`''` = everything) in the company folder; rejects with a code. */
   update(name: string): Promise<{ code: number; stdout: string }>;
   /** `heartwood skille --json` in the company folder; rejects with a code. */
@@ -406,7 +422,9 @@ export async function decide(deps: DecisionDeps, decision: Decision, id: number)
     throw new RefusalError('LEARNING', failText(e));
   }
   const folder = await deps.folder();
-  const release = async (t: { handle: string; kind: 'skill' | 'agent'; note: string }): Promise<ReleaseResult> => {
+  const release = async (t: { handle: string; kind: 'skill' | 'agent'; note: string; scope: 'osoba' | 'firma' }): Promise<ReleaseResult> => {
+    // a company skill never gets here (no `push`: it is accepted in Claude); the app releases only private items
+    if (t.scope !== 'osoba') return { ok: false, linie: ['Skill firmy wydaje admin w Claude.'] };
     if (!folder) return { ok: false, linie: [FOLDER_DOWN] };
     try {
       const out = await deps.release(folder, t.handle, t.kind, t.note);
@@ -417,7 +435,7 @@ export async function decide(deps: DecisionDeps, decision: Decision, id: number)
   };
   let r: DecisionResult;
   try {
-    r = await decideProposal({ client, release, refusal: appRefusal, forget: forgetIn(deps, folder) }, decision, id, new Map(all.map((p) => [p.id, p])));
+    r = await decideProposal({ client, release, refusal: appRefusal, forget: forgetIn(deps, folder), me: deps.me() }, decision, id, new Map(all.map((p) => [p.id, p])));
   } catch (e) {
     return { ok: false, text: failText(e) };
   }
@@ -590,7 +608,8 @@ export function confirmation(a: LearningAction): Confirmation {
   switch (a.kind) {
     case 'decide': {
       const p = a.proposal;
-      const note = p.note ? [`Notatka ${p.note.file}, z której powstała, zostanie usunięta z pamięci Claude w folderze firmy.`] : [];
+      // only the author's memory holds the note (an admin deciding about someone's proposal leaves theirs alone)
+      const note = p.note && p.mine ? [`Notatka ${p.note.file}, z której powstała, zostanie usunięta z pamięci Claude w folderze firmy.`] : [];
       if (a.decision === 'odrzuc') {
         return { title: `Odrzucić propozycję ${p.id}?`, lines: [`„${p.text}”`, 'Nie stanie się regułą.', ...note], button: 'Odrzuć' };
       }

@@ -469,6 +469,19 @@ function cdcClient(opts) {
     async proposeWorkRule(input) {
       return proposalOf((await send({ method: "POST", path: `${orgPath}/work-rule-proposals`, body: input })).body);
     },
+    async writeFirmRule(input) {
+      const body = {
+        level: "firma",
+        source: "admin",
+        text: input.text,
+        ...input.replaces !== void 0 ? { replaces: input.replaces } : {},
+        ...input.sessionId ? { sessionId: input.sessionId } : {}
+      };
+      const answer = (await send({ method: "POST", path: `${orgPath}/work-rule-proposals`, body })).body;
+      if (!isObject(answer) || !isObject(answer.proposal)) return { proposal: proposalOf(answer) };
+      const rule = isObject(answer.rule) ? toWorkRule(answer.rule) : null;
+      return { proposal: proposalOf(answer.proposal), ...rule ? { rule } : {} };
+    },
     async acceptWorkRuleProposal(id, releaseN) {
       const { body } = await send({ method: "POST", path: `${wrpPath(id)}/accept`, body: releaseN === void 0 ? {} : { releaseN } });
       if (!isObject(body)) throw local("CDC_NIEZGODNE");
@@ -603,7 +616,7 @@ function toProposal(v) {
   const { level, source, status, text, createdAt, quote, sourceNote } = v;
   if (id === void 0 || typeof text !== "string" || typeof createdAt !== "string") return null;
   if (level !== "osoba" && level !== "skill" && level !== "firma") return null;
-  if (source !== "auto_memory" && source !== "wypowiedz") return null;
+  if (source !== "auto_memory" && source !== "wypowiedz" && source !== "admin") return null;
   if (status !== "nowa" && status !== "przyjeta" && status !== "odrzucona") return null;
   const skill = toRuleSkill(v.skill);
   const replacesRuleId = count(v.replacesRuleId);
@@ -621,7 +634,9 @@ function toProposal(v) {
     ...replacesRuleId !== void 0 ? { replacesRuleId } : {},
     ...typeof quote === "string" && quote !== "" ? { quote } : {},
     ...note ? { sourceNote: note } : {},
-    ...releaseN !== void 0 ? { releaseN } : {}
+    ...releaseN !== void 0 ? { releaseN } : {},
+    ...v.itemScope === "osoba" || v.itemScope === "firma" ? { itemScope: v.itemScope } : {},
+    ...typeof v.decidedBy === "string" && v.decidedBy !== "" ? { decidedBy: v.decidedBy } : {}
   };
 }
 function toMeItem(v) {
@@ -1151,6 +1166,8 @@ function wczytajKonfiguracje(env = process.env) {
     cdcHost: (zEnv.cdcHost || wtyczki.cdcHost || pole(u.cdcHost)).toLowerCase()
   };
 }
+var FLAGI = ["autozapis"];
+var FLAGI_NAUKI = [...FLAGI, "firma"];
 async function wywolaj(url, metoda, sesja, body, signal) {
   const naglowki = { Authorization: `Bearer ${sesja.accessToken}` };
   if (body !== void 0) naglowki["Content-Type"] = "application/json";

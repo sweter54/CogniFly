@@ -138,6 +138,12 @@ export interface CdcClient {
   deleteItem(kind: 'skill' | 'agent', id: string): Promise<void>;
   /** Creates a learning proposal; CDC masks `text`, `quote` and `sourceNote.text` and answers the masked one. */
   proposeWorkRule(body: NewWorkRuleProposal): Promise<WorkRuleProposal>;
+  /**
+   * Writes a company rule as the admin (`POST /work-rule-proposals` with
+   * `source: 'admin'`): CDC creates the proposal already accepted and the
+   * rule (or its new version) in one transaction and answers the masked text.
+   */
+  writeFirmRule(body: { text: string; replaces?: number; sessionId?: string }): Promise<{ proposal: WorkRuleProposal; rule?: WorkRule }>;
   /** Accepts a proposal; `releaseN` only for level `skill`. */
   acceptWorkRuleProposal(id: number, releaseN?: number): Promise<{ proposal: WorkRuleProposal; rule?: WorkRule }>;
   /** Rejects a proposal. */
@@ -306,12 +312,20 @@ export interface WorkRuleProposal {
   skill?: WorkRuleSkill;
   replacesRuleId?: number;
   text: string;
-  /** `auto_memory`: from Claude's notes (`sourceNote`); `wypowiedz`: from what the person said (`quote`). */
-  source: 'auto_memory' | 'wypowiedz';
+  /**
+   * `auto_memory`: from Claude's notes (`sourceNote`); `wypowiedz`: from
+   * what the person said (`quote`); `admin`: a company rule the admin wrote
+   * with `/cognifly:naucz-zasada-firmy` (accepted at once).
+   */
+  source: 'auto_memory' | 'wypowiedz' | 'admin';
   quote?: string;
   sourceNote?: { file: string; text: string };
   status: WorkRuleProposalStatus;
   releaseN?: number;
+  /** Scope of the proposal's skill or agent when it was made: `firma` for a company skill (the admin accepts it). */
+  itemScope?: 'osoba' | 'firma';
+  /** `sub` of who accepted or rejected it. */
+  decidedBy?: string;
   createdAt: string;
 }
 
@@ -691,6 +705,18 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
     async proposeWorkRule(input) {
       return proposalOf((await send({ method: 'POST', path: `${orgPath}/work-rule-proposals`, body: input })).body);
     },
+    async writeFirmRule(input) {
+      const body: NewWorkRuleProposal = {
+        level: 'firma', source: 'admin', text: input.text,
+        ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      };
+      const answer = (await send({ method: 'POST', path: `${orgPath}/work-rule-proposals`, body })).body;
+      // the accepted proposal alone, or with its rule like an accept
+      if (!isObject(answer) || !isObject(answer.proposal)) return { proposal: proposalOf(answer) };
+      const rule = isObject(answer.rule) ? toWorkRule(answer.rule) : null;
+      return { proposal: proposalOf(answer.proposal), ...(rule ? { rule } : {}) };
+    },
     async acceptWorkRuleProposal(id, releaseN) {
       const { body } = await send({ method: 'POST', path: `${wrpPath(id)}/accept`, body: releaseN === undefined ? {} : { releaseN } });
       if (!isObject(body)) throw local('CDC_NIEZGODNE');
@@ -874,7 +900,7 @@ function toProposal(v: Record<string, unknown>): WorkRuleProposal | null {
   const { level, source, status, text, createdAt, quote, sourceNote } = v;
   if (id === undefined || typeof text !== 'string' || typeof createdAt !== 'string') return null;
   if (level !== 'osoba' && level !== 'skill' && level !== 'firma') return null;
-  if (source !== 'auto_memory' && source !== 'wypowiedz') return null;
+  if (source !== 'auto_memory' && source !== 'wypowiedz' && source !== 'admin') return null;
   if (status !== 'nowa' && status !== 'przyjeta' && status !== 'odrzucona') return null;
   const skill = toRuleSkill(v.skill);
   const replacesRuleId = count(v.replacesRuleId);
@@ -889,6 +915,8 @@ function toProposal(v: Record<string, unknown>): WorkRuleProposal | null {
     ...(typeof quote === 'string' && quote !== '' ? { quote } : {}),
     ...(note ? { sourceNote: note } : {}),
     ...(releaseN !== undefined ? { releaseN } : {}),
+    ...(v.itemScope === 'osoba' || v.itemScope === 'firma' ? { itemScope: v.itemScope } : {}),
+    ...(typeof v.decidedBy === 'string' && v.decidedBy !== '' ? { decidedBy: v.decidedBy } : {}),
   };
 }
 

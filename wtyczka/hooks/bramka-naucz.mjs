@@ -12,7 +12,11 @@
 //   `/cognifly:naucz` or `/cognifly:naucz-podsumuj` (a link that opens a
 //   new session with the command gets nothing);
 // - `zaproponuj --zrodlo auto_memory`: the human typed
-//   `/cognifly:naucz-podsumuj` earlier in this session.
+//   `/cognifly:naucz-podsumuj` earlier in this session;
+// - `zasada-firmy` (a company rule written by the admin): like the other
+//   changes, the latest human message is `/cognifly:naucz-zasada-firmy`
+//   with the same arguments, read as shell words (the text is one line in
+//   '…'), and one typed command allows one call.
 // `cognifly konfiguruj` (where the token goes) runs only for addresses the
 // person typed in their latest plain message.
 // A note of Claude's memory in the company folder (`.claude/memory`) leaves
@@ -27,13 +31,21 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Change subcommands → the typed command each needs. */
-const COMMAND_OF = { przyjmij: 'naucz-przyjmij', odrzuc: 'naucz-odrzuc', usun: 'naucz-usun', cofnij: 'naucz-cofnij' };
+const COMMAND_OF = {
+  przyjmij: 'naucz-przyjmij', odrzuc: 'naucz-odrzuc', usun: 'naucz-usun', cofnij: 'naucz-cofnij', 'zasada-firmy': 'naucz-zasada-firmy',
+};
+
+/**
+ * Typed commands whose arguments are compared as shell words (the rule's
+ * text is one argument in '…'), not split on white space.
+ */
+const QUOTED_ARGS = ['naucz-zasada-firmy'];
 
 /** Typed commands after which a `nauka lista` shows numbers the person saw. */
 const LIST_COMMANDS = ['naucz', 'naucz-podsumuj'];
 
 /** Any learning change, wherever it appears in a shell command (fail closed). */
-const CHANGE = /\bnauka["']?\s+["']?(przyjmij|odrzuc|usun|cofnij|zaproponuj)\b/;
+const CHANGE = /\bnauka["']?\s+["']?(przyjmij|odrzuc|usun|cofnij|zaproponuj|zasada-firmy)\b/;
 
 /** A call of the CLI's `konfiguruj` (it stores where the person's token goes), wherever it appears in a shell command (fail closed). */
 const KONFIGURUJ = /cognifly(?:\.mjs)?["']?\s+["']?konfiguruj\b/;
@@ -250,15 +262,30 @@ function humanText(entry) {
  * The plugin command a human message is, with its arguments.
  *
  * Call: `typedCommand(text)`.
- * Output: `{name, args}` (`name` without `cognifly:`, `args` split on
- * white space) for a `<command-name>/cognifly:…</command-name>` marker,
- * else null.
+ * Output: `{name, args, raw}` (`name` without `cognifly:`, `args` split
+ * on white space, `raw` the arguments as typed) for a
+ * `<command-name>/cognifly:…</command-name>` marker, else null.
  */
 export function typedCommand(text) {
   const m = /<command-name>\/cognifly:([a-z-]+)<\/command-name>/.exec(String(text ?? ''));
   if (!m) return null;
   const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? '';
-  return { name: m[1], args: args.trim().split(/\s+/).filter(Boolean) };
+  return { name: m[1], args: args.trim().split(/\s+/).filter(Boolean), raw: args.trim() };
+}
+
+/**
+ * Whether the typed command's arguments are exactly the call's.
+ *
+ * Call: `sameArgs(cmd, call)`.
+ * Output: for `naucz-zasada-firmy` the typed arguments read as shell
+ * words (one line; the rule's text in '…') must equal the call's words;
+ * for the others the words split on white space.
+ */
+function sameArgs(cmd, call) {
+  if (!QUOTED_ARGS.includes(cmd.name)) return cmd.args.join(' ') === call.args.join(' ');
+  if (/[\r\n]/.test(cmd.raw)) return false;
+  const typed = words(cmd.raw);
+  return typed !== null && typed.length === call.args.length && typed.every((w, i) => w === call.args[i]);
 }
 
 /**
@@ -328,13 +355,15 @@ export function verdict(entries, call, change, toolUseId) {
     return 'CogniFly: propozycje z pamięci wysyła się tylko po wpisanej przez człowieka komendzie /cognifly:naucz-podsumuj. Zaproponuj ją osobie.';
   }
   const need = COMMAND_OF[change];
-  const ask = `CogniFly: tę zmianę robi wyłącznie człowiek komendą /cognifly:${need} ${call.args.join(' ')}. Poproś osobę o jej wpisanie.`;
+  const ask = QUOTED_ARGS.includes(need)
+    ? `CogniFly: zasadę firmy zapisuje wyłącznie admin komendą /cognifly:${need} '<tekst w jednej linii>' [--zastepuje <numer>], z tekstem w pojedynczych cudzysłowach i dokładnie tymi argumentami co wywołanie. Poproś osobę o jej wpisanie.`
+    : `CogniFly: tę zmianę robi wyłącznie człowiek komendą /cognifly:${need} ${call.args.join(' ')}. Poproś osobę o jej wpisanie.`;
   let last = -1;
   for (let i = entries.length - 1; i >= 0; i--) {
     if (humanText(entries[i]) !== null) { last = i; break; }
   }
   const cmd = last >= 0 ? typedCommand(humanText(entries[last])) : null;
-  if (!cmd || cmd.name !== need || cmd.args.join(' ') !== call.args.join(' ')) return ask;
+  if (!cmd || cmd.name !== need || !sameArgs(cmd, call)) return ask;
   const after = entries.slice(last + 1).map(partsOf);
   const blocked = new Set(after.flatMap((x) => x.results).filter((r) => /PreToolUse/.test(r.text) && /CogniFly:/.test(r.text)).map((r) => r.id));
   const used = after.some((x) => x.uses.some((u) => u.id !== toolUseId && !blocked.has(u.id) && plainCall(u.command) && changeOf(u.command)));

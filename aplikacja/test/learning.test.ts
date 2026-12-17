@@ -12,11 +12,11 @@ const RULES: MeWorkRules = {
 };
 
 const MEMORY: WorkRuleProposal = {
-  id: 9, level: 'osoba', text: 'Faktury z <NIP> sprawdzaj na białej liście.', source: 'auto_memory', status: 'nowa',
+  id: 9, sub: 'sub-ja', level: 'osoba', text: 'Faktury z <NIP> sprawdzaj na białej liście.', source: 'auto_memory', status: 'nowa',
   sourceNote: { file: 'feedback_faktury.md', text: 'Malwina: najpierw biała lista' }, createdAt: '2026-12-17T09:00:00Z',
 };
 const SAID: WorkRuleProposal = {
-  id: 8, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: 'Najpierw biała lista.', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', status: 'nowa',
+  id: 8, sub: 'sub-ja', level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: 'Najpierw biała lista.', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', status: 'nowa',
   replacesRuleId: 7, createdAt: '2026-12-16T09:00:00Z',
 };
 
@@ -31,8 +31,8 @@ describe('learningView', () => {
   it('lists only new proposals by number, with the command and where each came from', () => {
     const v = learningView(RULES, [MEMORY, { ...MEMORY, id: 10, status: 'przyjeta' }, SAID], null);
     expect(v.proposals).toEqual([
-      { id: 8, text: SAID.text, level: 'skill', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', replaces: 7, skill: 'skl_1', skillKind: 'skill', date: expect.any(String), command: '/cognifly:naucz-przyjmij 8' },
-      { id: 9, text: MEMORY.text, level: 'osoba', source: 'auto_memory', note: MEMORY.sourceNote, date: expect.any(String), command: '/cognifly:naucz-przyjmij 9' },
+      { mine: false, id: 8, text: SAID.text, level: 'skill', source: 'wypowiedz', quote: 'najpierw sprawdzaj NIP', replaces: 7, skill: 'skl_1', skillKind: 'skill', date: expect.any(String), command: '/cognifly:naucz-przyjmij 8' },
+      { mine: false, id: 9, text: MEMORY.text, level: 'osoba', source: 'auto_memory', note: MEMORY.sourceNote, date: expect.any(String), command: '/cognifly:naucz-przyjmij 9' },
     ]);
   });
 
@@ -116,6 +116,7 @@ describe('decisions (buttons)', () => {
       folder: async () => folder,
       release: async (...a) => { calls.release.push(a); return { code: 0, stdout: '{"n":4,"id":"skl_1","unchanged":false}', stderr: '' }; },
       forget: async (...a) => { calls.forget.push(a); return { file: true, line: true }; },
+      me: () => 'sub-ja',
       update: async (name) => { calls.update.push(name); return { code: 0, stdout: '' }; },
       list: async () => ({ code: 0, stdout: '' }),
       readSource: async () => ({ source: {}, installed: {} }),
@@ -232,7 +233,7 @@ describe('decisions (buttons)', () => {
   });
 
   it('the confirmation says what happens to which item', () => {
-    const v = learningView(RULES, [MEMORY], null);
+    const v = learningView(RULES, [MEMORY], null, null, false, new Map(), 'sub-ja');
     const accept = confirmation({ kind: 'decide', decision: 'przyjmij', proposal: v.proposals![0]! });
     expect(accept.title).toBe('Przyjąć propozycję 9?');
     expect(accept.lines[0]).toBe(`„${MEMORY.text}”`);
@@ -346,6 +347,7 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
       folder: async () => opts.folder ?? '/Users/m/Heartwood/pilot',
       release: async () => ({ code: 0, stdout: '', stderr: '' }),
       forget: async () => ({ file: false, line: false }),
+      me: () => 'sub-ja',
       update: async (name) => {
         calls.update.push(name);
         if (opts.download === undefined) return { code: 1, stdout: '' };
@@ -437,5 +439,60 @@ describe('undo of a private skill brings its source back (the pilot case)', () =
       'CDC przypnie wydanie sprzed obecnego (3), a aplikacja pobierze je na dysk.',
       'Źródło w Heartwood (Prywatne/agenci/asystent.md) wróci do tego wydania, jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.',
     ]);
+  });
+});
+
+describe('etap 2: company skill and notes of others', () => {
+  const FIRM_SKILL: WorkRuleProposal = {
+    id: 40, sub: 'sub-malwina', level: 'skill', skill: { kind: 'skill', id: 'skl_f' }, itemScope: 'firma', text: 'Sprawdź NIP przed wysłaniem.',
+    source: 'auto_memory', status: 'nowa', sourceNote: { file: 'faktury.md', text: 'n' }, createdAt: '2026-12-17T09:00:00Z',
+  };
+  const ITEMS = [{ kind: 'skill' as const, id: 'skl_f', handle: 'faktury', scope: 'firma' as const, source: 'heartwood' as const, n: 4 }];
+
+  it('a company skill proposal is marked, named by its handle and not mine for the admin', () => {
+    const v = learningView(RULES, [FIRM_SKILL, { ...MEMORY, sub: 'sub-ja' }], null, ITEMS, true, new Map(), 'sub-ja');
+    expect(v.proposals![0]).toMatchObject({ id: 9, mine: true });
+    expect(v.proposals![1]).toMatchObject({ id: 40, firmSkill: true, skill: 'faktury', mine: false });
+    // the company item is not listed among the person's private items
+    expect(v.items).toEqual([]);
+    // rejecting someone else's proposal does not promise to remove a note
+    expect(confirmation({ kind: 'decide', decision: 'odrzuc', proposal: v.proposals![1]! }).lines.join(' ')).not.toContain('faktury.md');
+  });
+
+  it('the app does not accept a company skill: it is accepted in Claude, nothing is released', async () => {
+    const released: unknown[] = [];
+    const deps: DecisionDeps = {
+      cdc: async () => ({ workRuleProposals: async () => [FIRM_SKILL], meItems: async () => ITEMS }) as unknown as CdcClient,
+      folder: async () => '/Users/m/Heartwood/pilot',
+      release: async (...a) => { released.push(a); return { code: 0, stdout: '', stderr: '' }; },
+      forget: async () => { throw new Error('nie wolno'); },
+      me: () => 'sub-ja',
+      update: async () => ({ code: 0, stdout: '' }),
+      list: async () => ({ code: 0, stdout: '' }),
+      readSource: async () => ({ source: {}, installed: {} }),
+      writeSource: async () => ({}),
+    };
+    const r = await decide(deps, 'przyjmij', 40);
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/^Skill firmy przyjmuje admin w Claude/);
+    expect(released).toEqual([]);
+  });
+
+  it('an admin rejecting someone else\'s proposal leaves the note file of the same name alone', async () => {
+    const forgot: unknown[] = [];
+    const theirs = { ...MEMORY, sub: 'sub-malwina', level: 'firma' as const };
+    const deps: DecisionDeps = {
+      cdc: async () => ({ workRuleProposals: async () => [theirs], rejectWorkRuleProposal: async () => ({ ...theirs, status: 'odrzucona' }) }) as unknown as CdcClient,
+      folder: async () => '/Users/m/Heartwood/pilot',
+      release: async () => ({ code: 0, stdout: '', stderr: '' }),
+      forget: async (...a) => { forgot.push(a); return { file: true, line: true }; },
+      me: () => 'sub-ja',
+      update: async () => ({ code: 0, stdout: '' }),
+      list: async () => ({ code: 0, stdout: '' }),
+      readSource: async () => ({ source: {}, installed: {} }),
+      writeSource: async () => ({}),
+    };
+    expect(await decide(deps, 'odrzuc', 9)).toEqual({ ok: true, text: 'Propozycja 9 odrzucona.' });
+    expect(forgot).toEqual([]);
   });
 });

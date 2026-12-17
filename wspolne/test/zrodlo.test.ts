@@ -113,3 +113,40 @@ describe('pinWithSource', () => {
     expect(state.writes).toBe(0);
   });
 });
+
+describe('company skill (etap 2)', () => {
+  it('places, the installed release and the source in claude/<name>/', () => {
+    expect(places('skill', 'faktury', 'firma')).toEqual({ name: 'faktury', installed: '.claude/skills/faktury', source: 'claude/faktury' });
+    expect(() => places('agent', 'x', 'firma')).toThrow('FIRM_AGENT');
+    const out = JSON.stringify({ firms: [{ items: [
+      { kind: 'skill', name: 'faktury', source: 'firma', installed: 5 },
+      { kind: 'skill', name: 'faktury', source: 'prywatny', installed: 2 },
+    ] }] });
+    expect(installedRelease(out, 'skill', 'faktury', 'firma')).toBe(5);
+    expect(installedRelease(out, 'skill', 'faktury')).toBe(2);
+  });
+
+  it('restores the company source; a write refused with a reason (a lock) says it as it is', async () => {
+    const R5 = '---\nname: faktury\n---\nB\n';
+    const R4 = '---\nname: faktury\n---\nA\n';
+    const numbers = [5, 4];
+    let source = tree({ 'SKILL.md': R5 });
+    let installed = tree({ 'SKILL.md': R5 });
+    const ports: SourcePorts = {
+      installed: async () => numbers.shift() ?? null,
+      read: async () => ({ source: new Map(source), installed: new Map(installed) }),
+      update: async () => { installed = tree({ 'SKILL.md': R4 }); },
+      write: async (target) => { source = new Map(target); },
+    };
+    const firm = { kind: 'skill' as const, handle: 'faktury', scope: 'firma' as const, retry: (n: number) => `Powtórz z ${n}.` };
+    const r = await pinWithSource(ports, firm, async () => ({ stan: 'OK', n: 4 }));
+    expect(r.zrodlo).toEqual({ stan: 'PRZYWROCONE', sciezka: 'claude/faktury' });
+    expect(text(source, 'SKILL.md')).toBe(R4);
+
+    numbers.push(5, 4);
+    source = tree({ 'SKILL.md': R5 });
+    installed = tree({ 'SKILL.md': R5 });
+    ports.write = async () => { throw Object.assign(new Error('ZRODLO_FIRMY'), { komunikat: 'Blokadę trzyma Malwina.' }); };
+    expect((await pinWithSource(ports, firm, async () => ({ stan: 'OK', n: 4 }))).zrodlo).toEqual({ stan: 'NIE_PRZYWROCONO', sciezka: 'claude/faktury', komunikat: 'Blokadę trzyma Malwina.' });
+  });
+});

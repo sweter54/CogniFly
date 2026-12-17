@@ -80,17 +80,65 @@ export async function companyFolder(cwd, env, timeoutMs) {
 }
 
 /**
- * Releases a private skill or agent from the company's Heartwood files.
+ * Releases a private skill or agent, or a company skill (`scope:
+ * 'firma'`, `--firma`: the admin; source in `claude/<handle>/`), from the
+ * company's Heartwood files.
  *
- * Call: `await release(files, { handle, kind, note }, env)`.
+ * Call: `await release(files, { handle, kind, note, scope }, env)`.
  * Expects: the company folder (`folder.files`), a handle without
  * `moj-`, `skill` or `agent` and the release note.
  * Output: `{ok: true, n, id, unchanged}` from the JSON line, or
  * `{ok: false, linie}` with the client's own Polish lines (checks,
  * unsent changes, refusal: exit 1; nothing was released).
  */
-export async function release(files, { handle, kind, note }, env) {
-  const args = ['skille', 'wydaj', handle, ...(kind === 'agent' ? ['--agent'] : []), '--notatka', note, '--json'];
+export async function release(files, { handle, kind, note, scope }, env) {
+  const args = ['skille', 'wydaj', handle, ...(kind === 'agent' ? ['--agent'] : []), ...(scope === 'firma' ? ['--firma'] : []), '--notatka', note, '--json'];
   const r = await run(args, { cwd: files, env, timeoutMs: 60_000 });
   return parseRelease(r.code, r.out, r.err);
+}
+
+/**
+ * The client's own lines of a failed call (at most 20).
+ *
+ * Call: `linesOf(r, 'heartwood wyslij nie odpowiedział.')`.
+ */
+function linesOf(r, fallback) {
+  const linie = (r.err || r.out).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 20);
+  return linie.length ? linie : [fallback];
+}
+
+/**
+ * Takes the person's own locks on files of the company folder
+ * (`heartwood zablokuj <paths>`).
+ *
+ * Call: `await lock(files, ['/firma/claude/faktury/SKILL.md'], env)`.
+ * Output: `{ok, linie}`; on a refusal (e.g. someone else holds a lock) the
+ * client's own lines, which name who holds it.
+ */
+export async function lock(files, paths, env) {
+  const r = await run(['zablokuj', ...paths], { cwd: files, env, timeoutMs: 60_000 });
+  return r.code === 0 ? { ok: true, linie: [] } : { ok: false, linie: linesOf(r, 'heartwood zablokuj nie odpowiedział.') };
+}
+
+/**
+ * Sends unsent changes of files and releases their locks
+ * (`heartwood wyslij <paths> --release`).
+ *
+ * Call: `await push(files, paths, env)`.
+ * Output: `{ok, linie}` as `lock`.
+ */
+export async function push(files, paths, env) {
+  const r = await run(['wyslij', ...paths, '--release'], { cwd: files, env, timeoutMs: 120_000 });
+  return r.code === 0 ? { ok: true, linie: [] } : { ok: false, linie: linesOf(r, 'heartwood wyslij nie odpowiedział.') };
+}
+
+/**
+ * Sends the source of a company skill Claude edited under the lock
+ * (`claude/<handle>/SKILL.md`, design g2 correction 3) and releases the lock.
+ *
+ * Call: `await pushFirmSkill(files, 'faktury', env)`.
+ * Output: `{ok, linie}` as `push`.
+ */
+export function pushFirmSkill(files, handle, env) {
+  return push(files, [join(files, 'claude', handle, 'SKILL.md')], env);
 }
