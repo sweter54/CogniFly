@@ -50,7 +50,11 @@ describe('taskMeta', () => {
 describe('taskMark', () => {
   const base = { id: 'zad_0123456789ab', createdAt: '2026-12-11T10:00:00' } as Task;
   it('shows_the_end_of_the_id_and_the_creation_day', () => {
-    expect(taskMark(base)).toBe('#89ab · 11.12');
+    expect(taskMark(base, undefined, new Date('2026-12-17T10:00:00'))).toBe('#89ab · 11.12');
+  });
+  it('puts_the_person_first_and_adds_the_year_of_an_older_task', () => {
+    expect(taskMark(base, 'Ty', new Date('2026-12-17T10:00:00'))).toBe('Ty · #89ab · 11.12');
+    expect(taskMark(base, 'Ania', new Date('2027-01-02T10:00:00'))).toBe('Ania · #89ab · 11.12.2026');
   });
   it('keeps_only_the_id_when_the_date_is_unreadable', () => {
     expect(taskMark({ ...base, createdAt: 'x' })).toBe('#89ab');

@@ -78,6 +78,8 @@ export interface HwConflict {
 export interface HwUntracked { space: string; path: string; folder: boolean; reason: string; reasonText: string }
 /** One skipped path with a Polish reason and hint. */
 export interface HwSkipped { space: string; path: string; reason: string; reasonText: string; suggestion?: string; hint?: string }
+/** One change waiting to be sent (`unsent` of the daemon's status). */
+export interface HwUnsent { space: string; path: string; op: string }
 /** One current problem (`space` empty = general). */
 export interface HwIssue { space: string; message: string }
 
@@ -91,6 +93,8 @@ export interface HwStatus {
   skipped: HwSkipped[];
   untracked: HwUntracked[];
   issues: HwIssue[];
+  /** Changes waiting to be sent, including edits the daemon holds back while a file is open. */
+  unsent: HwUnsent[];
   /** Why the daemon paused its sync (an access reason code), or `null` while it runs. */
   paused: string | null;
 }
@@ -181,6 +185,8 @@ export interface FilesView {
   counts: FileCounts;
   /** Why a running daemon gave no status (a code, e.g. `TIMEOUT`, `BAD_STATUS`); absent when it did. */
   statusError?: string;
+  /** Minute (ISO, `YYYY-MM-DDTHH:MM`) of the last answer of the daemon; absent before the first one. */
+  checkedAt?: string;
 }
 
 /** Info used before the Rust side answered (no folder known yet). */
@@ -230,9 +236,10 @@ export function parseStatus(v: unknown): HwStatus | null {
   const skipped = optionalRows(o.skipped, (x) => texts(x, ['space', 'path', 'reason', 'reasonText'], ['suggestion', 'hint']) as HwSkipped | null);
   const untracked = o.untracked === undefined ? [] : Array.isArray(o.untracked) ? rows(o.untracked, parseUntracked) : null;
   const issues = optionalRows(o.issues, (x) => texts(x, ['space', 'message']) as HwIssue | null);
-  if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues) return null;
+  const unsent = optionalRows(o.unsent, (x) => texts(x, ['space', 'path', 'op']) as HwUnsent | null);
+  if (!spaces || !pending || !conflicts || !skipped || !untracked || !issues || !unsent) return null;
   const paused = typeof o.paused === 'string' && CODE.test(o.paused) ? o.paused : null;
-  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, paused };
+  return { running: o.running, connected: o.connected, spaces, pending, conflicts, skipped, untracked, issues, unsent, paused };
 }
 
 /**
@@ -515,11 +522,30 @@ function isCount(v: unknown): v is number {
  *
  * Call: `fileCounts(status)`.
  * Expects: the last status or `null`.
- * Output: number of conflicts and the sum of `spaces[].unsent`.
+ * Output: number of conflicts and the changes waiting to be sent (`unsentPerSpace`).
  */
 export function fileCounts(s: HwStatus | null): FileCounts {
   if (!s) return { conflicts: 0, unsent: 0 };
-  return { conflicts: s.conflicts.length, unsent: s.spaces.reduce((n, sp) => n + sp.unsent, 0) };
+  let unsent = 0;
+  for (const n of unsentPerSpace(s).values()) unsent += n;
+  return { conflicts: s.conflicts.length, unsent };
+}
+
+/**
+ * Changes waiting to be sent, per space.
+ *
+ * Call: `unsentPerSpace(status)`.
+ * Expects: the last status.
+ * Output: for every space the larger of its own counter and the number
+ * of its files in the daemon's `unsent` list (an edit held back while the
+ * file is open is only in the list), plus spaces known only from the list.
+ */
+export function unsentPerSpace(s: HwStatus): Map<string, number> {
+  const out = new Map<string, number>(s.spaces.map((sp) => [sp.space, sp.unsent]));
+  const listed = new Map<string, number>();
+  for (const u of s.unsent) listed.set(u.space, (listed.get(u.space) ?? 0) + 1);
+  for (const [space, n] of listed) out.set(space, Math.max(out.get(space) ?? 0, n));
+  return out;
 }
 
 /**
@@ -527,11 +553,15 @@ export function fileCounts(s: HwStatus | null): FileCounts {
  *
  * Call: `filesView(info, status, statusError?)`.
  * Expects: supervisor info, the last status (or `null`) and, for a
- * missing status, the code of why it is missing.
- * Output: all of it plus the counts.
+ * missing status, the code of why it is missing; the time of the answer
+ * (only a status that was read counts).
+ * Output: all of it plus the counts and the minute of the check.
  */
-export function filesView(info: HwInfo, status: HwStatus | null, statusError?: string): FilesView {
-  return { info, status, counts: fileCounts(status), ...(status === null && statusError ? { statusError } : {}) };
+export function filesView(info: HwInfo, status: HwStatus | null, statusError?: string, at?: Date): FilesView {
+  return {
+    info, status, counts: fileCounts(status), ...(status === null && statusError ? { statusError } : {}),
+    ...(status !== null && at ? { checkedAt: at.toISOString().slice(0, 16) } : {}),
+  };
 }
 
 /**

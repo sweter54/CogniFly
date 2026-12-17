@@ -84,8 +84,8 @@ describe('filesViewModel', () => {
 describe('spaceStatusText', () => {
   it.each([
     [{ synced: true, unsent: 0 }, 'Zsynchronizowane'],
-    [{ synced: true, unsent: 2 }, 'Wysyłanie: 2'],
-    [{ synced: false, unsent: 3 }, 'Wysyłanie: 3'],
+    [{ synced: true, unsent: 2 }, 'Do wysłania: 2'],
+    [{ synced: false, unsent: 3 }, 'Do wysłania: 3'],
     [{ synced: false, unsent: 0 }, 'Pobieranie zmian…'],
   ])('%j → %s', (row, text) => expect(spaceStatusText({ label: 's', folder: 'f', ...row })).toBe(text));
 });
@@ -444,6 +444,14 @@ describe('syncSummary', () => {
   });
   const sp = (over: Record<string, unknown> = {}) => ({ label: 'ws:w1', folder: 'wspolne', synced: true, unsent: 0, ...over });
 
+  it('an_edit_held_back_by_the_daemon_is_not_reported_as_synchronised', () => {
+    const files = filesView({ state: 'running', root: '/r', company: 'p' }, parseStatus({
+      ...STATUS_REPLY, spaces: [{ space: 'ws:k', folder: 'k', lastSeq: 1, serverSeq: 1, unsent: 0 }], pending: [], conflicts: [], issues: [], skipped: [], untracked: [],
+      unsent: [{ space: 'ws:k', path: 'a.xlsx', op: 'put' }],
+    }));
+    expect(syncSummary(filesViewModel(files))).toEqual({ state: 'busy', text: 'Do wysłania: 1' });
+  });
+
   it('a_reason_for_files_not_working_wins', () => {
     expect(syncSummary(model({ banner: 'Brak połączenia z serwerem plików.' }))).toEqual({ state: 'off', text: 'Brak połączenia z serwerem plików.' });
   });
@@ -453,7 +461,7 @@ describe('syncSummary', () => {
   });
 
   it('unsent_changes_are_counted_over_all_spaces', () => {
-    expect(syncSummary(model({ spaces: [sp({ unsent: 2 }), sp({ label: 'user:u', unsent: 3 })] }))).toEqual({ state: 'busy', text: 'Wysyłanie: 5' });
+    expect(syncSummary(model({ spaces: [sp({ unsent: 2 }), sp({ label: 'user:u', unsent: 3 })] }))).toEqual({ state: 'busy', text: 'Do wysłania: 5' });
   });
 
   it('a_space_that_is_behind_the_server_means_fetching', () => {

@@ -236,7 +236,7 @@ export function mountInbox(call: Call): InboxScreen {
     const session = el('span', hasThread ? '● Sesja Claude' : '', 'session');
     session.dataset.has = String(hasThread);
     const line = el('span', '', 'line');
-    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task), 'mark'));
+    line.append(badge, ...flagLabels(task, nameOf).map((l) => el('span', l, 'flag')), session, el('span', taskMark(task, task.ownerSub ? (task.ownerSub === v.sub ? 'Ty' : nameOf(task.ownerSub)) : undefined), 'mark'));
     main.append(el('span', task.title, 'title'), line);
     main.addEventListener('click', () => {
       selectedId = task.id;
@@ -269,13 +269,12 @@ export function mountInbox(call: Call): InboxScreen {
    * Call: `renderSidebar(counts)`. Output: none.
    */
   function renderSidebar(counts: Record<SectionId, number>, unread: number): void {
-    const notes = document.querySelector<HTMLElement>('#sidebar [data-section="nowe"] .notes');
-    if (notes) notes.textContent = unread > 0 ? `✉ ${unread}` : '';
     for (const b of Array.from(document.querySelectorAll<HTMLElement>('#sidebar [data-section]'))) {
       const id = b.dataset.section as SectionId;
       b.dataset.active = String(id === section);
-      b.dataset.attention = counts[id] > 0 && id === 'nowe' ? 'true' : counts[id] > 0 && id === 'alarmy' ? 'alarm' : 'false';
-      (b.querySelector('.count') as HTMLElement).textContent = counts[id] > 0 ? String(counts[id]) : '';
+      b.dataset.attention = counts[id] + unread > 0 && id === 'nowe' ? 'true' : counts[id] > 0 && id === 'alarmy' ? 'alarm' : 'false';
+      const total = id === 'nowe' ? counts[id] + unread : counts[id]; // one number: unread notifications and free tasks
+      (b.querySelector('.count') as HTMLElement).textContent = total > 0 ? String(total) : '';
     }
   }
 

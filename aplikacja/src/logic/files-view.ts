@@ -5,7 +5,7 @@ import { TASK_ID_PATTERN } from '@cognifly/wspolne/api';
 import type { Task } from '@cognifly/wspolne/api';
 import {
   hwMessage, inSpaceFolder, type FilesView, type HwBrowse, type HwBrowseEntry, type HwConflict, type HwEntryState, type HwInfo, type HwIssue,
-  type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, workIdFor,
+  type HwSkipped, type HwState, type HwStatus, type HwVersion, type HwWorkFiles, type HwWorkLock, type HwWorkVersion, unsentPerSpace, workIdFor,
 } from './heartwood.js';
 import { reasonText } from './access.js';
 import { RpcError } from './rpc.js';
@@ -178,11 +178,12 @@ const TASK_WORK_PREFIX = 'cdc:';
  */
 export function filesViewModel(files: FilesView): FilesModel {
   const s = files.status;
+  const unsent = s ? unsentPerSpace(s) : new Map<string, number>();
   return {
     banner: bannerText(files.info, s !== null, s?.connected ?? false, s?.paused ?? null, files.statusError),
     ready: s !== null,
     spaces: (s?.spaces ?? []).map((sp) => ({
-      label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: sp.unsent,
+      label: sp.space, folder: sp.folder, synced: sp.serverSeq === null || sp.lastSeq === sp.serverSeq, unsent: unsent.get(sp.space) ?? sp.unsent,
     })),
     untracked: untrackedRows(s),
     conflicts: conflictRows(s),
@@ -200,15 +201,15 @@ export interface SyncSummary { state: 'ok' | 'busy' | 'off'; text: string }
  * Call: `syncSummary(filesViewModel(files))`.
  * Expects: the model of the files screen.
  * Output: in order of priority: the reason files do not work (`off`),
- * "Uruchamianie plików…" while there is no status, "Wysyłanie: N" (sum of
- * unsent changes of all spaces), "Pobieranie zmian…" when a space is behind
+ * "Uruchamianie plików…" while there is no status, "Do wysłania: N" (sum of
+ * unsent changes of all spaces, also edits held back while a file is open), "Pobieranie zmian…" when a space is behind
  * the server, else "Połączono, wszystko zsynchronizowane" (`ok`).
  */
 export function syncSummary(m: FilesModel): SyncSummary {
   if (m.banner !== null) return { state: 'off', text: m.banner };
   if (!m.ready) return { state: 'busy', text: 'Uruchamianie plików…' };
   const unsent = m.spaces.reduce((sum, s) => sum + s.unsent, 0);
-  if (unsent > 0) return { state: 'busy', text: `Wysyłanie: ${unsent}` };
+  if (unsent > 0) return { state: 'busy', text: `Do wysłania: ${unsent}` };
   if (m.spaces.some((s) => !s.synced)) return { state: 'busy', text: 'Pobieranie zmian…' };
   return { state: 'ok', text: 'Połączono, wszystko zsynchronizowane' };
 }
@@ -296,11 +297,11 @@ export function copiesLabel(count: number): string {
  *
  * Call: `spaceStatusText(row)`.
  * Expects: a row of `filesViewModel`.
- * Output: "Wysyłanie: N" while changes wait to be sent, else
+ * Output: "Do wysłania: N" while changes wait to be sent, else
  * "Zsynchronizowane" or "Pobieranie zmian…".
  */
 export function spaceStatusText(row: SpaceRow): string {
-  if (row.unsent > 0) return `Wysyłanie: ${row.unsent}`;
+  if (row.unsent > 0) return `Do wysłania: ${row.unsent}`;
   return row.synced ? 'Zsynchronizowane' : 'Pobieranie zmian…';
 }
 

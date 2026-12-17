@@ -321,10 +321,12 @@ export function mountFiles(call: Call): FilesScreen {
   function renderFiles(files: FilesView): void {
     if (view) view = { ...view, files };
     const model = filesViewModel(files);
-    const key = JSON.stringify([model, files.info.root]);
+    const key = JSON.stringify([model, files.info.root, files.checkedAt]);
     if (key !== drawn) {
       drawn = key;
       draw(ctx, model, files.info.root);
+      const at = files.checkedAt ? new Date(`${files.checkedAt}:00Z`) : null; // the minute was cut from UTC
+      byId('files-checked').textContent = at ? `sprawdzono ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` : '';
     }
     flash.apply();
   }
