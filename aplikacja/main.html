@@ -67,14 +67,16 @@
 
         <div data-pane="code" hidden>
           <h1>Wpisz kod z e-maila</h1>
-          <p>Wysłaliśmy jednorazowy kod na <strong id="email-shown"></strong>. Jest ważny ok. 3 minuty. Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong>.</p>
+          <p>Wysłaliśmy kod na <strong id="email-shown"></strong>. Jest ważny ok. 3 minuty. Nie ma go? Zajrzyj do folderu Spam.</p>
           <form id="code-form" novalidate>
             <label>Kod <input name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required /></label>
             <div class="actions">
               <button type="submit">Zaloguj</button>
-              <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
-              <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
-              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
+              <div class="links">
+                <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
+                <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
+                <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
+              </div>
             </div>
           </form>
         </div>
