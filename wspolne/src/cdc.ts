@@ -136,6 +136,10 @@ export interface CdcClient {
   notifications(): Promise<{ items: CdcNotification[]; unread: number }>;
   /** Marks notifications read; returns how many CDC marked. */
   markRead(ids: string[]): Promise<number>;
+  /** Rules that apply to the person (`GET /me/work-rules`): the company's first, then the person's own, and the known limits. */
+  meWorkRules(): Promise<MeWorkRules>;
+  /** Learning proposals the person may see (`GET /work-rule-proposals`), optionally of one status; malformed entries are skipped. */
+  workRuleProposals(status?: WorkRuleProposalStatus): Promise<WorkRuleProposal[]>;
 }
 
 /** Options of `cdcClient`. */
@@ -243,6 +247,49 @@ export interface ReleasePreview {
 
 /** What is released: a skill or an agent of the company or of the person. */
 export interface ReleaseTarget { kind: 'skill' | 'agent'; scope: 'firma' | 'osoba'; handle: string }
+
+/** The skill or agent a rule or a proposal is about (`handle` only on rules). */
+export interface WorkRuleSkill { kind: 'skill' | 'agent'; id: string; handle?: string }
+
+/** A rule in force (CDC `WorkRule`): its pinned version's text; other CDC fields are ignored. */
+export interface WorkRule {
+  /** Number of the rule in the company (`/cognifly:naucz-usun <id>`). */
+  id: number;
+  scope: 'firma' | 'osoba';
+  skill?: WorkRuleSkill;
+  /** Pinned version; `text` is its content. */
+  n: number;
+  /** Highest version number. */
+  versions: number;
+  text: string;
+  updatedAt?: string;
+}
+
+/** Limits of the company CDC knows; a missing key means no limit. */
+export interface WorkRuleLimits { workRulesPerPerson?: number; firmWorkRules?: number; workRuleChars?: number }
+
+/** `GET /me/work-rules`: the company's rules (they come first) and the person's own. */
+export interface MeWorkRules { firma: WorkRule[]; osoba: WorkRule[]; limits: WorkRuleLimits }
+
+/** State of a learning proposal. */
+export type WorkRuleProposalStatus = 'nowa' | 'przyjeta' | 'odrzucona';
+
+/** A learning proposal (CDC `WorkRuleProposal`); texts are already masked by CDC and are data, never HTML. */
+export interface WorkRuleProposal {
+  /** The `N` of `/cognifly:naucz-przyjmij N`. */
+  id: number;
+  level: 'osoba' | 'skill' | 'firma';
+  skill?: WorkRuleSkill;
+  replacesRuleId?: number;
+  text: string;
+  /** `auto_memory`: from Claude's notes (`sourceNote`); `wypowiedz`: from what the person said (`quote`). */
+  source: 'auto_memory' | 'wypowiedz';
+  quote?: string;
+  sourceNote?: { file: string; text: string };
+  status: WorkRuleProposalStatus;
+  releaseN?: number;
+  createdAt: string;
+}
 
 /** Status and parsed JSON body of a successful call. */
 interface Answer { status: number; body: unknown }
@@ -625,6 +672,18 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
       const { body } = await send({ method: 'POST', path: `${orgPath}/notifications/read`, body: { ids } });
       return isObject(body) && typeof body.marked === 'number' ? body.marked : 0;
     },
+    async meWorkRules() {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/me/work-rules` });
+      if (!isObject(body) || !Array.isArray(body.firma) || !Array.isArray(body.osoba)) throw local('CDC_NIEZGODNE');
+      const rules = (list: unknown[], scope: WorkRule['scope']): WorkRule[] =>
+        list.map((v) => (isObject(v) ? toWorkRule(v) : null)).filter((r): r is WorkRule => r !== null && r.scope === scope);
+      return { firma: rules(body.firma, 'firma'), osoba: rules(body.osoba, 'osoba'), limits: toLimits(body.limits) };
+    },
+    async workRuleProposals(status) {
+      const { body } = await send({ method: 'GET', path: `${orgPath}/work-rule-proposals${status ? `?status=${status}` : ''}` });
+      const list = Array.isArray(body) ? body : itemsOf(body);
+      return list.map((v) => (isObject(v) ? toProposal(v) : null)).filter((p): p is WorkRuleProposal => p !== null);
+    },
   };
 }
 
@@ -680,6 +739,89 @@ function toInstalled(v: unknown): CdcInstalled {
  */
 function strings(v: unknown): string[] | undefined {
   return Array.isArray(v) && v.every((x) => typeof x === 'string') ? v as string[] : undefined;
+}
+
+/** Positive whole number, else `undefined`. */
+function count(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
+}
+
+/**
+ * Reads the skill of a rule or proposal.
+ *
+ * Call: `toRuleSkill(v)`.
+ * Output: kind, id and (when a string) handle; `undefined` otherwise.
+ */
+function toRuleSkill(v: unknown): WorkRuleSkill | undefined {
+  if (!isObject(v) || (v.kind !== 'skill' && v.kind !== 'agent') || typeof v.id !== 'string') return undefined;
+  return { kind: v.kind, id: v.id, ...(typeof v.handle === 'string' ? { handle: v.handle } : {}) };
+}
+
+/**
+ * Reads one rule of `/me/work-rules`.
+ *
+ * Call: `toWorkRule(record)`.
+ * Output: the rule; `null` without a positive id, a known scope, a text
+ * or the version numbers.
+ */
+function toWorkRule(v: Record<string, unknown>): WorkRule | null {
+  const id = count(v.id);
+  const n = count(v.n);
+  const versions = count(v.versions);
+  if (id === undefined || n === undefined || versions === undefined) return null;
+  if ((v.scope !== 'firma' && v.scope !== 'osoba') || typeof v.text !== 'string') return null;
+  const skill = toRuleSkill(v.skill);
+  return {
+    id, scope: v.scope, n, versions, text: v.text,
+    ...(skill ? { skill } : {}),
+    ...(typeof v.updatedAt === 'string' ? { updatedAt: v.updatedAt } : {}),
+  };
+}
+
+/**
+ * Reads the limits of `/me/work-rules`.
+ *
+ * Call: `toLimits(body.limits)`.
+ * Output: only the three known keys with a whole, non-negative value.
+ */
+function toLimits(v: unknown): WorkRuleLimits {
+  const out: WorkRuleLimits = {};
+  if (!isObject(v)) return out;
+  for (const key of ['workRulesPerPerson', 'firmWorkRules', 'workRuleChars'] as const) {
+    const x = v[key];
+    if (typeof x === 'number' && Number.isInteger(x) && x >= 0) out[key] = x;
+  }
+  return out;
+}
+
+/**
+ * Reads one proposal of `/work-rule-proposals`.
+ *
+ * Call: `toProposal(record)`.
+ * Output: the proposal; `null` without a positive id, a known level,
+ * source and status, a text or a creation time. A source note counts
+ * only with both a file name and a text.
+ */
+function toProposal(v: Record<string, unknown>): WorkRuleProposal | null {
+  const id = count(v.id);
+  const { level, source, status, text, createdAt, quote, sourceNote } = v;
+  if (id === undefined || typeof text !== 'string' || typeof createdAt !== 'string') return null;
+  if (level !== 'osoba' && level !== 'skill' && level !== 'firma') return null;
+  if (source !== 'auto_memory' && source !== 'wypowiedz') return null;
+  if (status !== 'nowa' && status !== 'przyjeta' && status !== 'odrzucona') return null;
+  const skill = toRuleSkill(v.skill);
+  const replacesRuleId = count(v.replacesRuleId);
+  const releaseN = count(v.releaseN);
+  const note = isObject(sourceNote) && typeof sourceNote.file === 'string' && typeof sourceNote.text === 'string'
+    ? { file: sourceNote.file, text: sourceNote.text } : undefined;
+  return {
+    id, level, text, source, status, createdAt,
+    ...(skill ? { skill } : {}),
+    ...(replacesRuleId !== undefined ? { replacesRuleId } : {}),
+    ...(typeof quote === 'string' && quote !== '' ? { quote } : {}),
+    ...(note ? { sourceNote: note } : {}),
+    ...(releaseN !== undefined ? { releaseN } : {}),
+  };
 }
 
 /**

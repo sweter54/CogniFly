@@ -501,3 +501,13 @@ details.market-extra > summary { padding-top: 10px; cursor: pointer; font-size: 
 .file-names li { overflow-wrap: anywhere; }
 .detail-admin { background: color-mix(in srgb, var(--line) 14%, transparent); border-radius: 8px; padding: 10px 12px; border-top: 0; }
 .detail-admin button, #skill-detail-actions button, .detail-offer button { padding: 5px 12px; font-size: 13px; }
+
+/* "Nauka z poprawek": read-only lists of proposals and rules. */
+.learn-list li { display: block; }
+.learn-list .learn-text { margin: 0 0 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.learn-list .learn-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--muted); font-size: 12px; }
+.learn-list .badge { margin-bottom: 0; }
+.learn-list blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.learn-list details { margin-top: 4px; font-size: 12px; }
+.learn-list details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
+.learn-list code.command { user-select: all; }

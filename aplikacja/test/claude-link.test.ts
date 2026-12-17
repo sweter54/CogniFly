@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeLink, cleanSessionTitle, taskPrompt } from '../src/logic/claude-link.js';
+import { claudeLink, cleanSessionTitle, learnLink, taskPrompt } from '../src/logic/claude-link.js';
 
 const ID = 'zad_0123456789ab';
 
@@ -77,5 +77,15 @@ describe('claudeLink with an agent', () => {
     expect(claudeLink('zad_0123456789ab', '', '', 'moj-asystent')).toContain('moj-asystent');
     expect(() => claudeLink('zad_0123456789ab', '', '', 'x y')).toThrow();
     expect(() => claudeLink('zad_0123456789ab', '', '', '../a')).toThrow();
+  });
+});
+
+describe('learnLink', () => {
+  it('puts only the fixed command and the folder into the link', () => {
+    const url = new URL(learnLink('/Users/m/Heartwood/pilot firma'));
+    expect(url.searchParams.get('q')).toBe('/cognifly:naucz');
+    expect(url.searchParams.get('folder')).toBe('/Users/m/Heartwood/pilot firma');
+    expect(learnLink('')).toBe('claude://code/new?q=%2Fcognifly%3Anaucz');
+    expect(learnLink('/a b')).not.toContain('+');
   });
 });

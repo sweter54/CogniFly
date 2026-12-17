@@ -10,6 +10,7 @@ import type { FetchFn } from '../src/logic/http.js';
 import { memoryStore } from '../src/logic/storage.js';
 import type { InboxView } from '../src/windows/protocol.js';
 import type { SkillsView } from '../src/logic/skills-service.js';
+import type { LearningView } from '../src/logic/learning.js';
 import { rpcClient, rpcServer, RpcError } from '../src/logic/rpc.js';
 import { jwt, memoryBus, memoryVault, STATUS_REPLY } from './helpers.js';
 
@@ -2156,6 +2157,55 @@ describe('skills and agents', () => {
     state.cdcAnswer['/agents/agt_1'] = [403, { code: 'PLAN_LIMIT', limit: 2, kind: 'agentsPerPerson' }];
     await expect(c.handlers()['skills.agentStatus']!({ id: 'agt_1', status: 'aktywny' })).rejects.toMatchObject({ code: 'AGENT_STATUS' });
     await expect(c.handlers()['skills.agentStatus']!({ id: 'agt_1', status: 'x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  describe('Nauka z poprawek', () => {
+    const RULES = { firma: [{ id: 1, scope: 'firma', n: 1, versions: 1, text: 'Kwoty z groszami.' }], osoba: [{ id: 7, scope: 'osoba', ownerSub: ME, n: 1, versions: 1, text: 'Pisma od „Dzień dobry”.' }], limits: { workRulesPerPerson: 3 } };
+    const PROPOSAL = { id: 8, sub: ME, sessionId: 's', level: 'osoba', text: 'Faktury z <NIP> na białą listę.', source: 'auto_memory', quote: '', sourceNote: { file: 'feedback_faktury.md', text: 'notatka' }, status: 'nowa', createdAt: '2026-12-17T09:00:00Z' };
+
+    it('reads the proposals and the rules from CDC and changes nothing', async () => {
+      const { c, state } = await running();
+      state.cdcAnswer['/me/work-rules'] = [200, RULES];
+      state.cdcAnswer['/work-rule-proposals'] = [200, [PROPOSAL]];
+      const before = state.cdcCalls.length;
+      const view = await c.handlers()['learning.list']!({}) as LearningView;
+      expect(view.note).toBeNull();
+      expect(view.proposals).toMatchObject([{ id: 8, source: 'auto_memory', note: { file: 'feedback_faktury.md', text: 'notatka' }, command: '/cognifly:naucz-przyjmij 8' }]);
+      expect(view.firm).toMatchObject([{ id: 1, text: 'Kwoty z groszami.' }]);
+      expect(view.mine).toMatchObject([{ id: 7 }]);
+      expect(view.mineCount).toBe('1 z 3');
+      const calls = state.cdcCalls.slice(before);
+      expect(calls.map((x) => [x.method, x.path]).sort()).toEqual([['GET', '/me/work-rules'], ['GET', '/work-rule-proposals']]);
+    });
+
+    it('says CDC does not answer instead of failing', async () => {
+      const { c, state } = await running();
+      state.cdcDown = true;
+      const view = await c.handlers()['learning.list']!({}) as LearningView;
+      expect([view.proposals, view.firm, view.mine]).toEqual([null, null, null]);
+      expect(view.note).toMatch(/^CDC nie odpowiada/);
+    });
+
+    it('shows a 403 PLAN_LIMIT refusal', async () => {
+      const { c, state } = await running();
+      state.cdcAnswer['/me/work-rules'] = [403, { code: 'PLAN_LIMIT', limit: 3, kind: 'workRulesPerPerson' }];
+      state.cdcAnswer['/work-rule-proposals'] = [200, []];
+      const view = await c.handlers()['learning.list']!({}) as LearningView;
+      expect(view.proposals).toEqual([]);
+      expect(view.note).toBe('CDC odmówił: przekroczony limit planu firmy (3). Limity ustawia MCS w Platformie.');
+    });
+
+    it('"Przejrzyj w Claude" opens a new session in the company folder with /cognifly:naucz', async () => {
+      const { c, ports, hw } = await running();
+      await c.handlers()['learning.review']!({});
+      const url = new URL(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]);
+      expect(`${url.protocol}//${url.host}${url.pathname}`).toBe('claude://code/new');
+      expect(url.searchParams.get('q')).toBe('/cognifly:naucz');
+      expect(url.searchParams.get('folder')).toBe(COMPANY_ROOT);
+      hw.state = 'no_service';
+      vi.mocked(ports.heartwood.info).mockResolvedValue({ state: 'no_service', root: '' } as never);
+      await expect(c.handlers()['learning.review']!({})).rejects.toMatchObject({ code: 'NOT_READY' });
+    });
   });
 });
 

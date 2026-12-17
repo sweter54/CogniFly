@@ -16,7 +16,8 @@ import { CDC_LOGIN_REFUSED, cdcFailure, readWithRetry, taskAccess, type TaskAcce
 import { confirmEmailCode, refreshTokens, startEmailLogin, type CognitoContext, type PendingLogin } from './cognito.js';
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
-import { AGENT_NAME_PATTERN, agentLink, claudeLink, threadLink } from './claude-link.js';
+import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
+import { readLearning } from './learning.js';
 import { isOriginLink, requestPageUrl } from './catalog.js';
 import { NOT_READY_NOTE, SkillsService, type CatalogTarget } from './skills-service.js';
 import { companyFolderReady } from './skills.js';
@@ -293,6 +294,8 @@ export class Controller {
    */
   handlers(): Record<keyof Methods, Handler> {
     return {
+      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient())),
+      'learning.review': () => this.guarded(() => this.openInCompanyFolder(learnLink)),
       'account.get': async () => ({
         email: this.view.email, osoba: this.view.osoba, company: this.config.company, companies: this.me?.companies ?? [],
         files: fileRows(this.me?.companies ?? [], this.config.region, this.config.filesFolders),
@@ -1989,11 +1992,25 @@ export class Controller {
    * not run (the agent is only there), `AppError('CLAUDE_NOT_FOUND')`
    * when no app handles `claude://`.
    */
-  private async openAgent(name: string): Promise<{ ok: true }> {
+  private openAgent(name: string): Promise<{ ok: true }> {
+    return this.openInCompanyFolder((folder) => agentLink(folder, name));
+  }
+
+  /**
+   * Opens a new Claude Code session in the company folder.
+   *
+   * Call: rpc `skills.openAgent`, `learning.review`.
+   * Expects: a builder of the `claude://` link for the folder.
+   * Output: `{ ok: true }` once the OS accepted the link.
+   * Throws: `RefusalError('NOT_READY')` while the company's folder does
+   * not run, the builder's `AppError`, `AppError('CLAUDE_NOT_FOUND')`
+   * when no app handles `claude://`.
+   */
+  private async openInCompanyFolder(link: (folder: string) => string): Promise<{ ok: true }> {
     const folder = await this.companySessionFolder();
     if (folder === '') throw new RefusalError('NOT_READY', NOT_READY_NOTE);
     try {
-      await this.ports.openUrl(agentLink(folder, name));
+      await this.ports.openUrl(link(folder));
     } catch (e) {
       if (e instanceof AppError) throw e;
       this.ports.log?.(`open claude failed: ${String(e)}`);

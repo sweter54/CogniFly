@@ -6,6 +6,7 @@ import { renderCompanyList } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
+import { mountLearning } from './screens/learning.js';
 import { mountLogin } from './screens/login.js';
 import type { SectionId } from '../logic/sections.js';
 import { mountSettings } from './screens/settings.js';
@@ -17,7 +18,7 @@ import { callWhenReady, type RawCall } from '../logic/rpc.js';
 import { tauriBus } from './tauri-bus.js';
 import { byId, confirmUnsent, connect, messageFor, setStatus } from './ui.js';
 
-const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'settings'];
+const SCREENS: Screen[] = ['login', 'inbox', 'files', 'skills', 'learning', 'settings'];
 
 /**
  * Updates the header for the session state.
@@ -96,6 +97,7 @@ async function main(): Promise<void> {
   const inbox = mountInbox(call);
   const files = mountFiles(call);
   const skills = mountSkills(call);
+  const learning = mountLearning(call);
   mountLayout();
   const settings = mountSettings(call, () => {
     login.reset();
@@ -176,6 +178,7 @@ async function main(): Promise<void> {
     else files.hide();
     if (current === 'skills') skills.show();
     else skills.hide();
+    if (current === 'learning') learning.show();
     if (current === 'inbox') inbox.render(view);
     if (current === 'settings') {
       settings.showFolder(view.workFolder);
@@ -198,12 +201,14 @@ async function main(): Promise<void> {
   function apply(next: InboxView): void {
     const loggedOut = view.loggedIn && !next.loggedIn;
     const newReason = next.blocked !== view.blocked;
+    const otherCompany = next.company !== view.company;
     view = next;
     renderHeader(view);
     if (loggedOut) go('login');
     else if (current === 'login' && newReason) showLogoutReason(view);
     else if (current === 'inbox') inbox.render(view);
     else if (current === 'files') files.render(view);
+    else if (current === 'learning' && otherCompany) learning.show();
     else if (current === 'settings') {
       settings.showFolder(view.workFolder);
       settings.showSpaces(view.files, view.company);

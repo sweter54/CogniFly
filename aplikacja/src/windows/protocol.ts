@@ -4,6 +4,7 @@ import type { Mode, Person, Task } from '@cognifly/wspolne/api';
 import type { CdcNotification, ReleaseFile, ReleasePreview, ReleaseTarget } from '@cognifly/wspolne/cdc';
 import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
+import type { LearningView } from '../logic/learning.js';
 import type { ChoicesView, FirmInstallResult, ItemText, SkillsView } from '../logic/skills-service.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
@@ -12,7 +13,7 @@ import type { FilesView, HwAdopted, HwBrowse, HwVersion, HwWorkFiles } from '../
 export const WINDOWS = { background: 'background', main: 'main' } as const;
 
 /** Screens of the main window. */
-export type Screen = 'login' | 'inbox' | 'files' | 'skills' | 'settings';
+export type Screen = 'login' | 'inbox' | 'files' | 'skills' | 'learning' | 'settings';
 
 /** Event pushed to the main window after every view change. */
 export const INBOX_EVENT = 'cognifly://inbox';
@@ -130,6 +131,10 @@ export interface Methods {
   'skills.text': { params: { kind: 'skill' | 'agent'; name: string }; result: ItemText };
   /** "Pracuj w Claude z tym agentem": a new session in the company folder that starts with `@agent-<name>`. */
   'skills.openAgent': { params: { name: string }; result: { ok: true } };
+  /** "Nauka z poprawek": proposals waiting for the person and the rules in force, read from CDC (nothing is changed). */
+  'learning.list': { params: Record<string, never>; result: LearningView };
+  /** "Przejrzyj w Claude": a new session in the company folder with `/cognifly:naucz` typed in. */
+  'learning.review': { params: Record<string, never>; result: { ok: true } };
   /** "Zainstaluj dla firmy" (admin): CDC installs the catalog item, then `skille aktualizuj`. */
   'skills.install': { params: { kind: 'skill' | 'agent'; key: string }; result: FirmInstallResult };
   /** "Aktualizuj dla firmy" (admin): the catalog's latest version for the company, then `skille aktualizuj`. */
