@@ -567,6 +567,14 @@ function cdcClient(opts) {
       const { body } = await send({ method: "POST", path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });
       return toInstalled(body);
     },
+    async upgradeSkill(id, version) {
+      const { body } = await send({
+        method: "POST",
+        path: `${orgPath}/skills/${encodeURIComponent(id)}/upgrade`,
+        body: version === void 0 ? {} : { version }
+      });
+      return toInstalled(body);
+    },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local("CDC_NIEZGODNE");

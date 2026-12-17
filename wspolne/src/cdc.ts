@@ -128,6 +128,12 @@ export interface CdcClient {
   installFromCatalog(kind: 'skill' | 'agent', catalogKey: string): Promise<CdcInstalled>;
   /** Moves a catalog agent of the company to the latest catalog version (admin; `POST /agents/{id}/upgrade`). */
   upgradeAgent(id: string): Promise<CdcInstalled>;
+  /**
+   * Moves a catalog skill of the company to another catalog version, the latest without `version` (admin; `POST
+   * /skills/{id}/upgrade`). CDC keeps the same id when no agent pins the skill, else answers a new row of the version.
+   * An older CDC without the route answers 404.
+   */
+  upgradeSkill(id: string, version?: number): Promise<CdcInstalled>;
   /** Deletes a skill or agent for good (`DELETE /skills|agents/{id}`, 204); a company item needs the admin role. */
   deleteItem(kind: 'skill' | 'agent', id: string): Promise<void>;
   /** Creates a learning proposal; CDC masks `text`, `quote` and `sourceNote.text` and answers the masked one. */
@@ -669,6 +675,12 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
     },
     async upgradeAgent(id) {
       const { body } = await send({ method: 'POST', path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });
+      return toInstalled(body);
+    },
+    async upgradeSkill(id, version) {
+      const { body } = await send({
+        method: 'POST', path: `${orgPath}/skills/${encodeURIComponent(id)}/upgrade`, body: version === undefined ? {} : { version },
+      });
       return toInstalled(body);
     },
     async setAgentStatus(id, status, version) {

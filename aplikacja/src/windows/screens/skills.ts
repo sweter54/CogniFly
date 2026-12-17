@@ -232,9 +232,10 @@ export function mountSkills(call: Call): SkillsScreen {
    * Removes a catalog item from the company, then shows the list.
    *
    * Call: `await removeFromFirm(item)` after the window was confirmed.
-   * Output: none; on success the list of "Zainstalowane" is shown with
-   * its first row focused, and the client's report when the download
-   * failed.
+   * Output: none; on success the removed item leaves the list and the
+   * details at once (the details show the newly selected row, or nothing),
+   * then the list of "Zainstalowane" is read again and shown with its
+   * first row focused, and the client's report when the download failed.
    */
   async function removeFromFirm(i: GalleryItem): Promise<void> {
     let done = false;
@@ -244,6 +245,12 @@ export function mountSkills(call: Call): SkillsScreen {
       done = true;
       selected = null;
       opened = false;
+      // the list is read again only after this; until then the removed item must not stay in the details
+      if (view) {
+        view = { ...view, items: view.items.filter((x) => x.key !== i.key) };
+        draw(view);
+        setBusy(true);
+      }
       return out.ok ? `Usunięto „${i.title}” z firmy i pobrano zmiany.` : `Usunięto „${i.title}” z firmy. Pobieranie się nie udało; kliknij „Pobierz”.`;
     });
     if (done) byId('skills-rows').querySelector<HTMLButtonElement>('.row-open[tabindex="0"]')?.focus();
