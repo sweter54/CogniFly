@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-heartwood-release"
+description = "Enables the heartwood_release command without any pre-configured scope."
+commands.allow = ["heartwood_release"]
+
+[[permission]]
+identifier = "deny-heartwood-release"
+description = "Denies the heartwood_release command without any pre-configured scope."
+commands.deny = ["heartwood_release"]

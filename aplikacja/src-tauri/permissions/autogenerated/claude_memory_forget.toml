@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-claude-memory-forget"
+description = "Enables the claude_memory_forget command without any pre-configured scope."
+commands.allow = ["claude_memory_forget"]
+
+[[permission]]
+identifier = "deny-claude-memory-forget"
+description = "Denies the claude_memory_forget command without any pre-configured scope."
+commands.deny = ["claude_memory_forget"]

@@ -1,11 +1,38 @@
 // "Nauka z poprawek": shows what CDC holds about the person's learning
-// (proposals waiting for them and the rules in force) and opens Claude
-// with `/cognifly:naucz` to review them. Read only: nothing here changes
-// a proposal or a rule, and nothing reads Claude's memory files. All
-// data comes from the background window (`learning.*`); every text
-// written by people or by Claude goes into the page as `textContent`.
-import { LEVEL_LABEL, SOURCE_LABEL, type LearningView, type ProposalRow, type RuleRow } from '../../logic/learning.js';
+// (proposals waiting for them, the rules in force, their private skills
+// and agents), opens Claude with `/cognifly:naucz`, and lets the person
+// decide: accept or reject a proposal, delete or undo a rule, undo a
+// private skill. Every change waits for the person's confirmation in a
+// window that says what happens to which item; the background window
+// does it (`learning.*`) the same way the `/cognifly:naucz-…` commands
+// do. Every text written by people or by Claude goes into the page as
+// `textContent`.
+import {
+  confirmation, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
+} from '../../logic/learning.js';
 import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
+
+/** Time limit of a change (a skill's release and download may take a while). */
+const CHANGE_WAIT_MS = 300_000;
+
+/** Asks for a change; the screen confirms it first. */
+type Ask = (action: LearningAction) => void;
+
+/**
+ * Row of buttons.
+ *
+ * Call: `actions([['Przyjmij', () => …]])`.
+ * Output: a `<div class="learn-actions">`; the first button is filled, the others outlined.
+ */
+function actions(list: [string, () => void][]): HTMLElement {
+  const row = el('div', '', 'learn-actions');
+  list.forEach(([label, run], i) => {
+    const b = button(label, i === 0 ? undefined : 'secondary');
+    b.addEventListener('click', run);
+    row.append(b);
+  });
+  return row;
+}
 
 /** The mounted screen. */
 export interface LearningScreen {
@@ -20,7 +47,7 @@ export interface LearningScreen {
  * Output: the `<li>`: its text, level, source, date and the command
  * to accept it; the person's words or Claude's note it came from.
  */
-function proposalItem(p: ProposalRow): HTMLLIElement {
+function proposalItem(p: ProposalRow, ask: Ask): HTMLLIElement {
   const li = document.createElement('li');
   li.append(el('p', p.text, 'learn-text'));
   const meta = el('div', '', 'learn-meta');
@@ -36,7 +63,11 @@ function proposalItem(p: ProposalRow): HTMLLIElement {
     details.append(el('summary', `Notatka źródłowa: ${p.note.file}`), el('pre', p.note.text));
     li.append(details);
   }
-  const how = el('div', 'Przyjmij w Claude: ', 'learn-meta');
+  li.append(actions([
+    ['Przyjmij', () => ask({ kind: 'decide', decision: 'przyjmij', proposal: p })],
+    ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p })],
+  ]));
+  const how = el('div', 'Albo w Claude: ', 'learn-meta');
   const copy = button('Kopiuj', 'link');
   copy.addEventListener('click', () => copyText(p.command, 'polecenie'));
   how.append(el('code', p.command, 'command'), copy);
@@ -50,7 +81,7 @@ function proposalItem(p: ProposalRow): HTMLLIElement {
  * Call: `ruleItem(rule)`.
  * Output: the `<li>`: its text, number, skill and version.
  */
-function ruleItem(r: RuleRow): HTMLLIElement {
+function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
   const li = document.createElement('li');
   li.append(el('p', r.text, 'learn-text'));
   const meta = el('div', '', 'learn-meta');
@@ -58,6 +89,27 @@ function ruleItem(r: RuleRow): HTMLLIElement {
   if (r.skill) meta.append(el('span', `skill: ${r.skill}`, 'badge'));
   if (r.version) meta.append(el('span', r.version));
   li.append(meta);
+  if (ask) {
+    const list: [string, () => void][] = [['Usuń', () => ask({ kind: 'deleteRule', rule: r, firm })]];
+    if (r.n > 1) list.unshift(['Cofnij', () => ask({ kind: 'undoRule', rule: r, firm })]);
+    li.append(actions(list));
+  }
+  return li;
+}
+
+/**
+ * Builds the row of a private skill or agent.
+ *
+ * Call: `itemRow(item, ask)`.
+ * Output: the `<li>`: its name, kind and pinned release; "Cofnij" from release 2 up (or when CDC gave none).
+ */
+function itemRow(i: ItemRow, ask: Ask): HTMLLIElement {
+  const li = document.createElement('li');
+  const meta = el('div', '', 'learn-meta');
+  meta.append(el('strong', i.handle), el('span', i.kind === 'agent' ? 'agent' : 'skill', 'badge'));
+  if (i.n !== null) meta.append(el('span', `wydanie ${i.n}`));
+  li.append(meta);
+  if (i.n === null || i.n > 1) li.append(actions([['Cofnij', () => ask({ kind: 'undoItem', item: i })]]));
   return li;
 }
 
@@ -80,7 +132,7 @@ function fill<T>(id: string, rows: T[] | null, item: (row: T) => HTMLLIElement, 
  * Call: `render(view)`.
  * Output: none.
  */
-function render(v: LearningView): void {
+function render(v: LearningView, ask: Ask): void {
   const note = byId('learning-note');
   note.textContent = v.note ?? '';
   note.hidden = v.note === null;
@@ -88,9 +140,10 @@ function render(v: LearningView): void {
   byId('learning-proposals-count').textContent = waiting;
   byId('learning-proposals-count').hidden = waiting === '';
   byId('learning-count').textContent = v.proposals && v.proposals.length > 0 ? waiting : '';
-  fill('learning-proposals', v.proposals, proposalItem, 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
-  fill('learning-firm', v.firm, ruleItem, 'Firma nie ma jeszcze zasad.');
-  fill('learning-mine', v.mine, ruleItem, 'Nie masz jeszcze reguł.');
+  fill('learning-proposals', v.proposals, (p) => proposalItem(p, ask), 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
+  fill('learning-firm', v.firm, (r) => ruleItem(r, v.admin ? ask : null, true), 'Firma nie ma jeszcze zasad.');
+  fill('learning-mine', v.mine, (r) => ruleItem(r, ask, false), 'Nie masz jeszcze reguł.');
+  fill('learning-items', v.items, (i) => itemRow(i, ask), 'Nie masz prywatnych skilli ani agentów.');
   byId('learning-firm-count').textContent = v.firmCount ? `(${v.firmCount})` : '';
   byId('learning-mine-count').textContent = v.mineCount ? `(${v.mineCount})` : '';
   const chars = byId('learning-chars');
@@ -108,6 +161,43 @@ function render(v: LearningView): void {
 export function mountLearning(call: Call): LearningScreen {
   /** Number of the latest read; an older answer (another company, an earlier click) is not drawn. */
   let latest = 0;
+  /** A change is being done: no second one until it ends. */
+  let busy = false;
+  /** The change the open window asks about. */
+  let pending: LearningAction | null = null;
+  const dlg = byId<HTMLDialogElement>('learn-dialog');
+
+  /** Opens the confirmation window of a change. */
+  const ask: Ask = (action) => {
+    if (busy) return;
+    const c = confirmation(action);
+    pending = action;
+    byId('learn-title').textContent = c.title;
+    byId('learn-lines').replaceChildren(...c.lines.map((line) => el('p', line)));
+    byId('learn-confirm').textContent = c.button;
+    dlg.showModal();
+  };
+
+  /** Does the confirmed change, says how it went and reads the screen again. */
+  async function run(action: LearningAction): Promise<void> {
+    busy = true;
+    setStatus('Chwileczkę…');
+    try {
+      const out: ActionResult = action.kind === 'decide'
+        ? await call('learning.decide', { id: action.proposal.id, decision: action.decision }, CHANGE_WAIT_MS)
+        : action.kind === 'deleteRule'
+          ? await call('learning.deleteRule', { id: action.rule.id }, CHANGE_WAIT_MS)
+          : action.kind === 'undoRule'
+            ? await call('learning.undoRule', { id: action.rule.id }, CHANGE_WAIT_MS)
+            : await call('learning.undoItem', { kind: action.item.kind, handle: action.item.handle }, CHANGE_WAIT_MS);
+      setStatus(out.text, out.ok ? 'ok' : 'error');
+    } catch (e) {
+      setStatus(messageFor(e), 'error');
+    } finally {
+      busy = false;
+    }
+    await load();
+  }
 
   /** Reads the view and draws it; a failed read clears the lists and says why. */
   async function load(): Promise<void> {
@@ -116,14 +206,22 @@ export function mountLearning(call: Call): LearningScreen {
     refresh.disabled = true;
     try {
       const view = await call('learning.list', {}) as LearningView;
-      if (mine === latest) render(view);
+      if (mine === latest) render(view, ask);
     } catch (e) {
-      if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, note: messageFor(e) });
+      if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask);
     } finally {
       if (mine === latest) refresh.disabled = false;
     }
   }
 
+  byId('learn-cancel').addEventListener('click', () => { pending = null; dlg.close(); });
+  byId<HTMLFormElement>('learn-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const action = pending;
+    pending = null;
+    dlg.close();
+    if (action) void run(action);
+  });
   byId('learning-refresh').addEventListener('click', () => void load());
   byId('learning-review').addEventListener('click', () => {
     call('learning.review', {})

@@ -7,7 +7,8 @@
     "./api": "./src/api.ts",
     "./odpowiedzi": "./src/odpowiedzi.ts",
     "./cdc": "./src/cdc.ts",
-    "./podsumowanie": "./src/podsumowanie.ts"
+    "./podsumowanie": "./src/podsumowanie.ts",
+    "./nauka": "./src/nauka.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests"
