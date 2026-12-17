@@ -269,14 +269,14 @@ export function mountSkills(call: Call): SkillsScreen {
     input.disabled = locked || busy;
     input.addEventListener('change', () => void setOff(i, !input.checked));
     if (where === 'row') {
-      input.setAttribute('aria-label', `U mnie: ${i.title}`);
-      label.title = locked ? `U mnie: ${lockedText(i.toggle.lockedBy)}` : 'U mnie: włącz albo wyłącz tylko u siebie';
+      input.setAttribute('aria-label', `Włączony u mnie: ${i.title}`);
+      label.title = locked ? `Włączony u mnie: ${lockedText(i.toggle.lockedBy)}` : 'Włączony u mnie: włącz albo wyłącz tylko u siebie';
       const wrap = el('span', '', 'switch');
       wrap.append(input);
-      label.append(wrap, el('span', 'U mnie'));
+      label.append(wrap, el('span', 'Włączony u mnie'));
       return [label];
     }
-    label.append(input, el('span', 'U mnie'));
+    label.append(input, el('span', 'Włączony u mnie'));
     return locked ? [label, el('span', lockedText(i.toggle.lockedBy), 'locked')] : [label];
   }
 
@@ -537,7 +537,7 @@ export function mountSkills(call: Call): SkillsScreen {
     byId('skills-sources').hidden = list.length === 0;
     byId('sources-hint').textContent = 'Skille i agenci, które możesz wydać: Twoje prywatne i firmy (jeśli masz prawo).';
     fill('sources-list', list.map((s) => {
-      const go = button('Wydaj…', 'secondary act');
+      const go = button('Opublikuj…', 'secondary act');
       go.addEventListener('click', () => void openRelease(s));
       return row(
         el('span', s.handle, 'name'), badge(s.kind), badge(s.scope === 'osoba' ? 'Moje' : 'Firma', { source: s.scope === 'osoba' ? 'moje' : 'firma' }),
@@ -771,7 +771,7 @@ export function mountSkills(call: Call): SkillsScreen {
     }
     const source = i.release && v.sources.find((s) => s.kind === i.release!.kind && s.scope === i.release!.scope && s.handle === i.release!.handle);
     if (source) {
-      const rel = button('Wydaj nową wersję…', 'secondary act');
+      const rel = button('Opublikuj nową wersję…', 'secondary act');
       rel.addEventListener('click', () => void openRelease(source));
       out.push(rel);
     }
@@ -829,7 +829,7 @@ export function mountSkills(call: Call): SkillsScreen {
     pre.hidden = true;
     filesBox.hidden = true;
     if (!i.onDisk) {
-      note.textContent = i.toggle && !i.toggle.on ? 'Włącz „U mnie” i pobierz, żeby zobaczyć treść.' : 'Pobierz, żeby zobaczyć treść.';
+      note.textContent = i.toggle && !i.toggle.on ? 'Włącz „Włączony u mnie” i pobierz, żeby zobaczyć treść.' : 'Pobierz, żeby zobaczyć treść.';
       return;
     }
     note.textContent = 'Czytam z dysku…';
@@ -862,7 +862,7 @@ export function mountSkills(call: Call): SkillsScreen {
     const target = { kind: s.kind, scope: s.scope, handle: s.handle };
     const send = byId<HTMLButtonElement>('rel-send');
     const release = byId<HTMLButtonElement>('rel-release');
-    byId('rel-title').textContent = `Wydaj ${s.kind === 'agent' ? 'agenta' : 'skill'} „${s.handle}”`;
+    byId('rel-title').textContent = `Opublikuj ${s.kind === 'agent' ? 'agenta' : 'skill'} „${s.handle}”`;
     byId<HTMLInputElement>('rel-note').value = '';
     let preview: ReleasePreview | null = null;
 

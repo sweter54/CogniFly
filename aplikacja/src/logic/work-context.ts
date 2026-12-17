@@ -96,7 +96,7 @@ export function parseAutosave(raw: string): AutosaveStatus {
 export function autosaveText(status: AutosaveStatus): string | null {
   if (!status.enabled) return null;
   const saved = status.lastSuccess ? shortDateTime(status.lastSuccess) : '';
-  const parts = ['Autozapis włączony'];
+  const parts = ['Stan pracy zapisuje się sam'];
   if (saved) parts.push(`ostatni zapis: ${saved}`);
   if (status.lastError) parts.push(`ostatni błąd: ${errorText(status.lastError)}`);
   return parts.join(', ');

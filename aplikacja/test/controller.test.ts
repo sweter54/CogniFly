@@ -729,7 +729,7 @@ describe('Controller', () => {
       readThreads: async () => JSON.stringify({ pilot: { [id(1)]: { sesja: w, czas: '2026-12-01T10:00:00Z' } } }),
       readAutosaveStatus: async () => JSON.stringify({ enabled: true }),
     });
-    expect(await c.start()).toMatchObject({ threads: { [id(1)]: w }, autosave: 'Autozapis włączony' });
+    expect(await c.start()).toMatchObject({ threads: { [id(1)]: w }, autosave: 'Stan pracy zapisuje się sam' });
     const broken = controller({ ...ports, readThreads: async () => { throw new Error('no command'); }, readAutosaveStatus: async () => '{' });
     expect(await broken.start()).toMatchObject({ threads: {}, autosave: null });
   });
@@ -741,7 +741,7 @@ describe('Controller', () => {
     expect(c.current().osoba).toBe('m.roszkowski');
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
-      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC, rola: 'member' }],
+      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC, rola: 'member', nazwa: 'acme' }],
       files: [{ firma: 'acme', server: null, folder: ROOT, exists: true }],
     });
   });
@@ -2106,7 +2106,7 @@ describe('skills and agents', () => {
     const calls = hw.skillCalls.length;
     state.cdcAnswer['/off'] = [[404, { code: 'NOT_FOUND' }], [400, { code: 'BAD_REQUEST', reason: 'OWN_ITEM' }], [403, { code: 'FORBIDDEN', reason: 'PERSON_ONLY' }]];
     await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ code: 'ITEM_OFF', text: 'Nie dostajesz już tej pozycji. Odśwież listę.' });
-    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Swojej pozycji nie wyłączasz przełącznikiem „U mnie”.' });
+    await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Swojej pozycji nie wyłączasz przełącznikiem „Włączony u mnie”.' });
     await expect(c.handlers()['skills.setOff']!({ kind: 'skill', id: 'skl_1', name: 'faktury', off: true })).rejects.toMatchObject({ text: 'Pozycję wyłącza u siebie tylko sama osoba, na swoim koncie.' });
     expect(hw.skillCalls.length).toBe(calls);
     for (const bad of [{ kind: 'x', id: 'a', name: 'a', off: true }, { kind: 'skill', id: 'a/b', name: 'a', off: true }, { kind: 'skill', id: 'a', name: '../a', off: true }, { kind: 'skill', id: 'a', name: 'a', off: 'tak' }]) {
