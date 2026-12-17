@@ -79,6 +79,7 @@ export function messageFor(e: unknown): string {
   const code = e instanceof RpcError ? e.code : 'UNEXPECTED';
   const http = /^HTTP_(\d{3})$/.exec(code);
   if (http && !MESSAGES[code]) return `Serwer odpowiedział błędem ${http[1]}. Spróbuj ponownie za chwilę.`;
+  if (code === 'UNEXPECTED') return 'Coś poszło nie tak. Spróbuj ponownie; jeśli się powtarza, daj znać administratorowi.';
   return MESSAGES[code] ?? `Coś poszło nie tak (${code}).`;
 }
 

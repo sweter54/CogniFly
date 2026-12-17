@@ -598,3 +598,6 @@ button.danger.secondary { background: transparent; color: var(--error); border-c
 .history-line .history-text { flex: 1 1 14em; min-width: 0; }
 .history-line .row-actions { display: flex; gap: 6px; }
 .history-line .row-actions button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+
+/* The "Zaawansowane" toggle is a full-size target like the other controls. */
+#screen-settings details > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; }

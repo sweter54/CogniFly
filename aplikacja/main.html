@@ -129,14 +129,15 @@
               </div>
             </div>
             <input type="search" id="task-search" class="task-search" placeholder="Szukaj w tej liście (/)" aria-label="Szukaj zadań w tej liście" autocomplete="off" spellcheck="false" />
+            <ul id="rows" class="row-list"></ul>
+            <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
             <div id="notifications-head" class="notes-head" hidden>
               <h2 id="notifications-title">Powiadomienia</h2>
               <span id="notifications-more" class="muted"></span>
               <button type="button" id="notifications-read-all" class="secondary">Oznacz wszystkie jako przeczytane</button>
             </div>
             <ul id="notifications" class="notifications"></ul>
-            <ul id="rows" class="row-list"></ul>
-            <p id="rows-empty" class="muted" hidden>Brak zadań w tej sekcji.</p>
+            <button type="button" id="notifications-expand" class="secondary" hidden></button>
           </div>
           <div id="divider-list" class="divider" role="separator" aria-orientation="vertical" aria-label="Szerokość listy" tabindex="-1"></div>
           <div id="detail-pane">
@@ -349,7 +350,7 @@
         <div class="bar section-bar"><h2>Konto</h2><button type="button" id="change-account" class="secondary">Zmień konto</button></div>
         <dl class="facts">
           <dt>E-mail</dt><dd id="account-email"></dd>
-          <dt id="account-id-label">Identyfikator</dt><dd id="account-id"></dd>
+          <dt id="account-id-label">Osoba</dt><dd id="account-id"></dd>
         </dl>
         <div class="bar section-bar"><h2>Firmy</h2><button type="button" id="company-refresh" class="secondary">Odśwież</button></div>
         <div id="company-list" class="company-list"></div>
