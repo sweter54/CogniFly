@@ -175,6 +175,8 @@ export interface Methods {
   'files.unselect': { params: { space: string; topics?: string[]; yes: boolean }; result: { ok: true } };
   /** With `space` + `path` one file, else every change waiting to be sent; `sent` counts the files. */
   'files.send': { params: { space?: string; path?: string }; result: { sent: number } };
+  /** Throws away the unsent change of one file: it returns to the server's version (the lock stays). */
+  'files.revert': { params: { space: string; path: string }; result: { ok: true } };
   'files.pickPath': { params: Record<string, never>; result: { path: string | null } };
   'task.lockFiles': { params: { id: string }; result: { paths: string[] } };
   /** With `space` + `path` one lock, else every visible lock. */

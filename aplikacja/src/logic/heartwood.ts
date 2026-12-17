@@ -20,7 +20,7 @@ export interface HwInfo { state: HwState; root: string; company: string }
 /** Commands the Rust side lets through to the daemon. */
 export type HwCommand =
   | 'status' | 'lock' | 'release' | 'request-release' | 'history' | 'download' | 'restore' | 'select' | 'unselect'
-  | 'send' | 'files' | 'work-files' | 'adopt' | 'resolve';
+  | 'send' | 'revert' | 'files' | 'work-files' | 'adopt' | 'resolve';
 
 /** One local API request line. */
 export interface HwRequest { cmd: HwCommand; [field: string]: unknown }

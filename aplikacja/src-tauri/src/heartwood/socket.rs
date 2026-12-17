@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Commands the webview may send to the daemon.
-pub const ALLOWED: [&str; 14] = [
+pub const ALLOWED: [&str; 15] = [
     "status",
     "lock",
     "release",
@@ -20,6 +20,7 @@ pub const ALLOWED: [&str; 14] = [
     "select",
     "unselect",
     "send",
+    "revert",
     "files",
     "work-files",
     "adopt",
@@ -281,7 +282,7 @@ mod tests {
 
     #[test]
     fn browse_commands_are_allowed() {
-        assert_eq!(ALLOWED.len(), 14);
+        assert_eq!(ALLOWED.len(), 15);
         for cmd in ["files", "work-files"] {
             assert_eq!(command(&json!({"cmd": cmd})), Ok(cmd));
         }
