@@ -8,7 +8,8 @@
     "./odpowiedzi": "./src/odpowiedzi.ts",
     "./cdc": "./src/cdc.ts",
     "./podsumowanie": "./src/podsumowanie.ts",
-    "./nauka": "./src/nauka.ts"
+    "./nauka": "./src/nauka.ts",
+    "./zrodlo": "./src/zrodlo.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests"

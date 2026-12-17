@@ -60,6 +60,14 @@ export interface HeartwoodPort {
    * `MEMORY.md` line; rejects with a code (`NO_FOLDER`, `WRITE_FAILED`, …).
    */
   forgetMemory(folder: string, file: string): Promise<{ file: boolean; line: boolean }>;
+  /**
+   * Reads the source (`Prywatne/…`) and the installed copy (`.claude/…`)
+   * of a private skill or agent: `{ "<path>": bytes }` each; rejects with
+   * a code (`BAD_REQUEST`, `TOO_BIG`, `READ_FAILED`, `NO_FOLDER`, …).
+   */
+  readItemSource(folder: string, kind: 'skill' | 'agent', handle: string): Promise<{ source: Record<string, number[]>; installed: Record<string, number[]> }>;
+  /** Writes `files` into the source of a private skill or agent and removes the `remove` paths; rejects with a code (`WRITE_FAILED`, …). */
+  writeItemSource(folder: string, kind: 'skill' | 'agent', handle: string, files: Record<string, number[]>, remove: string[]): Promise<unknown>;
   /** OS picker for files under `root`; `[]` when cancelled. */
   pickFiles(root: string): Promise<string[]>;
 }

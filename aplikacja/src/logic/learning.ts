@@ -7,12 +7,15 @@
 // as `/cognifly:naucz-przyjmij|odrzuc|usun|cofnij` in Claude, through
 // the same code (`@cognifly/wspolne/nauka`). After a decision CDC
 // confirmed, the note it came from leaves Claude's memory in the company
-// folder; the app reads no other memory file.
+// folder; the app reads no other memory file. Undoing a private skill or
+// agent also brings its source in Heartwood back to the pinned release
+// (`@cognifly/wspolne/zrodlo`, the same rules as the CLI).
 import { CdcError, type CdcClient, type CdcMeItem, type MeWorkRules, type WorkRule, type WorkRuleProposal } from '@cognifly/wspolne/cdc';
 import {
   decideProposal, learningRefusal, parseRelease, undoItem, undoRule, type Decision, type DecisionResult, type MemoryCleanup, type Outcome, type ReleaseResult,
 } from '@cognifly/wspolne/nauka';
 import { komunikat } from '@cognifly/wspolne/odpowiedzi';
+import { installedRelease, pinWithSource, places, type SourcePorts, type SourceResult, type Tree } from '@cognifly/wspolne/zrodlo';
 import { shortDate } from './actions.js';
 import { cdcFailure, readWithRetry } from './cdc-session.js';
 import { errorCode, LoginRequiredError, RefusalError } from './errors.js';
@@ -228,6 +231,12 @@ export interface DecisionDeps {
   forget(folder: string, file: string): Promise<{ file: boolean; line: boolean }>;
   /** `heartwood skille aktualizuj` (`''` = everything) in the company folder; rejects with a code. */
   update(name: string): Promise<{ code: number; stdout: string }>;
+  /** `heartwood skille --json` in the company folder; rejects with a code. */
+  list(): Promise<{ code: number; stdout: string }>;
+  /** The source and the installed copy of a private item (`{ "<path>": bytes }`); rejects with a code. */
+  readSource(folder: string, kind: 'skill' | 'agent', handle: string): Promise<{ source: Record<string, number[]>; installed: Record<string, number[]> }>;
+  /** Writes `files` into the source of a private item and removes the `remove` paths; rejects with a code. */
+  writeSource(folder: string, kind: 'skill' | 'agent', handle: string, files: Record<string, number[]>, remove: string[]): Promise<unknown>;
   log?(line: string): void;
 }
 
@@ -424,24 +433,80 @@ export async function undoRuleVersion(deps: DecisionDeps, id: number): Promise<A
   }
 }
 
+/** Bytes of the Tauri command → a tree of the shared code, and back. */
+const toTree = (o: Record<string, number[]>): Tree => new Map(Object.entries(o).map(([k, v]) => [k, Uint8Array.from(v)]));
+const fromTree = (t: Tree): Record<string, number[]> => Object.fromEntries([...t].map(([k, v]) => [k, Array.from(v)]));
+
+/**
+ * The ports of the shared source flow in the company folder.
+ *
+ * Call: `sourcePorts(deps, folder, 'skill', 'pisma')`.
+ * Output: `SourcePorts`; without a folder every port fails, so the
+ * source is left alone and the result says why.
+ */
+function sourcePorts(deps: DecisionDeps, folder: string, kind: 'skill' | 'agent', handle: string): SourcePorts {
+  const logged = async <T>(what: string, f: () => Promise<T>): Promise<T> => {
+    if (!folder) throw NO_FOLDER;
+    try {
+      return await f();
+    } catch (e) {
+      deps.log?.(`learning source ${what}: ${typeof e === 'string' && /^[A-Z_]{1,40}$/.test(e) ? e : errorCode(e)}`);
+      throw e;
+    }
+  };
+  return {
+    installed: () => logged('list', async () => installedRelease((await deps.list()).stdout, kind, places(kind, handle).name)),
+    read: () => logged('read', async () => {
+      const t = await deps.readSource(folder, kind, handle);
+      return { source: toTree(t.source), installed: toTree(t.installed) };
+    }),
+    update: () => logged('update', () => deps.update('')),
+    // removes only what was read and the target lacks: a file added since stays (as in the CLI)
+    write: (target, current) => logged('write', async () => {
+      await deps.writeSource(folder, kind, handle, fromTree(target), [...current.keys()].filter((k) => !target.has(k)));
+    }),
+  };
+}
+
+/**
+ * Sentence about the source after an undo.
+ *
+ * Call: `sourceText(r.zrodlo)`.
+ */
+function sourceText(z: SourceResult | undefined): string {
+  if (!z) return '';
+  if (z.stan === 'PRZYWROCONE') return `Pobrano je na dysk i przywrócono źródło (${z.sciezka}), więc następne wydanie nie wróci do cofniętej zmiany.`;
+  if (z.stan === 'ZGODNE') return `Pobrano je na dysk; źródło (${z.sciezka}) już mu odpowiada.`;
+  return z.komunikat ?? `Źródło (${z.sciezka}) zostało bez zmian.`;
+}
+
 /**
  * Takes a private skill or agent back to its previous release (button
- * "Cofnij", like `/cognifly:naucz-cofnij skill <name>`), then downloads it.
+ * "Cofnij", like `/cognifly:naucz-cofnij skill <name>`), downloads it and
+ * brings its source in Heartwood back to it.
  *
  * Call: `await undoItemRelease(deps, 'skill', 'pisma')`.
- * Output: `{ok, text}`.
+ * Output: `{ok, text}`. Like the CLI (`@cognifly/wspolne/zrodlo`): the
+ * source is overwritten only when it held exactly the release installed
+ * before; else it stays and the text says why and what to do.
  * Throws: `RefusalError` without a CDC client; `LoginRequiredError`.
  */
 export async function undoItemRelease(deps: DecisionDeps, kind: 'skill' | 'agent', handle: string): Promise<ActionResult> {
   const client = await deps.cdc();
-  let r: Outcome;
+  const folder = await deps.folder();
+  // the command downloads and restores together; a download elsewhere first would make the source look edited
+  const retry = (n: number): string => `Powtórz w Claude: /cognifly:naucz-cofnij ${kind} ${handle} ${n} (nie pobieraj go wcześniej na ekranie Skille i agenci: komenda sama je pobierze i przywróci źródło).`;
+  let r: Outcome & { zrodlo?: SourceResult };
   try {
-    r = await undoItem(client, kind, handle);
+    r = await pinWithSource(sourcePorts(deps, folder, kind, handle), { kind, handle, retry }, () => undoItem(client, kind, handle));
   } catch (e) {
     return { ok: false, text: failText(e) };
   }
   if (r.stan !== 'OK') return { ok: false, text: r.komunikat ?? 'Nie udało się.' };
-  return { ok: true, text: `${kind === 'agent' ? 'Agent' : 'Skill'} ${handle} wrócił do wydania ${String(r.n)}. ${await download(deps, kind)}` };
+  const done = `${kind === 'agent' ? 'Agent' : 'Skill'} ${handle} wrócił do wydania ${String(r.n)}.`;
+  if (!folder) return { ok: false, text: `${done} ${FOLDER_DOWN} Źródło (${places(kind, handle).source}) zostało bez zmian; gdy folder zadziała, ${retry(Number(r.n)).replace(/^P/, 'p')}` };
+  // the undo is in CDC either way; a source left as it was is shown as a problem: the next release would bring the change back
+  return { ok: r.zrodlo?.stan !== 'NIE_PRZYWROCONO', text: `${done} ${sourceText(r.zrodlo)}`.trim() };
 }
 
 /** A change the person asks for on the screen, before it is confirmed. */
@@ -492,7 +557,10 @@ export function confirmation(a: LearningAction): Confirmation {
     case 'undoItem':
       return {
         title: `Cofnąć ${what(a.item.kind)} ${a.item.handle}?`,
-        lines: [`CDC przypnie wydanie sprzed obecnego${a.item.n !== null ? ` (${a.item.n})` : ''}, a aplikacja pobierze je na dysk.`],
+        lines: [
+          `CDC przypnie wydanie sprzed obecnego${a.item.n !== null ? ` (${a.item.n})` : ''}, a aplikacja pobierze je na dysk.`,
+          `Źródło w Heartwood (${places(a.item.kind, a.item.handle).source}) wróci do tego wydania, jeśli nie ma w nim Twoich zmian; inaczej zostanie bez zmian, a aplikacja powie dlaczego.`,
+        ],
         button: 'Cofnij',
       };
   }

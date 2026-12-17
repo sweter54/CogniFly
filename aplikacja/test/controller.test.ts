@@ -118,6 +118,8 @@ function fakeHeartwood() {
       return hw.itemText;
     }),
     pickFiles: vi.fn(async () => hw.picked),
+    readItemSource: vi.fn(async () => ({ source: {}, installed: {} })),
+    writeItemSource: vi.fn(async () => ({ written: 0, removed: 0 })),
   };
   return { hw, port };
 }
@@ -932,7 +934,7 @@ describe('Controller', () => {
       const { c, ports, hw } = setup({ workFolder: '/Users/m/repo', tasks: [task(1)] });
       const v = await c.start();
       expect(ports.heartwood.info).toHaveBeenCalledWith('pilot');
-      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'forgetMemory', 'info', 'itemText', 'pickFiles', 'release', 'skills']);
+      expect(Object.keys(ports.heartwood).sort()).toEqual(['call', 'forgetMemory', 'info', 'itemText', 'pickFiles', 'readItemSource', 'release', 'skills', 'writeItemSource']);
       expect(v.files.info).toEqual({ state: 'running', root: ROOT, company: 'pilot' });
       expect(hw.callFolders[0]).toBe(ROOT);
     });
@@ -2200,15 +2202,17 @@ describe('skills and agents', () => {
       await expect(c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'moj-pisma' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     });
 
-    it('"Cofnij" a private skill pins the earlier release and downloads it', async () => {
+    it('"Cofnij" a private skill pins the earlier release, downloads it and checks the source', async () => {
       const { c, state, hw } = await running();
       state.cdcAnswer['/me/items'] = [200, { items: [{ kind: 'skill', id: 'skl_1', handle: 'pisma', scope: 'osoba', source: 'heartwood', n: 2 }] }];
       state.cdcAnswer['/skills/skl_1/releases'] = [200, [{ n: 1, pinned: false }, { n: 2, pinned: true }]];
       state.cdcAnswer['/pin'] = [200, {}];
       const out = await c.handlers()['learning.undoItem']!({ kind: 'skill', handle: 'pisma' }) as ActionResult;
-      expect(out.ok).toBe(true);
+      expect(out.ok).toBe(false); // pinned, but the source could not follow: shown as a problem
       expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', body: { n: 1 } });
-      expect(hw.skillCalls.at(-1)).toBe('');
+      // list before the pin, download, list after (the fake client installs nothing: the source stays)
+      expect(hw.skillCalls.slice(-3)).toEqual([null, '', null]);
+      expect(out.text).toContain('Wydanie 1 jest przypięte, ale nie udało się go pobrać');
     });
 
     it('"Przejrzyj w Claude" opens a new session in the company folder with /cognifly:naucz', async () => {
