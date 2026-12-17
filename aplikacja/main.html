@@ -297,6 +297,21 @@
           </span>
           <code id="files-root" class="path muted" aria-label="Folder plików firmy na tym komputerze"></code>
         </div>
+        <ul id="files-issues" class="issue-lines"></ul>
+        <div id="files-body" hidden>
+          <section id="files-attention" hidden>
+            <h2 id="attention-title">Wymaga uwagi</h2>
+            <p class="hint">Te pliki nie wysłały się same albo ktoś zmienił je równolegle.</p>
+            <ul id="files-issue-tree" class="file-tree" role="tree"></ul>
+          </section>
+          <section id="files-waiting" hidden>
+            <h2 id="waiting-title">Czeka na wysłanie</h2>
+            <p class="hint">Heartwood wysyła zmiany sam, gdy plik jest zapisany. Możesz wysłać je od razu.</p>
+            <ul id="files-waiting-list" class="file-tree"></ul>
+            <div class="actions" id="files-send-all"></div>
+          </section>
+          <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
+        </div>
         <section id="work-section">
           <h2>Praca w toku</h2>
           <p class="hint">Zapisana w chmurze; na innym komputerze wznowisz ją przyciskiem „Kontynuuj w Edytorze”.</p>
@@ -304,21 +319,6 @@
           <ul id="work-list" class="file-tree"></ul>
           <p id="work-empty" class="muted" hidden>Brak zapisanego stanu pracy.</p>
         </section>
-        <ul id="files-issues" class="issue-lines"></ul>
-        <div id="files-body" hidden>
-          <section id="files-waiting" hidden>
-            <h2 id="waiting-title">Czeka na wysłanie</h2>
-            <p class="hint">Heartwood wysyła zmiany sam, gdy plik jest zapisany. Możesz wysłać je od razu.</p>
-            <ul id="files-waiting-list" class="file-tree"></ul>
-            <div class="actions" id="files-send-all"></div>
-          </section>
-          <section id="files-attention" hidden>
-            <h2 id="attention-title">Wymaga uwagi</h2>
-            <p class="hint">Te pliki nie wysłały się same albo ktoś zmienił je równolegle.</p>
-            <ul id="files-issue-tree" class="file-tree" role="tree"></ul>
-          </section>
-          <p id="files-ok" class="muted" hidden>Nic nie wymaga uwagi. Pliki zadania są w karcie każdego zadania.</p>
-        </div>
       </section>
 
       <section id="screen-learning" hidden>

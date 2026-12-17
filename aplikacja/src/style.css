@@ -113,7 +113,7 @@ h2 { font-size: 14px; margin: 18px 0 6px; }
 .task .saved { margin: 0 0 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .notifications { list-style: none; margin: 0 0 12px; padding: 0; }
 .notifications li { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.notifications li span { flex: 1 1 100%; min-width: 0; overflow-wrap: break-word; }
+.notifications li span { flex: 1 1 12em; min-width: 0; overflow-wrap: break-word; }
 .notifications li button { padding: 4px 10px; font-size: .85rem; }
 #tasks-note { margin-bottom: 8px; border-radius: 8px; }
 
@@ -577,3 +577,20 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 /* Destructive actions: "Usuń" is never the primary-looking button. */
 button.danger { background: var(--error); color: var(--on-accent); }
 button.danger.secondary { background: transparent; color: var(--error); border-color: var(--error); }
+
+/* Pliki screen: actions of a row are always visible (hover is not discoverable) and big enough to hit. */
+#screen-files .node-row { flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px; }
+#screen-files .node-row .row-actions { position: static; transform: none; opacity: 1; pointer-events: auto; margin-left: auto; padding: 0; background: none; }
+#screen-files .node-row .row-actions button, #screen-files .node-row button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+#screen-files .node-toggle { min-height: 28px; align-items: center; }
+/* Notifications: one tight line each; the task they are about already carries a "nowe" mark in the list. */
+.notifications li { gap: 4px 8px; }
+.notifications li > .muted { flex: none; font-size: 12px; }
+.notifications li button { flex: none; white-space: nowrap; }
+.row-main .mark { font-size: 12px; }
+.fresh { color: var(--accent, #60a5fa); font-weight: 600; font-size: 12px; }
+/* Narrow window: the address goes, "Wyloguj" stays on the first line. */
+@media (max-width: 520px) { #who { display: none; } header.top { flex-wrap: nowrap; } }
+.action-item.more { grid-column: 1 / -1; }
+.action-item.more summary { cursor: pointer; color: var(--accent-ink); font-size: 13px; padding: 4px 0; min-height: 28px; display: flex; align-items: center; }
+.action-item.more .more-list { margin: 6px 0 0; }

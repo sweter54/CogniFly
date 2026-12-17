@@ -74,7 +74,7 @@ describe('statusText', () => {
   });
 
   it('an_inactive_row_is_ready_or_unavailable_with_the_reason', () => {
-    expect(statusText(row({}))).toBe('gotowa');
+    expect(statusText(row({}))).toBe('dostępna');
     expect(statusText(row({ ready: false, reason: 'firma nie ma licencji na CogniFly.' }))).toBe('niedostępna — firma nie ma licencji na CogniFly.');
   });
 });

@@ -112,6 +112,35 @@ function sendFromDialog(ctx: CardContext, work: () => Promise<Outcome>, onError?
   }).finally(() => { btn.disabled = false; });
 }
 
+/** Actions that are rare or final: with two or more of them they sit under "Więcej". */
+const RARE: ReadonlySet<Action> = new Set<Action>(['przekaz', 'zmien_kandydatow', 'nie_moge', 'zakoncz', 'anuluj']);
+
+/** Ids of cards whose "Więcej" is open (the card is redrawn on every refresh). */
+const moreOpen = new Set<string>();
+
+/**
+ * The "Więcej" row: the rare actions folded into one disclosure.
+ *
+ * Call: `moreRow(rows, li)`. Expects: the rows of the rare actions.
+ * Output: the `<li>` spanning the whole grid; it stays open across redraws of the card.
+ */
+function moreRow(rows: HTMLLIElement[], li: HTMLElement): HTMLLIElement {
+  const key = li.dataset.id ?? '';
+  const item = document.createElement('li');
+  item.className = 'action-item more';
+  const d = document.createElement('details');
+  d.open = moreOpen.has(key);
+  d.addEventListener('toggle', () => { if (d.open) moreOpen.add(key); else moreOpen.delete(key); });
+  const sum = document.createElement('summary');
+  sum.textContent = 'Więcej';
+  const list = document.createElement('ul');
+  list.className = 'action-list more-list';
+  list.append(...rows);
+  d.append(sum, list);
+  item.append(d);
+  return item;
+}
+
 /**
  * Builds the action rows of a task.
  *
@@ -124,7 +153,9 @@ function sendFromDialog(ctx: CardContext, work: () => Promise<Outcome>, onError?
  */
 export function wireActions(li: HTMLElement, task: Task, ctx: CardContext): void {
   const actions = actionsFor(task, ctx.sub, { hasThread: ctx.thread !== undefined, takenHere: ctx.takenHere });
-  part<HTMLElement>(li, '.action-list').replaceChildren(...actions.flatMap((a) => rowsFor(task, a, ctx)));
+  const shown = actions.filter((a) => !RARE.has(a)).flatMap((a) => rowsFor(task, a, ctx));
+  const rare = actions.filter((a) => RARE.has(a)).flatMap((a) => rowsFor(task, a, ctx));
+  part<HTMLElement>(li, '.action-list').replaceChildren(...shown, ...(rare.length > 1 ? [moreRow(rare, li)] : rare));
   const draft = drafts.get(task.id);
   if (draft && !actions.includes(draft.action)) {
     drafts.delete(task.id);
