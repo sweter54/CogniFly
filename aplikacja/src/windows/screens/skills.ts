@@ -153,8 +153,10 @@ export function mountSkills(call: Call): SkillsScreen {
    */
   async function load(): Promise<void> {
     try {
+      if (!view) setStatus('Wczytuję skille i agentów…', 'info'); // the first read takes a moment; a blank screen looks broken
       view = await call('skills.list', {}, LIST_WAIT_MS) as SkillsView;
       draw(view);
+      setStatus('', 'info');
     } catch (e) {
       setStatus(messageFor(e), 'error');
     } finally {
@@ -532,7 +534,7 @@ export function mountSkills(call: Call): SkillsScreen {
   }
 
   /**
-   * Draws "Do wydania" (in "Zainstalowane"): private ones for "Moje", the
+   * Draws "Do opublikowania" (in "Zainstalowane"): private ones for "Moje", the
    * company's for "Firma" to a person who may release them, both for
    * "Wszystkie".
    *
@@ -542,7 +544,7 @@ export function mountSkills(call: Call): SkillsScreen {
   function drawSources(v: SkillsView): void {
     const list = panel !== 'zainstalowane' ? [] : v.sources.filter((s) => (s.scope === 'osoba' ? inFilter('moje', filter) : s.canRelease && inFilter('firma', filter)));
     byId('skills-sources').hidden = list.length === 0;
-    byId('sources-hint').textContent = 'Skille i agenci, które możesz wydać: Twoje prywatne i firmy (jeśli masz prawo).';
+    byId('sources-hint').textContent = 'Skille i agenci, które możesz opublikować: Twoje prywatne i firmy (jeśli masz prawo).';
     fill('sources-list', list.map((s) => {
       const go = button('Opublikuj…', 'secondary act');
       go.addEventListener('click', () => void openRelease(s));

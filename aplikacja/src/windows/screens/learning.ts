@@ -42,6 +42,22 @@ export interface LearningScreen {
 }
 
 /**
+ * Builds the text paragraph of a proposal or rule: `code` spans in the text
+ * (the way Claude writes file formats) become code elements, not raw backticks.
+ *
+ * Call: `learnText(text)`. Expects: any text (it is foreign data: only text nodes are made).
+ * Output: the `<p class="learn-text">`; an unpaired backtick stays as it is.
+ */
+function learnText(text: string): HTMLParagraphElement {
+  const p = el('p', '', 'learn-text') as HTMLParagraphElement;
+  text.split(/(`[^`\n]+`)/).forEach((part) => {
+    if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) p.append(el('code', part.slice(1, -1)));
+    else if (part !== '') p.append(document.createTextNode(part));
+  });
+  return p;
+}
+
+/**
  * Builds the row of a proposal.
  *
  * Call: `proposalItem(row, ask, admin, review)`.
@@ -53,7 +69,7 @@ export interface LearningScreen {
  */
 function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => void): HTMLLIElement {
   const li = document.createElement('li');
-  li.append(el('p', p.text, 'learn-text'));
+  li.append(learnText(p.text));
   const meta = el('div', '', 'learn-meta');
   const level = el('span', p.firmSkill ? 'Skill firmy' : LEVEL_LABEL[p.level], 'badge');
   meta.append(el('strong', `Propozycja ${p.id}`), level, el('span', SOURCE_LABEL[p.source]));
@@ -92,7 +108,7 @@ function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => vo
  */
 function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
   const li = document.createElement('li');
-  li.append(el('p', r.text, 'learn-text'));
+  li.append(learnText(r.text));
   const meta = el('div', '', 'learn-meta');
   meta.append(el('span', `Reguła ${r.id}`));
   if (r.skill) meta.append(el('span', `skill: ${r.skill}`, 'badge'));
