@@ -277,6 +277,8 @@ describe('"Dostępne"', () => {
     expect(visibleOffers(out, 'wszystkie', 'anthropics').map((o) => o.catalogKey)).toEqual(['ext-pdf']);
     expect(visibleOffers(out, 'firma', '')).toEqual([]);
     expect(panelCounts([], out, 'mcs', '')).toEqual({ zainstalowane: 0, dostepne: 5 });
+    expect(panelCounts([], out, 'firma', '')).toEqual({ zainstalowane: 0, dostepne: panelCounts([], out, 'wszystkie', '').dostepne });
+    expect(panelCounts([], out, 'moje', '').dostepne).toBeGreaterThan(0);
   });
 
   it('names the state and what installing means', () => {

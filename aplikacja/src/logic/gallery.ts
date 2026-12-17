@@ -414,11 +414,12 @@ export function visibleOffers(list: readonly OfferItem[], filter: SourceFilter, 
  * Counters of the panels.
  *
  * Call: `panelCounts(items, offers, filter, query)`.
- * Output: how many rows each panel shows with this filter and search.
+ * Output: how many rows each panel shows with this search and the filter
+ * it would have after switching to it (`filterFor`).
  */
 export function panelCounts(items: readonly GalleryItem[], list: readonly OfferItem[], filter: SourceFilter, query: string): Record<Panel, number> {
-  const g = installedGroups(items, filter, query);
-  return { zainstalowane: g.todo.length + g.rest.length, dostepne: visibleOffers(list, filter, query).length };
+  const g = installedGroups(items, filterFor('zainstalowane', filter), query);
+  return { zainstalowane: g.todo.length + g.rest.length, dostepne: visibleOffers(list, filterFor('dostepne', filter), query).length };
 }
 
 /**
