@@ -693,6 +693,17 @@ describe('Controller', () => {
     expect(state.cdcCalls.map((x) => x.body)).toEqual([{ ids: ['n2'] }]);
   });
 
+  it('notifications.readAll marks every entry of the page and shows the rest after the refresh', async () => {
+    const { c, state } = setup();
+    state.notes = [note(1), note(2)];
+    state.unread = 5;
+    await c.start();
+    expect(c.current()).toMatchObject({ unread: 5 });
+    await c.handlers()['notifications.readAll']!({});
+    expect(state.cdcCalls.map((x) => x.body)).toEqual([{ ids: ['n1', 'n2'] }]);
+    expect(c.current().notifications).toEqual([]);
+  });
+
   it('saved_state_label_shows_date_and_machine_from_cdc_context_list; no_context_routes_in_cdc_means_no_label_and_no_error', async () => {
     const { c, state } = setup({ tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
     const v = await c.start();
@@ -1359,6 +1370,18 @@ describe('Controller', () => {
       expect(sent).toEqual([{ cmd: 'send', space: 'ws:a', paths: ['x.xlsx'], keepLock: true }]);
       await expect(c.handlers()['files.send']!({ space: 'ws:a', path: '../x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       await expect(c.handlers()['files.send']!({ space: 'ws:a' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    });
+
+    it('task.history reads events and results, newest first, and names a part CDC refused', async () => {
+      const { c, state } = setup({ tasks: [task(1, 'w_trakcie')] });
+      state.cdcAnswer['/events'] = [200, [{ kind: 'created', at: '2026-12-01T10:00:00Z', actor: 'system:connector-mail' }, { kind: 'state_changed', at: '2026-12-02T10:00:00Z', actor: ME, data: { from: 'wolne', to: 'w_trakcie' } }]];
+      state.cdcAnswer['/results'] = [500, { code: 'BLAD' }];
+      await c.start();
+      const r = await c.handlers()['task.history']!({ id: 'zad_0123456789ab' }) as { id: string; history: { events: { text: string }[]; results: unknown[]; missing: string[] } };
+      expect(r.history.events.map((e) => e.text)).toEqual(['Stan: Do wzięcia → W trakcie', 'Zadanie utworzone']);
+      expect(r.history.results).toEqual([]);
+      expect(r.history.missing).toEqual(['wyniki']);
+      await expect(c.handlers()['task.history']!({ id: 'zle' })).rejects.toMatchObject({ code: 'BAD_TASK_ID' });
     });
 
     it('files.reveal opens the local folder of a selected space under the root', async () => {

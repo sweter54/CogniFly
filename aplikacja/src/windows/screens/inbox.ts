@@ -14,6 +14,7 @@ import type { InboxView } from '../protocol.js';
 import { button, byId, copyText, el, flasher, markCurrent, messageFor, setStatus, type Call } from '../ui.js';
 import { closeActionDialogUnless, wireActions, type Outcome } from './task-actions.js';
 import { wireFiles } from './task-files.js';
+import { wireHistory } from './task-history.js';
 
 /** Handle returned by `mountInbox`. */
 export interface InboxScreen {
@@ -160,6 +161,7 @@ export function mountInbox(call: Call): InboxScreen {
       sub: v.sub, thread: v.threads[task.id], takenHere: v.takenHere.includes(task.id), call, act, report, people,
     });
     wireFiles(li, task.id, filesState, call);
+    wireHistory(li, task.id, call, nameOf);
     li.addEventListener('click', (e) => {
       if (!(e.target as HTMLElement).closest('button, input, select, textarea, details')) opened(task.id);
     });
@@ -370,7 +372,8 @@ export function mountInbox(call: Call): InboxScreen {
     renderSidebar(sectionCounts(next.tasks, next.sub), next.notifications.length);
     byId('section-title').textContent = SECTION_TITLES[section];
     const showNotes = section === 'nowe' && next.notifications.length > 0;
-    byId('notifications-title').hidden = !showNotes;
+    byId('notifications-head').hidden = !showNotes;
+    byId('notifications-more').textContent = showNotes && next.unread > next.notifications.length ? `Pokazano ${next.notifications.length} z ${next.unread}` : '';
     byId('notifications').replaceChildren(...(showNotes ? next.notifications.map((n) => notificationItem(n, next.tasks.find((t) => t.id === n.taskId))) : []));
     const focusedRow = document.activeElement?.closest<HTMLElement>('.row-task')?.dataset.id;
     byId('rows').replaceChildren(...shown.map(row));
@@ -440,6 +443,11 @@ export function mountInbox(call: Call): InboxScreen {
   }
 
   byId('refresh').addEventListener('click', refresh);
+  byId('notifications-read-all').addEventListener('click', () => void report(async () => {
+    await call('notifications.readAll', {});
+    render(await call('inbox.get', {}));
+    return { text: 'Oznaczono jako przeczytane.', kind: 'ok' };
+  }));
   const search = byId<HTMLInputElement>('task-search');
   search.addEventListener('input', () => { query = search.value; if (view) render(view); });
   search.addEventListener('keydown', (e) => {

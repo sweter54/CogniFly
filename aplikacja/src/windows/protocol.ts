@@ -6,6 +6,7 @@ import type { Membership } from '../logic/api.js';
 import type { Licence } from '../logic/company-rows.js';
 import type { ActionResult, LearningView } from '../logic/learning.js';
 import type { ChoicesView, FirmInstallResult, ItemText, SkillsView } from '../logic/skills-service.js';
+import type { TaskHistory } from '../logic/task-history.js';
 import type { SavedWork } from '../logic/work-context.js';
 import type { FilesView, HwAdopted, HwBrowse, HwSettingName, HwVersion, HwWorkFiles } from '../logic/heartwood.js';
 
@@ -155,6 +156,8 @@ export interface Methods {
   'task.opened': { params: { id: string }; result: { ok: true } };
   /** Marks notifications read (ids from the view). */
   'notifications.read': { params: { ids: string[] }; result: { ok: true } };
+  /** Marks every notification of the page in the view read (the next page shows after the refresh). */
+  'notifications.readAll': { params: Record<string, never>; result: { ok: true } };
   'config.pickFolder': { params: { current: string }; result: { path: string | null } };
   'config.setWorkFolder': { params: { path: string }; result: { ok: true } };
   'heartwood.setting': { params: { name: HwSettingName; mins: number }; result: FilesView };
@@ -177,6 +180,8 @@ export interface Methods {
   /** With `space` + `path` one lock, else every visible lock. */
   'task.releaseFiles': { params: { id: string; space?: string; path?: string }; result: { paths: string[] } };
   /** Locks and versions of the task's work; `me` is the user's `sub`. */
+  /** Newest-first history and results of a task. */
+  'task.history': { params: { id: string }; result: { id: string; history: TaskHistory } };
   'task.files': { params: { id: string }; result: { id: string; files: HwWorkFiles; me: string | null } };
   /** One folder level of a space (`folder` omitted = root). */
   'files.tree': { params: { space: string; folder?: string }; result: HwBrowse };

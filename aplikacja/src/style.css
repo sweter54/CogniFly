@@ -551,6 +551,29 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .learn-list .learn-actions { display: flex; gap: 6px; margin-top: 6px; }
 #learn-lines p { margin: 6px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 
+.notes-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 10px 0 4px; }
+.notes-head[hidden] { display: none; }
+.notes-head h2 { margin: 0; font-size: 15px; }
+.notes-head .secondary { margin-left: auto; }
+
+/* Command palette (⌘K). */
+#palette-dialog { padding: 10px; width: min(92vw, 34rem); margin-top: 12vh; }
+#palette-dialog input { width: 100%; }
+#palette-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 50vh; overflow: auto; }
+#palette-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+#palette-list li[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+#palette-list .hint { color: var(--muted); font-size: 12px; flex: none; }
+#palette-list:empty::after { content: "Nic nie pasuje."; display: block; padding: 7px 10px; color: var(--muted); }
+
+/* "Historia i wyniki" of a task card. */
+.task-history { margin-top: 10px; font-size: 13px; }
+.task-history summary { cursor: pointer; color: var(--accent); }
+.task-history h4 { margin: 10px 0 4px; font-size: 13px; }
+.history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.history-list li { display: grid; gap: 1px; overflow-wrap: anywhere; }
+.history-list .when { color: var(--muted); font-size: 12px; }
+.history-list:empty::after { content: "Brak."; color: var(--muted); }
+
 /* Destructive actions: "Usuń" is never the primary-looking button. */
 button.danger { background: var(--error); color: var(--on-accent); }
 button.danger.secondary { background: transparent; color: var(--error); border-color: var(--error); }
