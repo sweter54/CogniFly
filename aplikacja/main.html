@@ -173,63 +173,89 @@
         <p id="skills-note" class="hint" role="status" hidden></p>
         <div class="actions start"><button type="button" id="skills-go-files" data-go="files" hidden>Przejdź do ekranu Pliki</button></div>
         <ul id="skills-report" class="issue-lines"></ul>
-        <div id="skills-gallery" hidden>
-          <input type="search" id="skills-search" class="gallery-search" placeholder="Szukaj: co chcesz zrobić, nazwa, opis…" aria-label="Szukaj skilli i agentów" autocomplete="off" spellcheck="false" />
-          <div class="gallery-tabs" role="tablist" aria-label="Skąd pochodzą">
-            <button type="button" role="tab" id="skills-tab-firma" data-tab="firma" aria-selected="true">Firma <span class="count"></span></button>
-            <button type="button" role="tab" id="skills-tab-mcs" data-tab="mcs" aria-selected="false">MCS <span class="count"></span></button>
-            <button type="button" role="tab" id="skills-tab-moje" data-tab="moje" aria-selected="false">Moje <span class="count"></span></button>
+        <div id="skills-gallery" class="market" hidden>
+          <div class="market-top">
+            <div class="gallery-tabs" role="tablist" aria-label="Panele">
+              <button type="button" role="tab" id="skills-panel-zainstalowane" data-panel="zainstalowane" aria-selected="true" aria-controls="skills-rows">Zainstalowane <span class="count"></span></button>
+              <button type="button" role="tab" id="skills-panel-dostepne" data-panel="dostepne" aria-selected="false" aria-controls="skills-rows">Dostępne <span class="count"></span></button>
+            </div>
+            <div class="market-tools">
+              <input type="search" id="skills-search" class="gallery-search" placeholder="Szukaj: co chcesz zrobić, nazwa, opis…" aria-label="Szukaj skilli i agentów" autocomplete="off" spellcheck="false" />
+              <div id="skills-filter" class="source-filter" role="group" aria-label="Źródło">
+                <button type="button" data-filter="wszystkie" aria-pressed="true">Wszystkie</button>
+                <button type="button" data-filter="firma" aria-pressed="false">Firma</button>
+                <button type="button" data-filter="mcs" aria-pressed="false">MCS</button>
+                <button type="button" data-filter="zewnetrzne" aria-pressed="false">Zewnętrzne</button>
+                <button type="button" data-filter="moje" aria-pressed="false">Moje</button>
+              </div>
+            </div>
           </div>
-          <p id="skills-tab-hint" class="hint"></p>
           <p id="skills-cdc-note" class="hint" hidden></p>
-          <ul id="skills-grid" class="gallery-grid" role="tabpanel"></ul>
-          <p id="skills-empty" class="gallery-empty" hidden></p>
-          <section id="skills-disabled" hidden>
-            <h2>Wyłączone dla wszystkich</h2>
-            <p class="hint">Tych agentów nikt teraz nie dostaje. Możesz włączyć je z powrotem.</p>
-            <ul id="skills-disabled-list" class="skill-list"></ul>
-          </section>
-          <section id="skills-sources" hidden>
-            <h2>Źródła</h2>
-            <p id="sources-hint" class="hint"></p>
-            <ul id="sources-list" class="skill-list"></ul>
-          </section>
-          <details id="skills-elsewhere" hidden><summary id="skills-elsewhere-title">Nie z Heartwood (tylko podgląd)</summary><ul id="skills-foreign" class="skill-list"></ul></details>
+          <p id="skills-panel-note" class="market-note" hidden></p>
+          <div id="skills-body" class="market-body" data-detail="false">
+            <div class="market-list">
+              <ul id="skills-rows" class="market-rows" role="listbox" aria-label="Skille i agenci" tabindex="0"></ul>
+              <p id="skills-empty" class="gallery-empty" hidden></p>
+              <section id="skills-disabled" class="market-extra" hidden>
+                <h2>Wyłączone dla wszystkich</h2>
+                <p class="hint">Tych agentów nikt teraz nie dostaje. Możesz włączyć je z powrotem.</p>
+                <ul id="skills-disabled-list" class="skill-list"></ul>
+              </section>
+              <section id="skills-sources" class="market-extra" hidden>
+                <h2>Źródła</h2>
+                <p id="sources-hint" class="hint"></p>
+                <ul id="sources-list" class="skill-list"></ul>
+              </section>
+              <details id="skills-elsewhere" class="market-extra" hidden><summary id="skills-elsewhere-title">Nie z Heartwood (tylko podgląd)</summary><ul id="skills-foreign" class="skill-list"></ul></details>
+            </div>
+            <article id="skills-detail" class="market-detail" aria-live="polite">
+              <button type="button" id="skill-detail-back" class="secondary">← Wszystkie</button>
+              <p id="skill-detail-none" class="market-none">Wybierz pozycję z listy, żeby zobaczyć szczegóły.</p>
+              <div id="skill-detail-body" hidden>
+                <header class="detail-head">
+                  <div class="detail-title-row"><span id="skill-detail-icon" class="card-icon" aria-hidden="true"></span><h2 id="skill-detail-title" tabindex="-1"></h2></div>
+                  <div id="skill-detail-badges" class="card-badges"></div>
+                  <div id="skill-detail-toggle" class="detail-toggle"></div>
+                </header>
+                <p id="skill-detail-description" class="detail-description"></p>
+                <section id="skill-detail-offer" class="detail-part detail-offer" hidden>
+                  <p id="skill-detail-offer-note" class="detail-offer-note"></p>
+                  <div id="skill-detail-offer-actions" class="actions start"></div>
+                </section>
+                <p id="skill-detail-scripts" class="detail-scripts" hidden>Zawiera skrypty. Uruchamiają się z Twoimi uprawnieniami; przed użyciem przejrzyj treść.</p>
+                <section class="detail-part">
+                  <h3>Jak użyć</h3>
+                  <div id="skill-detail-usage" class="detail-usage"></div>
+                </section>
+                <section id="skill-detail-skills-box" class="detail-part" hidden>
+                  <h3>Skille agenta</h3>
+                  <ul id="skill-detail-skills" class="chip-list"></ul>
+                </section>
+                <section id="skill-detail-news" class="detail-part">
+                  <h3 id="skill-detail-news-title">Co nowego</h3>
+                  <p id="skill-detail-note" class="detail-note"></p>
+                  <p id="skill-detail-by" class="hint"></p>
+                </section>
+                <section id="skill-detail-origin" class="detail-part" hidden>
+                  <h3>Pochodzenie</h3>
+                  <dl id="skill-detail-origin-facts" class="facts origin-facts"></dl>
+                </section>
+                <section class="detail-part">
+                  <h3>Podgląd</h3>
+                  <p id="skill-detail-preview-note" class="hint"></p>
+                  <pre id="skill-detail-preview" class="preview-text" tabindex="0" hidden></pre>
+                  <details id="skill-detail-files-box" hidden><summary id="skill-detail-files-title">Pliki</summary><ul id="skill-detail-files" class="file-names"></ul></details>
+                </section>
+                <div id="skill-detail-actions" class="actions start"></div>
+                <section id="skill-detail-admin" class="detail-part detail-admin" hidden>
+                  <h3 id="skill-detail-admin-title"></h3>
+                  <p id="skill-detail-admin-state" class="hint"></p>
+                  <div id="skill-detail-admin-actions" class="actions start"></div>
+                </section>
+              </div>
+            </article>
+          </div>
         </div>
-        <article id="skills-detail" class="gallery-detail" hidden>
-          <button type="button" id="skill-detail-back" class="secondary">← Wszystkie</button>
-          <header class="detail-head">
-            <div class="detail-title-row"><span id="skill-detail-icon" class="card-icon" aria-hidden="true"></span><h2 id="skill-detail-title"></h2></div>
-            <div id="skill-detail-badges" class="card-badges"></div>
-            <div id="skill-detail-toggle"></div>
-          </header>
-          <p id="skill-detail-description" class="detail-description"></p>
-          <section class="detail-part">
-            <h3>Jak użyć</h3>
-            <div id="skill-detail-usage" class="detail-usage"></div>
-          </section>
-          <section id="skill-detail-skills-box" class="detail-part" hidden>
-            <h3>Skille agenta</h3>
-            <ul id="skill-detail-skills" class="chip-list"></ul>
-          </section>
-          <section class="detail-part">
-            <h3 id="skill-detail-news-title">Co nowego</h3>
-            <p id="skill-detail-note" class="detail-note"></p>
-            <p id="skill-detail-by" class="hint"></p>
-          </section>
-          <section class="detail-part">
-            <h3>Podgląd</h3>
-            <p id="skill-detail-preview-note" class="hint"></p>
-            <pre id="skill-detail-preview" class="preview-text" tabindex="0" hidden></pre>
-            <details id="skill-detail-files-box" hidden><summary id="skill-detail-files-title">Pliki</summary><ul id="skill-detail-files" class="file-names"></ul></details>
-          </section>
-          <div id="skill-detail-actions" class="actions start"></div>
-          <section id="skill-detail-admin" class="detail-part detail-admin" hidden>
-            <h3 id="skill-detail-admin-title"></h3>
-            <p id="skill-detail-admin-state" class="hint"></p>
-            <div id="skill-detail-admin-actions" class="actions start"></div>
-          </section>
-        </article>
       </section>
 
       <section id="screen-files" hidden>

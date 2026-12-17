@@ -49,6 +49,12 @@
       "allow": [
         {
           "url": "claude://*"
+        },
+        {
+          "url": "https://github.com/*"
+        },
+        {
+          "url": "https://*.execute-api.*.amazonaws.com/panel/firma/*"
         }
       ]
     },

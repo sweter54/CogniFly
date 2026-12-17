@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { CdcAgent, CdcMeItem } from '@cognifly/wspolne/cdc';
+import type { CatalogEntry, CatalogOrigin } from '../src/logic/catalog.js';
 import {
-  disabledAgents, emptyText, firstTab, fold, galleryItems, lockedText, matches, skillFolder, summary, tabCounts, visible,
-  type ReleasableSource,
+  disabledAgents, emptyText, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
+  offerNote, offerState, offers, panelCounts, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
 } from '../src/logic/gallery.js';
 import { parseSkillsList, type SkillRow } from '../src/logic/skills.js';
 
@@ -17,12 +18,12 @@ const agent = (over: Partial<CdcAgent> & Pick<CdcAgent, 'id' | 'handle'>): CdcAg
   ({ title: over.handle, scope: 'firma', source: 'heartwood', status: 'aktywny', version: 1, ...over });
 
 describe('galleryItems', () => {
-  it('puts each row in its tab with the title without moj-', () => {
+  it('gives each row its source and the title without moj-, sorted by name', () => {
     const out = galleryItems(rows(
       item('test-faktury'), item('mcs-test-faktury', { source: 'MCS' }), item('moj-sprawdz-fakture', { source: 'prywatny' }),
     ), [], [], []);
-    expect(out.map((i) => [i.tab, i.title, i.name])).toEqual([
-      ['firma', 'test-faktury', 'test-faktury'], ['mcs', 'mcs-test-faktury', 'mcs-test-faktury'], ['moje', 'sprawdz-fakture', 'moj-sprawdz-fakture'],
+    expect(out.map((i) => [i.source, i.title, i.name])).toEqual([
+      ['mcs', 'mcs-test-faktury', 'mcs-test-faktury'], ['moje', 'sprawdz-fakture', 'moj-sprawdz-fakture'], ['firma', 'test-faktury', 'test-faktury'],
     ]);
   });
 
@@ -34,7 +35,7 @@ describe('galleryItems', () => {
   });
 
   it('joins CDC by name on disk for an older client and shows no switch then', () => {
-    const [b, p] = galleryItems(rows(item('moj-a', { source: 'prywatny' }), item('b')), [
+    const [p, b] = galleryItems(rows(item('moj-a', { source: 'prywatny' }), item('b')), [
       me({ id: 'skl_a', handle: 'a', scope: 'osoba', description: 'Prywatny opis.' }), me({ id: 'skl_b', handle: 'b', description: 'Firmowy.' }),
     ], [], []);
     expect(p).toMatchObject({ description: 'Prywatny opis.', toggle: null });
@@ -51,8 +52,8 @@ describe('galleryItems', () => {
       ['a', { on: true, lockedBy: [] }, 'aktualny', false, true],
       ['b', { on: false, lockedBy: [] }, 'wyłączony', false, false],
       ['c', { on: true, lockedBy: ['ksiegowa'] }, 'aktualny', false, true],
-      ['e', null, 'aktualny', false, true],
       ['moj-d', null, 'aktualny', false, true],
+      ['e', null, 'aktualny', false, true],
     ]);
   });
 
@@ -82,8 +83,8 @@ describe('galleryItems', () => {
       item('a', { state: 'nowy', installed: null }), item('b', { state: 'do aktualizacji' }), item('c', { state: 'do usunięcia', released: null }),
       item('d', { id: 'skl_d', off: true }),
     ), [], [], []);
-    expect(out.map((i) => [i.disk, i.pending, i.version])).toEqual([
-      ['do pobrania', true, 1], ['do pobrania', true, 1], ['do usunięcia', true, 1], ['do usunięcia', true, 1],
+    expect(out.map((i) => [i.disk, i.state, i.pending, i.version])).toEqual([
+      ['do pobrania', 'do pobrania', true, 1], ['do pobrania', 'aktualizacja', true, 1], ['do usunięcia', 'do usunięcia', true, 1], ['do usunięcia', 'do usunięcia', true, 1],
     ]);
   });
 
@@ -119,7 +120,7 @@ describe('disabledAgents', () => {
       agent({ id: 'agt_c', handle: 'c', status: 'wylaczony', canEdit: false }), agent({ id: 'agt_d', handle: 'd' }),
       agent({ id: 'agt_e', handle: 'e', status: 'wylaczony', scope: 'osoba' }), agent({ id: 'agt_f', handle: 'f-v2', status: 'wylaczony', source: 'katalog' }),
     ], items);
-    expect(out).toEqual([{ id: 'agt_b', title: 'b', tab: 'firma' }, { id: 'agt_e', title: 'e', tab: 'moje' }, { id: 'agt_f', title: 'f-v2', tab: 'mcs' }]);
+    expect(out).toEqual([{ id: 'agt_b', title: 'b', source: 'firma' }, { id: 'agt_e', title: 'e', source: 'moje' }, { id: 'agt_f', title: 'f-v2', source: 'mcs' }]);
   });
 });
 
@@ -136,22 +137,17 @@ describe('search', () => {
   });
 
   it('finds by name, description and the skills of an agent, every word', () => {
-    expect(items.filter((i) => matches(i, 'FAKTURY')).map((i) => i.name)).toEqual(['test-faktury', 'mcs-test-faktury']);
+    expect(items.filter((i) => matches(i, 'FAKTURY')).map((i) => i.name)).toEqual(['mcs-test-faktury', 'test-faktury']);
     expect(items.filter((i) => matches(i, 'miesiaca lacznie')).map((i) => i.name)).toEqual(['zamkniecie']);
     expect(items.filter((i) => matches(i, 'rozliczenia')).map((i) => i.name)).toEqual(['test-agent-faktur']);
     expect(items.filter((i) => matches(i, '  ')).length).toBe(4);
     expect(items.filter((i) => matches(i, 'faktury vat')).length).toBe(0);
   });
 
-  it('counts per tab and shows one tab', () => {
-    expect(tabCounts(items, 'faktur')).toEqual({ firma: 2, mcs: 1, moje: 0 });
-    expect(visible(items, 'firma', 'faktur').map((i) => i.name)).toEqual(['test-agent-faktur', 'test-faktury']);
-  });
-
-  it('opens the first tab with cards', () => {
-    expect(firstTab(items)).toBe('firma');
-    expect(firstTab(items.filter((i) => i.tab === 'mcs'))).toBe('mcs');
-    expect(firstTab([])).toBe('firma');
+  it('counts the panels with the filter and the search', () => {
+    expect(panelCounts(items, [], 'wszystkie', 'faktur')).toEqual({ zainstalowane: 3, dostepne: 0 });
+    expect(panelCounts(items, [], 'firma', 'faktur')).toEqual({ zainstalowane: 2, dostepne: 0 });
+    expect(installedGroups(items, 'firma', 'faktur').rest.map((i) => i.name)).toEqual(['test-agent-faktur', 'test-faktury']);
   });
 });
 
@@ -169,12 +165,142 @@ describe('card texts', () => {
     expect(lockedText(['a', 'b'])).toBe('potrzebny agentom a, b');
   });
 
-  it('tells how to make a skill in an empty "Moje"', () => {
-    expect(emptyText('moje', '')).toContain('Powiedz Claude «zapisz to jako skill»');
-    expect(emptyText('moje', 'x')).toBe('Nic nie pasuje do wyszukiwania.');
+  it('tells how to make a skill in an empty "Moje" and what "Dostępne" holds', () => {
+    expect(emptyText('zainstalowane', 'moje', '')).toContain('Powiedz Claude «zapisz to jako skill»');
+    expect(emptyText('zainstalowane', 'moje', 'x')).toBe('Nic nie pasuje do wyszukiwania.');
+    expect(emptyText('dostepne', 'firma', '')).toContain('z katalogu MCS');
+    expect(emptyText('dostepne', 'wszystkie', '')).toBe('Firma ma już wszystko, co MCS jej udostępnia.');
   });
 
   it('maps skill references to folders', () => {
     expect([skillFolder('a'), skillFolder('mcs/b'), skillFolder('moj/c')]).toEqual(['a', 'b', 'moj-c']);
+  });
+});
+
+const ORIGIN: CatalogOrigin = {
+  type: 'external', repo: 'anthropics/skills', path: 'document-skills/pdf', commit: 'a'.repeat(40),
+  licence: 'Apache-2.0', licenceFile: 'document-skills/pdf/LICENSE.txt', scripts: true,
+};
+const entry = (key: string, over: Partial<CatalogEntry> = {}): CatalogEntry =>
+  ({ key, kind: 'skill', handle: key, title: key, description: `Opis ${key}.`, version: 1, availableTo: 'yes', origin: null, ...over });
+
+describe('external items in "Zainstalowane"', () => {
+  it('joins the catalog key of /me/items with the origin, also with -vN', () => {
+    const out = galleryItems(rows(
+      item('pdf', { source: 'MCS', id: 'skl_1' }), item('vat', { source: 'MCS', id: 'skl_2' }), item('pdf2', { source: 'MCS', id: 'skl_3' }),
+      item('firmowy', { id: 'skl_4' }),
+    ), [
+      me({ id: 'skl_1', handle: 'pdf', source: 'katalog', catalogKey: 'ext-pdf' }), me({ id: 'skl_2', handle: 'vat', source: 'katalog', catalogKey: 'vat' }),
+      me({ id: 'skl_3', handle: 'pdf2', source: 'katalog', catalogKey: 'ext-pdf2-v3' }), me({ id: 'skl_4', handle: 'firmowy', catalogKey: 'ext-pdf' }),
+    ], [], [], [entry('ext-pdf', { origin: ORIGIN }), entry('vat'), entry('ext-pdf2', { origin: { ...ORIGIN, path: 'pdf2' } })]);
+    expect(out.map((i) => [i.name, i.source, i.catalogKey, i.origin?.path ?? null])).toEqual([
+      ['firmowy', 'firma', null, null],
+      ['pdf', 'zewnetrzne', 'ext-pdf', 'document-skills/pdf'],
+      ['pdf2', 'zewnetrzne', 'ext-pdf2-v3', 'pdf2'],
+      ['vat', 'mcs', 'vat', null],
+    ]);
+  });
+
+  it('stays MCS when the catalog is not there', () => {
+    const [i] = galleryItems(rows(item('pdf', { source: 'MCS', id: 'skl_1' })), [me({ id: 'skl_1', handle: 'pdf', source: 'katalog', catalogKey: 'ext-pdf' })], [], []);
+    expect([i!.source, i!.origin]).toEqual(['mcs', null]);
+  });
+});
+
+describe('list of "Zainstalowane"', () => {
+  const items = galleryItems(rows(
+    item('zeta'), item('alfa', { state: 'do aktualizacji' }), item('beta', { state: 'nowy', installed: null }),
+    item('gamma', { source: 'MCS' }), item('moj-delta', { source: 'prywatny', state: 'do usunięcia', released: null }),
+  ), [], [], []);
+
+  it('puts what needs doing first, the rest by name', () => {
+    const g = installedGroups(items, 'wszystkie', '');
+    expect(g.todo.map((i) => [i.name, i.state])).toEqual([['alfa', 'aktualizacja'], ['beta', 'do pobrania'], ['moj-delta', 'do usunięcia']]);
+    expect(g.rest.map((i) => i.name)).toEqual(['gamma', 'zeta']);
+  });
+
+  it('filters by source', () => {
+    expect(installedGroups(items, 'mcs', '').rest.map((i) => i.name)).toEqual(['gamma']);
+    expect(installedGroups(items, 'moje', '').todo.map((i) => i.name)).toEqual(['moj-delta']);
+    expect(installedGroups(items, 'zewnetrzne', '')).toEqual({ todo: [], rest: [] });
+  });
+
+  it('names the row state from the client row', () => {
+    const [r] = rows(item('x', { state: 'do aktualizacji' }));
+    expect(rowState(r!)).toBe('aktualizacja');
+    expect(rowState(rows(item('y', { state: 'do aktualizacji', installed: null }))[0]!)).toBe('do pobrania');
+  });
+});
+
+describe('"Dostępne"', () => {
+  const catalog = [
+    entry('ext-pdf', { origin: ORIGIN, title: 'PDF' }), entry('vat', { version: 3 }), entry('ksiegowa', { kind: 'agent', version: 2 }),
+    entry('tajny', { availableTo: 'on-request' }), entry('stary', { version: 2 }), entry('zawezony', { availableTo: 'on-request', version: 2 }),
+  ];
+  const firm = firmItems(
+    [agent({ id: 'skl_v', handle: 'vat', source: 'katalog', catalogKey: 'vat', catalogVersion: 3 }), agent({ id: 'skl_s', handle: 'stary', source: 'katalog', catalogKey: 'stary', catalogVersion: 1 }),
+      agent({ id: 'skl_z', handle: 'zawezony', source: 'katalog', catalogKey: 'zawezony', catalogVersion: 1 }), agent({ id: 'skl_k', handle: 'ksiegowa', source: 'heartwood' })],
+    [agent({ id: 'agt_k', handle: 'ksiegowa-v1', source: 'katalog', catalogKey: 'ksiegowa', catalogVersion: 1 })],
+  );
+
+  it('admin: hides what the company has, offers install, upgrade and request', () => {
+    const out = offers(catalog, { admin: true, firm, mine: [] });
+    expect(out.map((o) => [o.catalogKey, o.action, o.source, o.firmVersion])).toEqual([
+      ['ksiegowa', 'upgrade', 'mcs', 1],
+      ['ext-pdf', 'install', 'zewnetrzne', null],
+      ['stary', 'upgrade', 'mcs', 1],
+      ['tajny', 'request', 'mcs', null],
+    ]);
+  });
+
+  it('admin: a company skill with the same handle is not the catalog item', () => {
+    const out = offers([entry('ksiegowa')], { admin: true, firm, mine: [] });
+    expect(out.map((o) => o.action)).toEqual(['install']);
+  });
+
+  it('admin: a catalog item of the other kind with the same key does not hide it', () => {
+    const out = offers([entry('ksiegowa', { kind: 'skill', version: 1 })], { admin: true, firm, mine: [] });
+    expect(out.map((o) => [o.kind, o.action])).toEqual([['skill', 'install']]);
+  });
+
+  it('member: hides what the person gets, tells that the admin installs', () => {
+    const out = offers(catalog, { admin: false, firm: [], mine: [me({ id: 'skl_v', handle: 'vat', source: 'katalog', catalogKey: 'vat' }), me({ id: 'x', handle: 'stary', catalogKey: 'stary' })] });
+    expect(out.map((o) => [o.catalogKey, o.action])).toEqual([
+      ['ksiegowa', 'admin-only'], ['ext-pdf', 'admin-only'], ['stary', 'admin-only'], ['tajny', 'request-admin-only'], ['zawezony', 'request-admin-only'],
+    ]);
+    expect(out.map(offerNote)).toContain('Zainstalować może admin firmy.');
+  });
+
+  it('filters and searches, also by the repository of the origin', () => {
+    const out = offers(catalog, { admin: true, firm: [], mine: [] });
+    expect(visibleOffers(out, 'zewnetrzne', '').map((o) => o.catalogKey)).toEqual(['ext-pdf']);
+    expect(visibleOffers(out, 'wszystkie', 'anthropics').map((o) => o.catalogKey)).toEqual(['ext-pdf']);
+    expect(visibleOffers(out, 'firma', '')).toEqual([]);
+    expect(panelCounts([], out, 'mcs', '')).toEqual({ zainstalowane: 0, dostepne: 5 });
+  });
+
+  it('names the state and what installing means', () => {
+    const [up] = offers([entry('stary', { version: 2 })], { admin: true, firm, mine: [] });
+    expect([offerState(up!), offerNote(up!)]).toEqual(['aktualizacja', 'W katalogu jest wersja 2. Firma ma wersję 1.']);
+    const [ask] = offers([entry('tajny', { availableTo: 'on-request' })], { admin: true, firm: [], mine: [] });
+    expect(offerState(ask!)).toBe('na prośbę');
+    const [inst] = offers([entry('nowy', { version: 4 })], { admin: true, firm: [], mine: [] });
+    expect(offerState(inst!)).toBe('wersja 4');
+  });
+});
+
+describe('keyboard selection', () => {
+  it('keeps a shown selection, else takes the first', () => {
+    expect(keepSelection(['a', 'b'], 'b')).toBe('b');
+    expect(keepSelection(['a', 'b'], 'c')).toBe('a');
+    expect(keepSelection([], 'c')).toBeNull();
+  });
+
+  it('moves with the arrows and stops at the ends', () => {
+    expect(moveSelection(['a', 'b', 'c'], 'b', 1)).toBe('c');
+    expect(moveSelection(['a', 'b', 'c'], 'c', 1)).toBe('c');
+    expect(moveSelection(['a', 'b', 'c'], 'a', -1)).toBe('a');
+    expect(moveSelection(['a', 'b'], null, 1)).toBe('a');
+    expect(moveSelection([], 'a', 1)).toBeNull();
   });
 });

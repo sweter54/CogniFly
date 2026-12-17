@@ -78,6 +78,14 @@ describe('capabilities', () => {
     for (const pattern of httpScope()) expect(pattern.startsWith('https://'), pattern).toBe(true);
   });
 
+  it('the opener opens claude://, GitHub and the Platforma panel of a company only', () => {
+    const entry = backgroundPermissions().find((p) => typeof p !== 'string' && p.identifier === 'opener:allow-open-url');
+    const urls = entry && typeof entry !== 'string' ? (entry.allow ?? []).map((a) => a.url) : [];
+    expect(urls).toEqual(['claude://*', 'https://github.com/*', 'https://*.execute-api.*.amazonaws.com/panel/firma/*']);
+    const panel = `${DEFAULT_CONFIG.identityUrl}/panel/firma/pilot/skille`;
+    expect(urls.some((u) => allows(u, panel))).toBe(true);
+  });
+
   it('the background window may call the three native commands of task 7b', () => {
     const names = backgroundPermissions().filter((p): p is string => typeof p === 'string');
     for (const name of ['allow-read-threads', 'allow-read-autosave-status', 'allow-set-badge']) {

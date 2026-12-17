@@ -113,7 +113,9 @@ interface CdcCall { method: string; path: string; body: unknown; ifMatch?: strin
 function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: string; company?: string | null } = {}) {
   const state = {
     tasks: (opts.tasks ?? []) as unknown[], notes: [] as unknown[], unread: null as number | null, offline: false, cognito: [] as unknown[],
-    firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string; heartwood?: unknown }[],
+    firmy: [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc' }] as { firma: string; osoba: string; tryb: string; heartwood?: unknown; rola?: string }[],
+    /** Answer of the Platforma `GET /catalog` (status, body); `null` = 404. */
+    catalog: null as [number, unknown] | null, catalogCalls: [] as string[],
     /** Companies without an address of their own get `hwOf(firma)`; `null` = none. */
     noFileServer: new Set<string>(),
     cdcUrl: CDC, contexts: null as unknown[] | null, cdcDown: false,
@@ -177,8 +179,12 @@ function setup(opts: { session?: string | null; tasks?: unknown[]; workFolder?: 
     if (url === `${DEFAULT_CONFIG.identityUrl}/me`) {
       return refused(init) ? json(403, state.apiError) : json(200, {
         sub: ME, email: 'm@x.pl',
-        orgs: state.firmy.map((f) => ({ org: f.firma, name: f.firma, status: f.tryb === 'cdc' ? 'active' : 'suspended', role: 'member', licences: {}, instances: [], endpoints: { cdc: state.cdcUrl } })),
+        orgs: state.firmy.map((f) => ({ org: f.firma, name: f.firma, status: f.tryb === 'cdc' ? 'active' : 'suspended', role: f.rola ?? 'member', licences: {}, instances: [], endpoints: { cdc: state.cdcUrl } })),
       });
+    }
+    if (url.startsWith(`${DEFAULT_CONFIG.identityUrl}/catalog?`)) {
+      state.catalogCalls.push(url);
+      return state.catalog ? json(state.catalog[0], state.catalog[1]) : json(404, { code: 'NOT_FOUND' });
     }
     const people = /\/orgs\/([^/]+)\/people$/.exec(url);
     if (people) {
@@ -662,7 +668,7 @@ describe('Controller', () => {
     expect(c.current().osoba).toBe('m.roszkowski');
     expect(JSON.parse(ports.store.getItem('cognifly.config')!).company).toBe('acme');
     expect(await c.handlers()['account.get']!({})).toEqual({
-      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC }],
+      email: 'm@x.pl', osoba: 'm.roszkowski', company: 'acme', companies: [{ firma: 'acme', osoba: 'm.roszkowski', tryb: 'cdc', cdcUrl: CDC, rola: 'member' }],
       files: [{ firma: 'acme', server: null, folder: '~/Heartwood/acme', custom: false }],
     });
   });
@@ -1924,8 +1930,9 @@ describe('skills and agents', () => {
   const AGENT = { id: 'agt_1', handle: 'ksiegowa', title: 'Księgowa', scope: 'firma', source: 'heartwood', status: 'aktywny', version: 3 };
 
   /** A started controller whose daemon runs on the company's folder. */
-  async function running(over: { stdout?: string; agents?: unknown[] } = {}) {
+  async function running(over: { stdout?: string; agents?: unknown[]; rola?: string } = {}) {
     const s = setup({ workFolder: FOLDER, tasks: [task(1, 'w_trakcie', { ownerSub: ME })] });
+    if (over.rola) s.state.firmy = [{ firma: 'pilot', osoba: 'michal', tryb: 'cdc', rola: over.rola }];
     vi.mocked(s.ports.heartwood.info).mockResolvedValue({ state: 'running', root: COMPANY_ROOT, custom: false, company: 'pilot' });
     s.hw.skills = { code: 0, stdout: over.stdout ?? LIST([{ name: 'ksiegowa', kind: 'agent', source: 'firma', installed: 1, released: 1, state: 'aktualny' }]) };
     s.state.cdcAnswer['/agents'] = Array.from({ length: 8 }, () => [200, over.agents ?? [AGENT]] as [number, unknown]);
@@ -1966,7 +1973,7 @@ describe('skills and agents', () => {
     const view = await c.handlers()['skills.list']!({}) as SkillsView;
     expect(view.ready).toBe(true);
     expect(view.items).toMatchObject([{
-      name: 'ksiegowa', tab: 'firma', description: 'Księguje.', note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'],
+      name: 'ksiegowa', source: 'firma', description: 'Księguje.', note: 'Pierwsza', releasedBy: 'Michał', skills: ['faktury'],
       toggle: { on: true, lockedBy: [] }, status: { id: 'agt_1', on: true, canEdit: true },
     }]);
     expect(view.cdcNote).toBeNull();
@@ -2044,6 +2051,98 @@ describe('skills and agents', () => {
     expect(hw.skillCalls).toEqual(['', 'ksiegowa']);
     expect(hw.skillFolders).toEqual([COMPANY_ROOT, COMPANY_ROOT]);
     await expect(c.handlers()['skills.update']!({ name: '--json' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  const SHA = 'ab'.repeat(20);
+  const ORIGIN = { type: 'external', repo: 'anthropics/skills', path: 'skills/pdf', commit: SHA, licence: 'Apache-2.0', licenceFile: null, scripts: true };
+  const entry = (key: string, over: Record<string, unknown> = {}) => ({ key, kind: 'skill', handle: key, title: key, description: `O ${key}.`, version: 1, availableTo: 'yes', ...over });
+  const MCS_LIST = LIST([
+    { name: 'pdf', kind: 'skill', source: 'MCS', installed: 1, released: 1, state: 'aktualny', id: 'skl_p', off: false, requiredBy: [] },
+  ]);
+  const ME_PDF = { kind: 'skill', id: 'skl_p', handle: 'pdf', scope: 'firma', source: 'katalog', n: 1, catalogKey: 'ext-pdf', off: false };
+
+  it('member: "Dostępne" from the catalog with the token, without what the person gets, and the external badge', async () => {
+    const { c, state } = await running({ stdout: MCS_LIST });
+    state.cdcAnswer['/me/items'] = [200, { items: [ME_PDF] }];
+    state.catalog = [200, { items: [entry('ext-pdf', { origin: ORIGIN }), entry('vat'), entry('tajny', { availableTo: 'on-request' })] }];
+    const view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(state.catalogCalls.at(-1)).toBe(`${DEFAULT_CONFIG.identityUrl}/catalog?product=cdc&org=pilot`);
+    expect(view.items.map((i) => [i.name, i.source, i.origin?.repo])).toEqual([['pdf', 'zewnetrzne', 'anthropics/skills']]);
+    expect(view.admin).toBe(false);
+    expect(view.offers.map((o) => [o.catalogKey, o.action])).toEqual([['tajny', 'request-admin-only'], ['vat', 'admin-only']]);
+    expect(view.catalogNote).toBeNull();
+  });
+
+  it('admin: hides what the company has, offers install and an upgrade of an older version', async () => {
+    const { c, state } = await running({ stdout: MCS_LIST, rola: 'admin' });
+    state.cdcAnswer['/me/items'] = [200, { items: [ME_PDF] }];
+    state.cdcAnswer['/skills'] = [200, [
+      { id: 'skl_p', handle: 'pdf', title: 'pdf', scope: 'firma', source: 'katalog', status: 'aktywny', version: 1, catalogKey: 'ext-pdf', catalogVersion: 1 },
+      { id: 'skl_v', handle: 'vat', title: 'vat', scope: 'firma', source: 'katalog', status: 'aktywny', version: 1, catalogKey: 'vat', catalogVersion: 1 },
+    ]];
+    state.catalog = [200, { items: [entry('ext-pdf', { origin: ORIGIN }), entry('vat', { version: 2 }), entry('nowy')] }];
+    const view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(view.admin).toBe(true);
+    expect(view.offers.map((o) => [o.catalogKey, o.action, o.firmVersion])).toEqual([['nowy', 'install', null], ['vat', 'upgrade', 1]]);
+  });
+
+  it('keeps "Zainstalowane" when the catalog refuses or fails, with a Polish note', async () => {
+    const { c, state } = await running({ stdout: MCS_LIST });
+    state.catalog = [403, { code: 'FORBIDDEN', reason: 'NO_LICENCE' }];
+    let view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(view.items.map((i) => i.name)).toEqual(['pdf']);
+    expect([view.offers, view.catalogNote]).toEqual([[], expect.stringMatching(/^Brak dostępu do katalogu/)]);
+    state.catalog = [500, {}];
+    view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(view.catalogNote).toMatch(/^Nie udało się wczytać katalogu/);
+  });
+
+  it('"Zainstaluj dla firmy": CDC first, then everything is downloaded', async () => {
+    const { c, hw, state } = await running({ stdout: 'skill vat: zainstalowany (wydanie 1).\n', rola: 'admin' });
+    state.cdcAnswer['/skills/install'] = [201, { id: 'skl_v', handle: 'vat', title: 'VAT', catalogVersion: 1 }];
+    expect(await c.handlers()['skills.install']!({ kind: 'skill', key: 'vat' })).toEqual({ title: 'VAT', ok: true, report: ['skill vat: zainstalowany (wydanie 1).'] });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/skills/install', body: { catalogKey: 'vat' } });
+    expect(hw.skillCalls.at(-1)).toBe('');
+  });
+
+  it('install refusals are Polish and nothing is downloaded', async () => {
+    const { c, hw, state } = await running({ rola: 'admin' });
+    const calls = hw.skillCalls.length;
+    state.cdcAnswer['/agents/install'] = [[409, { code: 'CONFLICT', field: 'handle' }], [403, { code: 'FORBIDDEN', reason: 'ADMIN_ONLY' }], [400, { code: 'BAD_REQUEST', field: 'catalogKey' }]];
+    await expect(c.handlers()['skills.install']!({ kind: 'agent', key: 'ksiegowa' })).rejects.toMatchObject({ code: 'INSTALL', text: expect.stringMatching(/^Nazwa tej pozycji jest już zajęta w firmie/) });
+    await expect(c.handlers()['skills.install']!({ kind: 'agent', key: 'ksiegowa' })).rejects.toMatchObject({ text: 'Instalować dla firmy może tylko admin firmy.' });
+    await expect(c.handlers()['skills.install']!({ kind: 'agent', key: 'ksiegowa' })).rejects.toMatchObject({ text: expect.stringMatching(/^Tej pozycji nie ma w katalogu/) });
+    expect(hw.skillCalls.length).toBe(calls);
+    for (const bad of [{ kind: 'skill', key: 'X' }, { kind: 'plugin', key: 'vat' }, { kind: 'skill' }]) {
+      await expect(c.handlers()['skills.install']!(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+  });
+
+  it('"Aktualizuj dla firmy": an agent by its upgrade route, a skill by installing the newer version', async () => {
+    const katalog = { ...AGENT, id: 'agt_k', handle: 'ksiegowa-v1', source: 'katalog', catalogKey: 'ksiegowa', catalogVersion: 1 };
+    const { c, hw, state } = await running({ rola: 'admin', agents: [AGENT, katalog] });
+    state.cdcAnswer['/upgrade'] = [200, { ...katalog, catalogVersion: 2 }];
+    state.cdcAnswer['/skills/install'] = [201, { id: 'skl_v2', handle: 'vat-v2', title: 'VAT', catalogVersion: 2 }];
+    expect(await c.handlers()['skills.upgrade']!({ kind: 'agent', key: 'ksiegowa' })).toMatchObject({ title: 'Księgowa', ok: true });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/agents/agt_k/upgrade', body: {} });
+    expect(await c.handlers()['skills.upgrade']!({ kind: 'skill', key: 'vat' })).toMatchObject({ title: 'VAT' });
+    expect(state.cdcCalls.at(-1)).toMatchObject({ method: 'POST', path: '/skills/install', body: { catalogKey: 'vat' } });
+    expect(hw.skillCalls.slice(-2)).toEqual(['', '']);
+    await expect(c.handlers()['skills.upgrade']!({ kind: 'agent', key: 'brak' })).rejects.toMatchObject({ code: 'UPGRADE', text: 'Firma nie ma tego agenta. Odśwież listę.' });
+  });
+
+  it('"Poproś MCS o udostępnienie" opens the company page of the panel; origins open only on GitHub', async () => {
+    const { c, ports } = await running();
+    await c.handlers()['skills.requestAccess']!({});
+    expect(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).toBe(`${DEFAULT_CONFIG.identityUrl}/panel/firma/pilot/skille`);
+    const link = `https://github.com/anthropics/skills/tree/${SHA}/skills/pdf`;
+    await c.handlers()['skills.openOrigin']!({ url: link });
+    expect(vi.mocked(ports.openUrl).mock.calls.at(-1)![0]).toBe(link);
+    vi.mocked(ports.openUrl).mockClear();
+    for (const url of ['https://evil.example/x', `https://github.com/a/b/tree/${SHA}?q=1`, 'claude://x']) {
+      await expect(c.handlers()['skills.openOrigin']!({ url })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    expect(ports.openUrl).not.toHaveBeenCalled();
   });
 
   it('switches an agent with the version just read and explains a plan limit', async () => {

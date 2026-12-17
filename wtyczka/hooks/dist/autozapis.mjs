@@ -439,6 +439,14 @@ function cdcClient(opts) {
     async setItemOff(kind, id, off) {
       await send({ method: off ? "PUT" : "DELETE", path: `${orgPath}/me/items/${kind}/${encodeURIComponent(id)}/off` });
     },
+    async installFromCatalog(kind, catalogKey) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/${kind === "agent" ? "agents" : "skills"}/install`, body: { catalogKey } });
+      return toInstalled(body);
+    },
+    async upgradeAgent(id) {
+      const { body } = await send({ method: "POST", path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });
+      return toInstalled(body);
+    },
     async setAgentStatus(id, status, version) {
       const { body } = await send({ method: "PATCH", path: `${orgPath}/agents/${encodeURIComponent(id)}`, body: { status }, version });
       if (!isObject(body)) throw local("CDC_NIEZGODNE");
@@ -467,7 +475,7 @@ function cdcClient(opts) {
   };
 }
 function toAgent(v) {
-  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason } = v;
+  const { id, handle, title, scope, source, status, version, pinnedRelease, canEdit, canRelease, reason, catalogKey, catalogVersion } = v;
   if (typeof id !== "string" || typeof handle !== "string" || typeof version !== "number") throw local("CDC_NIEZGODNE");
   if (scope !== "firma" && scope !== "osoba") throw local("CDC_NIEZGODNE");
   if (status !== "aktywny" && status !== "wylaczony") throw local("CDC_NIEZGODNE");
@@ -482,14 +490,25 @@ function toAgent(v) {
     ...typeof pinnedRelease === "number" ? { pinnedRelease } : {},
     ...typeof canEdit === "boolean" ? { canEdit } : {},
     ...typeof canRelease === "boolean" ? { canRelease } : {},
-    ...typeof reason === "string" ? { reason } : {}
+    ...typeof reason === "string" ? { reason } : {},
+    ...typeof catalogKey === "string" ? { catalogKey } : {},
+    ...typeof catalogVersion === "number" && Number.isInteger(catalogVersion) ? { catalogVersion } : {}
+  };
+}
+function toInstalled(v) {
+  if (!isObject(v) || typeof v.id !== "string" || typeof v.handle !== "string") throw local("CDC_NIEZGODNE");
+  return {
+    id: v.id,
+    handle: v.handle,
+    title: typeof v.title === "string" ? v.title : v.handle,
+    ...typeof v.catalogVersion === "number" && Number.isInteger(v.catalogVersion) ? { catalogVersion: v.catalogVersion } : {}
   };
 }
 function strings(v) {
   return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : void 0;
 }
 function toMeItem(v) {
-  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease } = v;
+  const { kind, id, handle, scope, source, n, description, note, releasedBy, off, canEdit, canRelease, catalogKey } = v;
   if (kind !== "skill" && kind !== "agent" || typeof id !== "string" || typeof handle !== "string") return null;
   if (scope !== "firma" && scope !== "osoba") return null;
   const skills = strings(v.skills);
@@ -508,7 +527,8 @@ function toMeItem(v) {
     ...typeof off === "boolean" ? { off } : {},
     ...requiredBy ? { requiredBy } : {},
     ...typeof canEdit === "boolean" ? { canEdit } : {},
-    ...typeof canRelease === "boolean" ? { canRelease } : {}
+    ...typeof canRelease === "boolean" ? { canRelease } : {},
+    ...typeof catalogKey === "string" ? { catalogKey } : {}
   };
 }
 function toPreview(body) {
