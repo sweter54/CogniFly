@@ -119,7 +119,11 @@ export interface DecideDeps {
 }
 
 /** What removing the note of a decided proposal did. */
-export type MemoryCleanup = { plik: string; usunieto: boolean; linia: boolean } | { plik: string; blad: string };
+export type MemoryCleanup =
+  | { plik: string; usunieto: boolean; linia: boolean }
+  | { plik: string; blad: string }
+  /** Kept: other proposals of the same author from this note still wait (`nowa`). */
+  | { plik: string; zostaje: number[] };
 
 /** A decision about one proposal. */
 export type Decision = 'przyjmij' | 'odrzuc';
@@ -188,21 +192,31 @@ function codeOf(e: unknown): string {
  * Accepts or rejects one proposal, then removes the memory note it came
  * from. The only place a note leaves Claude's memory after a decision
  * (CLI and app): only for `OK` (CDC confirmed, also `juz: true`), only
- * that proposal's note.
+ * that proposal's note, and only once no other proposal of the same
+ * author from that note waits (one note can give several proposals).
  *
  * Call: `await decideProposal(deps, 'przyjmij', id, byId)`.
  * Expects: the proposals the person sees by id (`workRuleProposals()`
- * without a status).
+ * without a status); an `OK` updates the status of `id` in `byId`, so
+ * the next decision of the same call sees it decided.
  * Output: one result; `OK` carries the proposal and, when it has a
- * note, `pamiec`: `{plik, usunieto, linia}` or `{plik, blad}` (the
+ * note, `pamiec`: `{plik, usunieto, linia}`, `{plik, zostaje: [ids]}`
+ * (kept for the proposals that still wait) or `{plik, blad}` (the
  * decision stays done in CDC).
  * Throws: what neither `learningRefusal` nor a result covers (the
  * caller tells it with its own refusal).
  */
 export async function decideProposal(deps: DecideDeps, sub: Decision, id: number, byId: Map<number, WorkRuleProposal>): Promise<DecisionResult> {
   const r = await decideOnly(deps, sub, id, byId);
+  const p = byId.get(id);
+  if (r.stan === 'OK' && p) byId.set(id, { ...p, status: sub === 'przyjmij' ? 'przyjeta' : 'odrzucona' });
   const file = r.stan === 'OK' ? r.propozycja?.notatka?.file : undefined;
   if (file === undefined) return r;
+  // same author only; when either author is unknown the note stays (keeping it is the safe side)
+  const zostaje = [...byId.values()]
+    .filter((q) => q.id !== id && q.status === 'nowa' && q.sourceNote?.file === file && (!p?.sub || !q.sub || q.sub === p.sub))
+    .map((q) => q.id).sort((a, b) => a - b);
+  if (zostaje.length) return { ...r, pamiec: { plik: file, zostaje } };
   try {
     const out = await deps.forget(file);
     return { ...r, pamiec: { plik: file, usunieto: out.file, linia: out.line } };

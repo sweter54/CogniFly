@@ -63,6 +63,34 @@ describe('decideProposal: the note leaves memory only after a decision CDC confi
     expect(await decideProposal(noNote, 'odrzuc', 8, byId({ ...P, sourceNote: undefined }))).not.toHaveProperty('pamiec');
   });
 
+  test('a_note_shared_by_two_proposals_stays_until_the_last_is_decided_case_from_the_pilot', async () => {
+    const note = { file: 'korekty-nazwa-pliku.md', text: 'n' };
+    const seven: WorkRuleProposal = { ...P, id: 7, sub: 'sub-ja', level: 'firma', replacesRuleId: 1, sourceNote: note };
+    const eight: WorkRuleProposal = { ...P, id: 8, sub: 'sub-ja', sourceNote: note };
+    const map = byId(seven, eight);
+    const d = deps(client({
+      acceptWorkRuleProposal: async (id: number) => ({ proposal: { ...map.get(id)!, status: 'przyjeta' as const } }),
+      rejectWorkRuleProposal: async (id: number) => ({ ...map.get(id)!, status: 'odrzucona' as const }),
+    }));
+    expect(await decideProposal(d, 'przyjmij', 7, map)).toMatchObject({ stan: 'OK', pamiec: { plik: 'korekty-nazwa-pliku.md', zostaje: [8] } });
+    expect(d.forget).not.toHaveBeenCalled();
+    expect(map.get(7)!.status).toBe('przyjeta');
+    expect(await decideProposal(d, 'odrzuc', 8, map)).toMatchObject({ stan: 'OK', pamiec: { plik: 'korekty-nazwa-pliku.md', usunieto: true } });
+    expect(d.forget.mock.calls).toEqual([['korekty-nazwa-pliku.md']]);
+  });
+
+  test('a_proposal_of_another_author_does_not_keep_the_note_an_unknown_author_does', async () => {
+    const note = { file: 'a.md', text: 'n' };
+    const mine: WorkRuleProposal = { ...P, id: 7, sub: 'sub-ja', sourceNote: note };
+    const reject = async () => ({ ...mine, status: 'odrzucona' as const });
+    const other = deps(client({ rejectWorkRuleProposal: reject }));
+    expect((await decideProposal(other, 'odrzuc', 7, byId(mine, { ...P, id: 9, sub: 'sub-inny', level: 'firma', sourceNote: note }))).pamiec).toMatchObject({ usunieto: true });
+    const unknown = deps(client({ rejectWorkRuleProposal: reject }));
+    expect((await decideProposal(unknown, 'odrzuc', 7, byId(mine, { ...P, id: 9, sourceNote: note }))).pamiec).toEqual({ plik: 'a.md', zostaje: [9] });
+    const decided = deps(client({ rejectWorkRuleProposal: reject }));
+    expect((await decideProposal(decided, 'odrzuc', 7, byId(mine, { ...P, id: 9, sub: 'sub-ja', status: 'przyjeta', sourceNote: note }))).pamiec).toMatchObject({ usunieto: true });
+  });
+
   test('a_failed_removal_keeps_the_decision_and_says_why', async () => {
     const d = deps(client({ rejectWorkRuleProposal: async () => ({ ...P, status: 'odrzucona' }) }));
     d.forget.mockRejectedValueOnce('WRITE_FAILED');

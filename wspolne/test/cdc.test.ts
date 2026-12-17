@@ -593,7 +593,7 @@ describe('work rules (Nauka z poprawek, read only)', () => {
     const { fetchFn, calls } = fake(reply(200, [memory, said, { ...memory, id: 10, source: 'mail' }, { ...memory, id: 11, status: 'inna' }, { ...memory, createdAt: undefined }]));
     const out = await client(fetchFn).workRuleProposals('nowa');
     expect(out).toEqual([
-      { id: 8, level: 'osoba', text: memory.text, source: 'auto_memory', status: 'nowa', createdAt: memory.createdAt, sourceNote: memory.sourceNote },
+      { id: 8, sub: 'sub-m', level: 'osoba', text: memory.text, source: 'auto_memory', status: 'nowa', createdAt: memory.createdAt, sourceNote: memory.sourceNote },
       { id: 9, level: 'skill', skill: { kind: 'skill', id: 'skl_1' }, text: said.text, source: 'wypowiedz', quote: said.quote, status: 'przyjeta', releaseN: 2, replacesRuleId: 3, createdAt: said.createdAt },
     ]);
     expect(calls[0]!.url).toBe('https://cdc.example.test/orgs/pilot/work-rule-proposals?status=nowa');

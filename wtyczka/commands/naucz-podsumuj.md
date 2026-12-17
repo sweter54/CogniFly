@@ -18,7 +18,8 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
    - pomiń to, co jest tylko stanem chwili (np. „plik X jest otwarty”, „zadanie Y czeka”) i to, co już jest regułą albo czekającą propozycją;
    - tekst to jedno zdanie w trybie polecenia, a dane klientów zastąp symbolami (`<klient>`, `<NIP>`, `<kwota>`, `<e-mail>`, `<konto>`);
    - poziom: `skill`, gdy poprawka dotyczy prywatnego skilla albo agenta osoby (`source: prywatny` w `heartwood skille --json`); `osoba` dla pozostałych reguł pracy tej osoby (przy skillu firmy także z polem `skill`); `firma`, gdy to zasada całej firmy (przyjmuje ją admin);
-   - przy każdej propozycji pokaż notatkę źródłową: nazwę pliku tematu i jego pełną treść, żeby osoba widziała, z czego powstała.
+   - przy każdej propozycji pokaż notatkę źródłową: nazwę pliku tematu i jego pełną treść, żeby osoba widziała, z czego powstała;
+   - gdy z jednej notatki powstaje kilka pozycji, powiedz to przy nich (np. „A i B z tej samej notatki `korekty.md`: zniknie z pamięci dopiero po decyzji o obu”) i pokaż jej treść raz.
 4. **Poczekaj na osobę.** Pokaż szkic i zapytaj, co poprawić, połączyć albo pominąć (po literach, np. „połącz A i C, pomiń B”). Poprawiaj szkic w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania. Szkic zakończ dokładnymi słowami do wpisania, z literami z tego szkicu, np.: „Żeby wysłać, napisz »wyślij A, C« albo wpisz `/cognifly:naucz-przyjmij A C`. Wyślę te pozycje i podam ich numery z CDC; przyjmiesz je potem komendą `/cognifly:naucz-przyjmij <numery>`”. Gdy osoba wpisze teraz `/cognifly:naucz-przyjmij` albo `naucz-odrzuc` z liczbą zamiast litery, wyjaśnij jednym zdaniem, że szkic nie jest jeszcze w CDC, i podaj te same słowa.
 5. **Wyślij** całą zatwierdzoną listę jednym poleceniem, dokładnie w tej postaci (lista JSON w heredoc z `'EOF'`):
 

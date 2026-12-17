@@ -211,6 +211,38 @@ describe('przyjmij i odrzuc', () => {
     expect(r.json).toMatchObject({ stan: 'OK', wyniki: [{ id: 8, stan: 'OK', propozycja: { stan: 'odrzucona', notatka: { file: 'nazewnictwo-plikow-faktur.md' } } }] });
   });
 
+  it('notatka wspólna dla dwóch propozycji zostaje do decyzji o ostatniej (przypadek z pilota)', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(mem, 'MEMORY.md'), '- [Korekty](korekty-nazwa-pliku.md) — x\n');
+    writeFileSync(join(mem, 'korekty-nazwa-pliku.md'), 'treść');
+    const note = { file: 'korekty-nazwa-pliku.md', text: 't' };
+    let all = [proposal({ id: 7, level: 'firma', replacesRuleId: 1, sourceNote: note }), proposal({ id: 8, sourceNote: note })];
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: all });
+    trasy[`POST ${ORG}/work-rule-proposals/7/accept`] = () => ({ status: 200, body: { proposal: { ...all[0], status: 'przyjeta' } } });
+    trasy[`POST ${ORG}/work-rule-proposals/8/reject`] = () => ({ status: 200, body: { ...all[1], status: 'odrzucona' } });
+    const first = await cli(['nauka', 'przyjmij', '7']);
+    expect(first.json.wyniki[0].pamiec).toEqual({ plik: 'korekty-nazwa-pliku.md', zostaje: [8] });
+    expect(existsSync(join(mem, 'korekty-nazwa-pliku.md'))).toBe(true);
+    all = [{ ...all[0], status: 'przyjeta' }, all[1]];
+    const last = await cli(['nauka', 'odrzuc', '8']);
+    expect(last.json.wyniki[0].pamiec).toEqual({ plik: 'korekty-nazwa-pliku.md', usunieto: true, linia: true });
+    expect(existsSync(join(mem, 'korekty-nazwa-pliku.md'))).toBe(false);
+  });
+
+  it('jedno wywołanie z obiema propozycjami: notatka znika przy drugiej', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(mem, 'k.md'), 'treść');
+    const note = { file: 'k.md', text: 't' };
+    const all = [proposal({ id: 7, sourceNote: note }), proposal({ id: 8, sourceNote: note })];
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: all });
+    trasy[`POST ${ORG}/work-rule-proposals/7/reject`] = () => ({ status: 200, body: { ...all[0], status: 'odrzucona' } });
+    trasy[`POST ${ORG}/work-rule-proposals/8/reject`] = () => ({ status: 200, body: { ...all[1], status: 'odrzucona' } });
+    const r = await cli(['nauka', 'odrzuc', '7', '8']);
+    expect(r.json.wyniki.map((w) => w.pamiec)).toEqual([{ plik: 'k.md', zostaje: [8] }, { plik: 'k.md', usunieto: true, linia: false }]);
+  });
+
   it('CLI usuwa notatkę i jej linię w MEMORY.md tylko po decyzji potwierdzonej przez CDC; reszty nie rusza', async () => {
     const mem = join(firma, '.claude', 'memory');
     mkdirSync(mem, { recursive: true });
