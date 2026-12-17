@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkReply, chosenFolder, folderLabel, existingTaskFolder, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
+  checkReply, existingTaskFolder, fileCounts, groupBySpace, hwMessage, isSpacePath, isUnderRoot, locksBySpace, parseAdopt,
   parseBrowse, parseStatus, parseVersions, parseWorkFiles, taskFolderName, workIdFor,
 } from '../src/logic/heartwood.js';
 import { STATUS_REPLY } from './helpers.js';
@@ -167,26 +167,6 @@ describe('parseBrowse', () => {
     null, 7, { ok: false, code: 'NOT_FOUND' }, { ...BROWSE, space: 1 }, { ...BROWSE, folder: null },
     { ...BROWSE, selected: 'yes' }, { ...BROWSE, entries: 'x' },
   ])('refuses junk %j', (v) => expect(parseBrowse(v)).toBeNull());
-});
-
-describe('chosenFolder', () => {
-  it('is_the_folder_the_person_chose_for_the_company_without_a_trailing_slash', () => {
-    const folders = { 'pilot-bearly': '/Volumes/Dane/bearly', a: '/x/y/' };
-    expect(chosenFolder('pilot-bearly', folders)).toBe('/Volumes/Dane/bearly');
-    expect(chosenFolder('a', folders)).toBe('/x/y');
-  });
-
-  it('is_empty_when_nothing_was_chosen_so_the_heartwood_init_folder_is_used', () => {
-    expect(chosenFolder('pilot', { 'pilot-bearly': '/x' })).toBe('');
-    expect(chosenFolder('', { '': '/x' })).toBe('');
-  });
-});
-
-describe('folderLabel', () => {
-  it('shows_the_heartwood_init_folder_unless_another_was_chosen', () => {
-    expect(folderLabel('pilot', {})).toBe('~/Heartwood/pilot');
-    expect(folderLabel('pilot', { pilot: '/Volumes/Dane/pilot/' })).toBe('/Volumes/Dane/pilot');
-  });
 });
 
 describe('parseStatus: paused', () => {

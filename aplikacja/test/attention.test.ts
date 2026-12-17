@@ -13,7 +13,7 @@ const task = (n: number, state: TaskState = 'wolne', title = `Zadanie ${n}`, ove
   id: `zad_${String(n).padStart(12, '0')}`, org: 'pilot', title, description: '', state, version: 1, candidates: [ME],
   createdAt: '', updatedAt: '', ...over,
 });
-const running: HwInfo = { state: 'running', root: '/Users/a/Heartwood/pilot', custom: false, company: 'pilot' };
+const running: HwInfo = { state: 'running', root: '/Users/a/Heartwood/pilot', company: 'pilot' };
 
 /** A logged-in view; `status` is a daemon `status` reply or `null`. */
 function view(over: Partial<InboxView> = {}, status: unknown = null, info: HwInfo = running): InboxView {

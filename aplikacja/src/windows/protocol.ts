@@ -83,12 +83,10 @@ export interface Methods {
     result: {
       email: string | null; osoba: string | null; company: string; companies: { firma: string; osoba: string; tryb: Mode }[];
       /** Per company: its file server (host), its local folder (as the daemon knows it) and whether it exists. */
-      files: { firma: string; server: string | null; folder: string; custom: boolean; exists: boolean }[];
+      files: { firma: string; server: string | null; folder: string; exists: boolean }[];
     };
   };
   'config.setCompany': { params: { company: string; yes?: boolean }; result: { ok: true } };
-  /** Chooses the folder of a company's files (`path` null = back to `~/Heartwood/<company>`). */
-  'config.setFilesFolder': { params: { company: string; path: string | null; yes?: boolean }; result: { ok: true } };
   /** Checks the licence of every company (cached 5 min; `force` skips the cache); results arrive in the view. */
   'company.status': { params: { force?: boolean }; result: { ok: true } };
   'login.sendCode': { params: { email: string }; result: { email: string } };

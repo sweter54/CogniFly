@@ -11,7 +11,7 @@ import {
 import { RpcError } from '../src/logic/rpc.js';
 import { STATUS_REPLY } from './helpers.js';
 
-const info = (state: HwState): HwInfo => ({ state, root: '/Users/a/Heartwood/pilot', custom: false, company: 'pilot' });
+const info = (state: HwState): HwInfo => ({ state, root: '/Users/a/Heartwood/pilot', company: 'pilot' });
 const running = (status: unknown = STATUS_REPLY) => filesView(info('running'), parseStatus(status));
 
 describe('filesViewModel', () => {
@@ -425,7 +425,7 @@ describe('splitLabel', () => {
 });
 
 describe('a paused sync', () => {
-  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', custom: false, company: 'pilot' }, parseStatus({ ...STATUS_REPLY, paused: code })));
+  const paused = (code: string) => filesViewModel(filesView({ state: 'running', root: '/r', company: 'pilot' }, parseStatus({ ...STATUS_REPLY, paused: code })));
 
   it('is_the_banner_with_the_reason_in_polish_and_wins_over_a_synced_look', () => {
     const m = paused('NO_LICENCE');

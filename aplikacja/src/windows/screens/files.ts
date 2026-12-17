@@ -13,7 +13,7 @@ import { workRows } from '../../logic/work-context.js';
 import { NAME_CHARS, shortName } from '../../logic/text.js';
 import type { InboxView } from '../protocol.js';
 import {
-  armed, button, byId, confirmUnsent, DAEMON_WAIT_MS, el, flasher, icon, messageFor, pickFolder, runFileAction, setPath, setStatus, treeToggle,
+  armed, button, byId, DAEMON_WAIT_MS, el, flasher, icon, runFileAction, setPath, setStatus, treeToggle,
   type Call, type Said,
 } from '../ui.js';
 
@@ -341,8 +341,6 @@ export function mountFiles(call: Call): FilesScreen {
       workDrawn = workKey;
       drawWork(call, next);
     }
-    byId('files-reset-root').hidden = !next.files.info.custom;
-    byId('files-change-root').hidden = next.company === '';
     byId('files-title').textContent = next.company ? `Pliki firmy ${next.company}` : 'Pliki';
     renderFiles(next.files);
   }
@@ -370,29 +368,6 @@ export function mountFiles(call: Call): FilesScreen {
   });
   byId('files-refresh').append(icon('odswiez'));
   byId('files-reveal-root').append(icon('folder_otworz'));
-  byId('files-change-root').append(icon('folder_zmien'));
-  byId('files-reset-root').append(icon('folder_domyslny'));
-  /** Saves the folder of the shown company (`null` = default) and says so. */
-  const saveRoot = async (path: string | null): Promise<void> => {
-    const firma = view?.company ?? '';
-    if (firma === '') return;
-    try {
-      await confirmUnsent(`folder:${firma}`, (yes) => call('config.setFilesFolder', { company: firma, path, yes }));
-      setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${firma}.` : `Zapisano folder plików firmy ${firma}.`, 'ok');
-      refresh(false);
-    } catch (e) {
-      setStatus(messageFor(e), 'error');
-    }
-  };
-  byId('files-change-root').addEventListener('click', () => void (async () => {
-    try {
-      const path = await pickFolder(call, view?.files.info.root ?? '');
-      if (path !== null) await saveRoot(path);
-    } catch (e) {
-      setStatus(messageFor(e), 'error');
-    }
-  })());
-  byId('files-reset-root').addEventListener('click', () => void saveRoot(null));
   return {
     render,
     show(view) {

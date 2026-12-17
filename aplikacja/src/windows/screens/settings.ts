@@ -3,8 +3,8 @@
 // Connection values are built into the app and not shown here.
 import type { Methods } from '../protocol.js';
 import type { FilesView } from '../../logic/heartwood.js';
-import { byId, confirmUnsent, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
-import type { FolderControls } from './company-list.js';
+import { byId, messageFor, pickFolder, setPath, setStatus, type Call } from '../ui.js';
+import type { CompanyFolders } from './company-list.js';
 import { mountSyncSpaces } from './sync-spaces.js';
 
 /** Account data shown on the screen. */
@@ -36,50 +36,6 @@ function renderAccount(account: Account): void {
 }
 
 /** Text of a company's server line when it has none the app trusts. */
-
-/**
- * Saves the folder chosen for a company's files and redraws the list.
- *
- * Call: `await saveFilesFolder(call, 'pilot', '/Volumes/Dane/pilot', reload)`;
- * `null` goes back to the default folder.
- * Expects: a company of the list and an absolute path or `null`.
- * Output: none; the outcome goes to the status line.
- */
-async function saveFilesFolder(call: Call, company: string, path: string | null, reload: () => Promise<void>): Promise<void> {
-  try {
-    await confirmUnsent(`folder:${company}`, (yes) => call('config.setFilesFolder', { company, path, yes }));
-    setStatus(path === null ? `Przywrócono domyślny folder plików firmy ${company}.` : `Zapisano folder plików firmy ${company}.`, 'ok');
-    await reload();
-  } catch (e) {
-    setStatus(messageFor(e), 'error');
-  }
-}
-
-/**
- * Builds the folder controls of the company list.
- *
- * Call: `folderControls(account.files, call, reload)`.
- * Expects: the rows of `account.get`; `reload` draws the screen again after a change.
- * Output: the folders by company with "change" (OS picker, saved at once) and
- * "reset" (back to the default folder); outcomes go to the status line.
- */
-function folderControls(rows: Account['files'], call: Call, reload: () => Promise<void>): FolderControls {
-  const byFirma = new Map(rows.map((r) => [r.firma, r]));
-  return {
-    rows: new Map(rows.map((r) => [r.firma, { folder: r.folder, custom: r.custom, exists: r.exists }])),
-    change(firma) {
-      void (async () => {
-        try {
-          const path = await pickFolder(call, byFirma.get(firma)?.custom ? byFirma.get(firma)!.folder : '');
-          if (path !== null) await saveFilesFolder(call, firma, path, reload);
-        } catch (e) {
-          setStatus(messageFor(e), 'error');
-        }
-      })();
-    },
-    reset: (firma) => void saveFilesFolder(call, firma, null, reload),
-  };
-}
 
 /**
  * Picks a folder and saves it at once.
@@ -114,14 +70,14 @@ async function changeFolder(call: Call, shown: HTMLElement): Promise<boolean> {
  * Expects: main.html settings markup.
  * Output: a handle to load the data and show the folder.
  */
-export function mountSettings(call: Call, changeAccount: () => void, showFolders: (folders: FolderControls) => void): SettingsScreen {
+export function mountSettings(call: Call, changeAccount: () => void, showFolders: (folders: CompanyFolders) => void): SettingsScreen {
   const folder = byId('work-folder');
   const spaces = mountSyncSpaces(call);
   const screen: SettingsScreen = {
     async load() {
       const account = await call('account.get', {});
       renderAccount(account);
-      showFolders(folderControls(account.files, call, () => screen.load()));
+      showFolders(new Map(account.files.map((r) => [r.firma, { folder: r.folder, exists: r.exists }])));
     },
     showFolder(path) {
       setPath(folder, path);

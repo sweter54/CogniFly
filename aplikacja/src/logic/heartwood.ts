@@ -14,8 +14,8 @@ import { oneLine } from './notify.js';
  */
 export type HwState = 'running' | 'no_service' | 'not_served' | 'not_installed' | 'no_folder';
 
-/** Service info (`heartwood_info`): the company folder in use and whether the person chose it. */
-export interface HwInfo { state: HwState; root: string; custom: boolean; company: string }
+/** Service info (`heartwood_info`): the company folder in use, as Heartwood registered it. */
+export interface HwInfo { state: HwState; root: string; company: string }
 
 /** Commands the Rust side lets through to the daemon. */
 export type HwCommand =
@@ -31,10 +31,11 @@ export type HwReply = Record<string, unknown>;
 /** Platform effects of the files feature (background window only). */
 export interface HeartwoodPort {
   /**
-   * State of the Heartwood service for a company; `folder` is the one the
-   * person chose (`''` = `~/Heartwood/<company>`). Rejects with a code string.
+   * State of the Heartwood service for a company; the folder is the one
+   * Heartwood registered for it (`~/Heartwood/<company>` when none).
+   * Rejects with a code string.
    */
-  info(company: string, folder: string): Promise<HwInfo>;
+  info(company: string): Promise<HwInfo>;
   /** One local API call to the daemon of a company folder; rejects with a transport code string. */
   call(folder: string, req: HwRequest): Promise<HwReply>;
   /**
@@ -183,7 +184,7 @@ export interface FilesView {
 }
 
 /** Info used before the Rust side answered (no folder known yet). */
-export const NO_INFO: Readonly<HwInfo> = Object.freeze({ state: 'no_folder', root: '', custom: false, company: '' });
+export const NO_INFO: Readonly<HwInfo> = Object.freeze({ state: 'no_folder', root: '', company: '' });
 
 const CODE = /^[A-Z][A-Z_]{0,39}$/;
 /** Longest daemon text sent to a window (characters). */
@@ -665,31 +666,6 @@ export function checkReply(reply: HwReply): void {
   if (typeof reply.code !== 'string' || !CODE.test(reply.code)) throw new RefusalError('BAD_RESPONSE', undefined);
   const text = typeof reply.message === 'string' ? Array.from(oneLine(reply.message)).slice(0, MAX_REFUSAL_TEXT).join('') : '';
   throw new RefusalError(reply.code, text || undefined);
-}
-
-/**
- * Folder the person chose for a company's files.
- *
- * Call: `chosenFolder('pilot', config.filesFolders)`.
- * Expects: the company id and the folders chosen per company.
- * Output: the chosen folder (trailing `/` dropped), `''` when none was
- * chosen: the folder is then the one `heartwood init` makes,
- * `~/Heartwood/<company>`, which the Rust side resolves.
- */
-export function chosenFolder(company: string, folders: Readonly<Record<string, string>>): string {
-  const own = company !== '' && Object.hasOwn(folders, company) ? folders[company]! : '';
-  return own.replace(/(.)\/+$/, '$1');
-}
-
-/**
- * Shows where a company's files are, for lists.
- *
- * Call: `folderLabel('pilot', config.filesFolders)`.
- * Expects: a company id and the folders chosen per company.
- * Output: the chosen folder, else `~/Heartwood/<company>`.
- */
-export function folderLabel(company: string, folders: Readonly<Record<string, string>>): string {
-  return chosenFolder(company, folders) || `~/Heartwood/${company}`;
 }
 
 /**
