@@ -6,7 +6,6 @@
 // SSM parameter and the role that may write it).
 import type { FileServer } from '@cognifly/wspolne/api';
 import type { Membership } from './api.js';
-import { folderLabel } from './heartwood.js';
 
 /** Host pattern of one API Gateway in a region (no port, no extra labels). */
 function gatewayHost(region: string): RegExp {
@@ -55,10 +54,8 @@ export interface FileRow {
   firma: string;
   /** Host of the company's file server, `null` when it has none the app trusts. */
   server: string | null;
-  /** The company's local folder (`~/Heartwood/<company>` unless the person chose another). */
+  /** The company's local folder (`~/Heartwood/<company>` until the controller reads Heartwood's). */
   folder: string;
-  /** The person chose this folder (it is not the `heartwood init` default). */
-  custom: boolean;
   /** The folder exists for the Heartwood daemon (`heartwood orgs` does not say "brak folderu"). */
   exists: boolean;
 }
@@ -66,21 +63,19 @@ export interface FileRow {
 /**
  * What each company's files are: its server and its local folder.
  *
- * Call: `fileRows(me.companies, config.region, config.filesFolders)`.
- * Expects: the person's companies from `GET /ja`, the build region and
- * the folders chosen per company.
+ * Call: `fileRows(me.companies, config.region)`.
+ * Expects: the person's companies from `GET /ja` and the build region.
  * Output: one row per company sorted by name; the server is the host
- * of the trusted address (`fileServerFor`), the folder is the company's
- * `heartwood init` folder (`folderLabel`) and `custom` tells it was chosen by the person.
+ * of the trusted address (`fileServerFor`), the folder is the
+ * `heartwood init` default, which the controller replaces with Heartwood's own.
  */
-export function fileRows(companies: readonly Membership[], region: string, folders: Readonly<Record<string, string>>): FileRow[] {
+export function fileRows(companies: readonly Membership[], region: string): FileRow[] {
   return [...companies]
     .sort((a, b) => a.firma.localeCompare(b.firma))
     .map((m) => ({
       firma: m.firma,
       server: ((s) => (s ? new URL(s.url).host : null))(fileServerFor(m.heartwood, region)),
-      folder: folderLabel(m.firma, folders),
-      custom: Object.hasOwn(folders, m.firma),
+      folder: `~/Heartwood/${m.firma}`,
       exists: true, // the controller replaces folder and flag with what the daemon says
     }));
 }

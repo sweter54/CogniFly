@@ -2,7 +2,7 @@
 // inbox, the files and the settings. Switches screens on tray /
 // notification requests and keeps the header in sync with the session.
 import { INBOX_EVENT, SCREEN_EVENT, type InboxView, type Screen } from './protocol.js';
-import { renderCompanyList, type FolderControls } from './screens/company-list.js';
+import { renderCompanyList, type CompanyFolders } from './screens/company-list.js';
 import { mountFiles } from './screens/files.js';
 import { mountInbox } from './screens/inbox.js';
 import { mountLayout } from './layout-controls.js';
@@ -102,7 +102,7 @@ async function main(): Promise<void> {
   const skills = mountSkills(call);
   const learning = mountLearning(call);
   mountLayout();
-  let folders: FolderControls | null = null; // the companies' folders, drawn inside the settings list
+  let folders: CompanyFolders | null = null; // the companies' folders as Heartwood reports them, drawn inside the settings list
   let lastRows: CompanyRow[] = [];
   const settings = mountSettings(call, () => {
     login.reset();

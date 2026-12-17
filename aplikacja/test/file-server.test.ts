@@ -44,22 +44,17 @@ describe('fileRows', () => {
   const m = (firma: string, heartwood?: unknown) => ({ firma, osoba: 'x', tryb: 'cdc' as const, ...(heartwood ? { heartwood: heartwood as never } : {}) });
 
   it('lists_every_company_with_its_server_host_and_its_own_local_folder_sorted_by_name', () => {
-    expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1', {})).toEqual([
-      { firma: 'alfa', server: null, folder: '~/Heartwood/alfa', custom: false, exists: true },
-      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/zeta', custom: false, exists: true },
+    expect(fileRows([m('zeta', OK), m('alfa')], 'eu-central-1')).toEqual([
+      { firma: 'alfa', server: null, folder: '~/Heartwood/alfa', exists: true },
+      { firma: 'zeta', server: 'abc123.execute-api.eu-central-1.amazonaws.com', folder: '~/Heartwood/zeta', exists: true },
     ]);
   });
 
   it('an_untrusted_address_shows_no_server', () => {
-    expect(fileRows([m('a', { ...OK, url: 'https://evil.example.com' })], 'eu-central-1', {})[0]!.server).toBeNull();
+    expect(fileRows([m('a', { ...OK, url: 'https://evil.example.com' })], 'eu-central-1')[0]!.server).toBeNull();
   });
 
   it('the_default_folder_is_the_one_heartwood_init_makes', () => {
-    expect(fileRows([m('a', OK)], 'eu-central-1', {})[0]!.folder).toBe('~/Heartwood/a');
-  });
-
-  it('a_company_with_a_folder_of_its_own_shows_it_and_says_so', () => {
-    const rows = fileRows([m('a', OK), m('b', OK)], 'eu-central-1', { b: '/Volumes/Dane/b' });
-    expect(rows.map((r) => [r.firma, r.folder, r.custom])).toEqual([['a', '~/Heartwood/a', false], ['b', '/Volumes/Dane/b', true]]);
+    expect(fileRows([m('a', OK)], 'eu-central-1')[0]!.folder).toBe('~/Heartwood/a');
   });
 });
