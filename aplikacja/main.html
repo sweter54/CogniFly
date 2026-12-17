@@ -50,28 +50,31 @@
       <section id="screen-login" hidden>
         <img class="logo login-logo" src="/logo.png" alt="" width="72" height="72" />
         <div class="login-carousel"><div class="login-track">
-
-        <div data-pane="email">
+        <div data-pane="start">
           <h1>Witaj w CogniFly</h1>
-          <p>CogniFly pokazuje zadania Twojej firmy i powiadamia Cię, gdy pojawi się nowe zadanie albo eskalacja.
-            Zaloguj się adresem e-mail, który podałeś firmie — bez hasła.</p>
+          <p>Zadania Twojej firmy i powiadomienia w jednym miejscu. Logujesz się adresem e-mail, bez hasła.</p>
+          <div class="actions"><button type="button" id="login-start">Zaloguj</button></div>
+        </div>
+
+        <div data-pane="email" hidden>
+          <h1>Podaj swój e-mail</h1>
+          <p>Użyj adresu, który podałeś firmie. Wyślemy na niego jednorazowy kod.</p>
           <form id="email-form" novalidate>
-            <label>Twój e-mail <input name="email" type="email" autocomplete="email" required /></label>
-            <div class="actions"><button type="button" class="secondary login-cancel" hidden>Anuluj</button><button type="submit">Dalej</button></div>
+            <label>Adres e-mail <input name="email" type="email" autocomplete="email" placeholder="imie@firma.pl" required /></label>
+            <div class="actions"><button type="submit">Wyślij kod</button><button type="button" class="secondary login-cancel" hidden>Anuluj</button></div>
           </form>
         </div>
 
         <div data-pane="code" hidden>
           <h1>Wpisz kod z e-maila</h1>
-          <p>Wysłaliśmy jednorazowy kod na <strong id="email-shown"></strong>. Kod jest ważny ok. 3 minuty.</p>
-          <p class="hint">Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong>.</p>
+          <p>Wysłaliśmy jednorazowy kod na <strong id="email-shown"></strong>. Jest ważny ok. 3 minuty. Nie widzisz wiadomości? Sprawdź folder <strong>Spam</strong>.</p>
           <form id="code-form" novalidate>
-            <label>Kod <input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+            <label>Kod <input name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" required /></label>
             <div class="actions">
-              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
-              <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
-              <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
               <button type="submit">Zaloguj</button>
+              <button type="button" id="resend" class="secondary">Wyślij nowy kod</button>
+              <button type="button" id="change-email" class="secondary">Zmień e-mail</button>
+              <button type="button" class="secondary login-cancel" hidden>Anuluj</button>
             </div>
           </form>
         </div>
@@ -81,7 +84,7 @@
           <p>Tu otworzy się sesja Claude po kliknięciu „Pracuj w Claude” — najlepiej folder z Twoim projektem
             (np. klon repozytorium). Pliki firm synchronizuje osobno Heartwood, w ich własnych folderach.</p>
           <div class="folder-choice">
-            <button type="button" id="setup-pick-folder">Wybierz folder…</button>
+            <button type="button" id="setup-pick-folder" class="secondary">Wybierz folder…</button>
             <code id="setup-folder" class="muted">Nie wybrano folderu</code>
           </div>
           <div class="actions"><button type="button" id="setup-folder-next" disabled>Dalej</button></div>
@@ -100,6 +103,7 @@
         </div>
         </div></div>
         <ol class="dots" aria-label="Kroki logowania">
+          <li data-step="start" aria-label="Krok: start"></li>
           <li data-step="email" aria-label="Krok: e-mail"></li>
           <li data-step="code" aria-label="Krok: kod z maila"></li>
           <li data-step="folder" aria-label="Krok: folder pracy"></li>

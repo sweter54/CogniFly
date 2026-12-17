@@ -1,9 +1,9 @@
-// Guided login screen: e-mail → code → done. Tokens never reach this
+// Guided login screen: start → e-mail → code → (folder) → done. Tokens never reach this
 // window; the background window keeps them.
 import { byId, formValues, messageFor, pickFolder, setBusy, setPath, setStatus, type Call } from '../ui.js';
 
 /** Steps of the guided setup. */
-export type LoginStep = 'email' | 'code' | 'folder' | 'done';
+export type LoginStep = 'start' | 'email' | 'code' | 'folder' | 'done';
 
 /** Handle returned by `mountLogin`. */
 export interface LoginScreen {
@@ -23,7 +23,7 @@ export interface LoginScreen {
  * only shows steps that need an action.
  */
 export function stepsToShow(hasFolder: boolean): LoginStep[] {
-  return hasFolder ? ['email', 'code', 'done'] : ['email', 'code', 'folder', 'done'];
+  return hasFolder ? ['start', 'email', 'code', 'done'] : ['start', 'email', 'code', 'folder', 'done'];
 }
 
 /** Tells whether the work folder is set; replaced by `mountLogin`. */
@@ -41,6 +41,7 @@ let folderSet: () => boolean = () => false;
 function showStep(step: LoginStep): void {
   const root = byId('screen-login');
   const order = stepsToShow(folderSet());
+  root.dataset.step = step;
   root.querySelector<HTMLElement>('.login-track')?.style.setProperty('--i', String(Math.max(0, order.indexOf(step))));
   for (const pane of Array.from(root.querySelectorAll<HTMLElement>('[data-pane]'))) {
     const at = order.indexOf(pane.dataset.pane as LoginStep);
@@ -147,8 +148,9 @@ export function mountLogin(call: Call, hasFolder: () => boolean): LoginScreen {
     });
   });
   byId('resend').addEventListener('click', () => void runStep(codeForm, () => sendCode(call, email)));
+  byId('login-start').addEventListener('click', () => showStep('email'));
   byId('change-email').addEventListener('click', () => showStep('email'));
   wireFolderStep(call, () => showStep('done'));
-  showStep('email');
-  return { reset: () => showStep('email'), showFolder: () => showStep('folder') };
+  showStep('start');
+  return { reset: () => showStep('start'), showFolder: () => showStep('folder') };
 }
