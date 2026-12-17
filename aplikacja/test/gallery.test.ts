@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { CdcAgent, CdcMeItem } from '@cognifly/wspolne/cdc';
 import type { CatalogEntry, CatalogOrigin } from '../src/logic/catalog.js';
 import {
-  disabledAgents, emptyText, filterFor, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
-  offerNote, offerState, offers, panelCounts, panelFilters, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
+  canRemoveFromFirm, disabledAgents, emptyText, filterFor, firmItems, fold, galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection,
+  offerNote, offerState, offers, panelCounts, panelFilters, removeConfirmation, rowState, skillFolder, summary, visibleOffers, type ReleasableSource,
 } from '../src/logic/gallery.js';
 import { parseSkillsList, type SkillRow } from '../src/logic/skills.js';
 
@@ -315,5 +315,57 @@ describe('filters per panel', () => {
     expect(filterFor('dostepne', 'moje')).toBe('wszystkie');
     expect(filterFor('dostepne', 'zewnetrzne')).toBe('zewnetrzne');
     expect(filterFor('zainstalowane', 'mcs')).toBe('mcs');
+  });
+});
+
+describe('Usuń z firmy', () => {
+  const out = galleryItems(rows(
+    item('pdf', { source: 'MCS', id: 'skl_p' }), item('vat', { source: 'MCS', id: 'skl_v' }), item('raport', { id: 'skl_r' }),
+    item('moj-notatki', { source: 'prywatny', id: 'skl_n' }), item('stary', { source: 'MCS' }), item('bez-cdc', { source: 'MCS', id: 'skl_x' }),
+    item('ksiegowa', { kind: 'agent', source: 'MCS', id: 'agt_k' }), item('kadry', { kind: 'agent', id: 'agt_d' }),
+    item('moj-asystent', { kind: 'agent', source: 'prywatny', id: 'agt_m' }),
+  ), [
+    me({ id: 'skl_p', handle: 'pdf', source: 'katalog', catalogKey: 'ext-pdf' }), me({ id: 'skl_v', handle: 'vat', source: 'katalog', catalogKey: 'vat' }),
+    me({ id: 'skl_r', handle: 'raport' }), me({ id: 'skl_n', handle: 'notatki', scope: 'osoba', source: 'wlasny' }),
+    me({ handle: 'stary', id: 'skl_s', source: 'katalog' }),
+    me({ kind: 'agent', id: 'agt_k', handle: 'ksiegowa', source: 'katalog', catalogKey: 'ksiegowa', skills: ['mcs/vat', 'raport'] }),
+    me({ kind: 'agent', id: 'agt_d', handle: 'kadry', skills: ['vat'] }),
+    me({ kind: 'agent', id: 'agt_m', handle: 'asystent', scope: 'osoba', source: 'wlasny', skills: ['mcs/vat'] }),
+  ], [], [], [{ key: 'ext-pdf', kind: 'skill', handle: 'pdf', title: 'PDF', description: null, version: 1, availableTo: 'yes', origin: { type: 'external', repo: 'anthropics/skills', path: 'skills/pdf', commit: 'ab'.repeat(20), licence: null, licenceFile: null, scripts: false } }]);
+  const by = (name: string) => out.find((i) => i.name === name)!;
+
+  it('is offered to an admin only, for a catalog item (MCS or external) of the company with an id (sorted by title)', () => {
+    expect(out.map((i) => [i.name, i.source, i.scope, canRemoveFromFirm(i, true), canRemoveFromFirm(i, false)])).toEqual([
+      ['moj-asystent', 'moje', 'osoba', false, false],
+      ['bez-cdc', 'mcs', null, false, false],
+      ['kadry', 'firma', 'firma', false, false],
+      ['ksiegowa', 'mcs', 'firma', true, false],
+      ['moj-notatki', 'moje', 'osoba', false, false],
+      ['pdf', 'zewnetrzne', 'firma', true, false],
+      ['raport', 'firma', 'firma', false, false],
+      ['stary', 'mcs', 'firma', false, false],
+      ['vat', 'mcs', 'firma', true, false],
+    ]);
+  });
+
+  it('never for a private catalog item', () => {
+    expect(canRemoveFromFirm({ source: 'mcs', scope: 'osoba', id: 'skl_1' }, true)).toBe(false);
+  });
+
+  it('asks with the company agents that use a skill, and says it can be installed again', () => {
+    expect(removeConfirmation(by('vat'), out)).toEqual({
+      title: 'Usunąć „vat” z firmy?',
+      lines: [
+        'Skill zniknie u wszystkich w firmie. CDC usuwa go na stałe razem z wydaniami; z komputerów zniknie przy najbliższym pobieraniu.',
+        'Agenci firmy, którzy go używają, przestaną go mieć: kadry, ksiegowa.',
+        'Możesz go potem zainstalować ponownie z „Dostępne”.',
+      ],
+      button: 'Usuń z firmy',
+    });
+    expect(removeConfirmation(by('pdf'), out).lines[1]).toBe('Jeśli używają go agenci firmy, przestaną go mieć.');
+    expect(removeConfirmation(by('ksiegowa'), out).lines).toEqual([
+      'Agent zniknie u wszystkich w firmie. CDC usuwa go na stałe razem z wydaniami; z komputerów zniknie przy najbliższym pobieraniu.',
+      'Możesz go potem zainstalować ponownie z „Dostępne”.',
+    ]);
   });
 });

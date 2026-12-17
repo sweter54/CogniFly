@@ -560,6 +560,9 @@ function cdcClient(opts) {
       const { body } = await send({ method: "POST", path: `${orgPath}/${kind === "agent" ? "agents" : "skills"}/install`, body: { catalogKey } });
       return toInstalled(body);
     },
+    async deleteItem(kind, id) {
+      await send({ method: "DELETE", path: itemPath(kind, id) });
+    },
     async upgradeAgent(id) {
       const { body } = await send({ method: "POST", path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });
       return toInstalled(body);

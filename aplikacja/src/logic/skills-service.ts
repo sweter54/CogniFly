@@ -310,8 +310,8 @@ export class SkillsService {
    * Expects: the key of an item the company has. An agent is moved with
    * CDC's `upgrade` (its pinned skills follow); a skill has no upgrade in
    * CDC, so its latest version is installed next to the old one (the
-   * person gets the newest; the old row stays for the admin to remove in
-   * the panel).
+   * person gets the newest; the old row stays in CDC until the admin
+   * removes it with "Usuń z firmy" in the app).
    * Output: as `installForFirm`.
    * Throws: `RefusalError('UPGRADE')` with CDC's refusal in Polish, also
    * when the company has no such agent.
@@ -333,6 +333,34 @@ export class SkillsService {
       throw e instanceof RefusalError ? e : new RefusalError('UPGRADE', installError(e));
     }
     return { title, ...await this.afterFirmChange() };
+  }
+
+  /**
+   * Removes a catalog item from the whole company for good, then
+   * downloads (the client deletes from disk what CDC no longer gives).
+   *
+   * Call: rpc `skills.uninstall` with `{ kind, id, name }`.
+   * Expects: the CDC id of an item the screen offered to remove. CDC's
+   * company list is read first: only a catalog item of the company is
+   * deleted, so a company item from Heartwood (with its releases) is
+   * never removed here. CDC checks the admin role again and takes a
+   * removed skill out of the company's agents.
+   * Output: as `afterFirmChange`.
+   * Throws: `RefusalError('UNINSTALL')` with CDC's refusal in Polish, also
+   * when the company has no such catalog item.
+   */
+  async uninstallForFirm(target: OffTarget): Promise<{ ok: boolean; report: string[] }> {
+    try {
+      const cdc = await this.deps.cdc();
+      const listed = (await (target.kind === 'agent' ? cdc.agents() : cdc.skills())).find((x) => x.id === target.id);
+      if (!listed) throw new RefusalError('UNINSTALL', 'Firma nie ma już tej pozycji. Odśwież listę.');
+      if (listed.source !== 'katalog' || listed.scope !== 'firma') throw new RefusalError('UNINSTALL', 'Tu usuwasz z firmy tylko pozycje z katalogu MCS.');
+      await cdc.deleteItem(target.kind, target.id);
+    } catch (e) {
+      throw e instanceof RefusalError ? e : new RefusalError('UNINSTALL', uninstallError(e));
+    }
+    this.deps.log?.(`skills uninstall: ${target.kind} ${target.name}`);
+    return this.afterFirmChange();
   }
 
   /**
@@ -621,6 +649,22 @@ export function installError(e: unknown): string {
     if (e.status === 400 && field === 'source') return 'Ten agent nie pochodzi z katalogu MCS.';
     if (e.status === 403 && (e.dane.reason === 'ADMIN_ONLY' || e.code === 'FORBIDDEN' || e.code === 'ADMIN_ONLY')) return 'Instalować dla firmy może tylko admin firmy.';
     if (e.status === 502 && e.code === 'CATALOG_INVALID') return 'Paczka w katalogu nie zgadza się z opisem. Zgłoś to MCS.';
+  }
+  return skillsError(e);
+}
+
+/**
+ * Polish text of a refused removal from the company.
+ *
+ * Call: `uninstallError(e)` in a `catch`.
+ * Output: the text for CDC's refusals of `DELETE /skills|agents/{id}`:
+ * 403 for a person without the admin role, 404 for an item already
+ * gone; any other as `skillsError`.
+ */
+export function uninstallError(e: unknown): string {
+  if (e instanceof CdcError) {
+    if (e.status === 403 && (e.dane.reason === 'ADMIN_ONLY' || e.code === 'FORBIDDEN' || e.code === 'ADMIN_ONLY')) return 'Usuwać z firmy może tylko admin firmy.';
+    if (e.status === 404) return 'Firma nie ma już tej pozycji. Odśwież listę.';
   }
   return skillsError(e);
 }

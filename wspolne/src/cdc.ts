@@ -128,6 +128,8 @@ export interface CdcClient {
   installFromCatalog(kind: 'skill' | 'agent', catalogKey: string): Promise<CdcInstalled>;
   /** Moves a catalog agent of the company to the latest catalog version (admin; `POST /agents/{id}/upgrade`). */
   upgradeAgent(id: string): Promise<CdcInstalled>;
+  /** Deletes a skill or agent for good (`DELETE /skills|agents/{id}`, 204); a company item needs the admin role. */
+  deleteItem(kind: 'skill' | 'agent', id: string): Promise<void>;
   /** Creates a learning proposal; CDC masks `text`, `quote` and `sourceNote.text` and answers the masked one. */
   proposeWorkRule(body: NewWorkRuleProposal): Promise<WorkRuleProposal>;
   /** Accepts a proposal; `releaseN` only for level `skill`. */
@@ -661,6 +663,9 @@ export function cdcClient(opts: CdcClientOptions): CdcClient {
     async installFromCatalog(kind, catalogKey) {
       const { body } = await send({ method: 'POST', path: `${orgPath}/${kind === 'agent' ? 'agents' : 'skills'}/install`, body: { catalogKey } });
       return toInstalled(body);
+    },
+    async deleteItem(kind, id) {
+      await send({ method: 'DELETE', path: itemPath(kind, id) });
     },
     async upgradeAgent(id) {
       const { body } = await send({ method: 'POST', path: `${orgPath}/agents/${encodeURIComponent(id)}/upgrade`, body: {} });

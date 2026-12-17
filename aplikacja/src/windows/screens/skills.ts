@@ -1,6 +1,7 @@
 // "Skille i agenci": two panels, "Zainstalowane" (what the person gets,
-// with the "U mnie" switch, downloads and releasing the sources they
-// edit in Heartwood) and "Dostępne" (the company's catalog in the
+// with the "U mnie" switch, downloads, releasing the sources they edit
+// in Heartwood and, for an admin, removing a catalog item from the
+// company) and "Dostępne" (the company's catalog in the
 // Platforma: install or upgrade for the company, or ask MCS). Each panel
 // is a list of compact rows with the details of the selected item next
 // to it; below ~900 px the details replace the list. Search and a filter
@@ -11,8 +12,8 @@
 import type { ReleasePreview } from '@cognifly/wspolne/cdc';
 import { licencePath, originLink, shortCommit, type CatalogOrigin } from '../../logic/catalog.js';
 import {
-  FILTERS, FILTER_LABEL, filterFor, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter, installedGroups, keepSelection, lockedText, moveSelection,
-  offerNote, offerState, panelCounts, summary, visibleOffers, type GalleryItem, type OfferItem, type Panel, type RowState,
+  FILTERS, FILTER_LABEL, canRemoveFromFirm, filterFor, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter, installedGroups, keepSelection, lockedText, moveSelection,
+  offerNote, offerState, panelCounts, removeConfirmation, summary, visibleOffers, type GalleryItem, type OfferItem, type Panel, type RowState,
   type Source, type SourceFilter,
 } from '../../logic/gallery.js';
 import type { FirmInstallResult, ItemText, SkillsView, SourceView } from '../../logic/skills-service.js';
@@ -107,6 +108,8 @@ export function mountSkills(call: Call): SkillsScreen {
   let opened = false;
   /** Counter of preview reads: an older answer is dropped. */
   let reads = 0;
+  /** The item the open removal window asks about. */
+  let removing: GalleryItem | null = null;
   const narrow = window.matchMedia?.(NARROW);
 
   /**
@@ -207,6 +210,43 @@ export function mountSkills(call: Call): SkillsScreen {
       const what = method === 'skills.install' ? 'Zainstalowano' : 'Zaktualizowano';
       return out.ok ? `${what} „${out.title}” dla firmy i pobrano zmiany.` : `${what} „${out.title}” dla firmy. Pobieranie się nie udało; kliknij „Pobierz”.`;
     });
+  }
+
+  /**
+   * Opens the window that asks before removing an item from the company.
+   *
+   * Call: `askRemove(item)` from "Usuń z firmy".
+   * Output: none; "Usuń z firmy" in the window starts `removeFromFirm`.
+   */
+  function askRemove(i: GalleryItem): void {
+    if (busy || !view) return;
+    const c = removeConfirmation(i, view.items);
+    removing = i;
+    byId('remove-title').textContent = c.title;
+    byId('remove-lines').replaceChildren(...c.lines.map((line) => el('p', line)));
+    byId('remove-confirm').textContent = c.button;
+    byId<HTMLDialogElement>('remove-dialog').showModal();
+  }
+
+  /**
+   * Removes a catalog item from the company, then shows the list.
+   *
+   * Call: `await removeFromFirm(item)` after the window was confirmed.
+   * Output: none; on success the list of "Zainstalowane" is shown with
+   * its first row focused, and the client's report when the download
+   * failed.
+   */
+  async function removeFromFirm(i: GalleryItem): Promise<void> {
+    let done = false;
+    await run(async () => {
+      const out = await call('skills.uninstall', { kind: i.kind, id: i.id!, name: i.name }, UPDATE_WAIT_MS) as { ok: boolean; report: string[] };
+      fill('skills-report', out.ok ? [] : out.report.map((l) => el('li', l)));
+      done = true;
+      selected = null;
+      opened = false;
+      return out.ok ? `Usunięto „${i.title}” z firmy i pobrano zmiany.` : `Usunięto „${i.title}” z firmy. Pobieranie się nie udało; kliknij „Pobierz”.`;
+    });
+    if (done) byId('skills-rows').querySelector<HTMLButtonElement>('.row-open[tabindex="0"]')?.focus();
   }
 
   /**
@@ -670,7 +710,7 @@ export function mountSkills(call: Call): SkillsScreen {
     note.className = i.note === null ? 'detail-note muted' : 'detail-note';
     byId('skill-detail-by').textContent = `Wydał(a): ${i.releasedBy ?? '—'}`;
     drawActions(v, i);
-    drawAdmin(i);
+    drawAdmin(v, i);
     void readPreview(i);
   }
 
@@ -739,28 +779,40 @@ export function mountSkills(call: Call): SkillsScreen {
   }
 
   /**
-   * Draws the switch of an agent for everyone (admin) or of the person's
-   * own agent, apart from "U mnie".
+   * Draws what is done for everyone (admin) or to the person's own agent,
+   * apart from "U mnie": the switch of an agent and "Usuń z firmy" of a
+   * catalog item.
    *
-   * Call: `drawAdmin(item)`.
-   * Output: none; hidden without a CDC status or the right to change it.
+   * Call: `drawAdmin(view, item)`.
+   * Output: none; hidden when the person may do neither.
    */
-  function drawAdmin(i: GalleryItem): void {
+  function drawAdmin(v: SkillsView, i: GalleryItem): void {
     const box = byId('skill-detail-admin');
-    const s = i.status;
-    box.hidden = !s || !s.canEdit;
-    if (!s || !s.canEdit) return;
-    const firm = s.scope === 'firma';
+    const s = i.status?.canEdit ? i.status : null;
+    const removable = canRemoveFromFirm(i, v.admin);
+    box.hidden = !s && !removable;
+    if (!s && !removable) return;
+    const firm = s === null || s.scope === 'firma';
+    const what = i.kind === 'agent' ? 'Agent' : 'Skill';
     byId('skill-detail-admin-title').textContent = firm ? 'Dla całej firmy (admin)' : 'Twój agent';
-    byId('skill-detail-admin-state').textContent = firm
-      ? (s.on ? 'Agent jest włączony dla wszystkich, którzy go dostają.' : 'Agent jest wyłączony dla wszystkich.')
+    byId('skill-detail-admin-state').textContent = s === null ? `${what} jest zainstalowany dla całej firmy z katalogu MCS.`
+      : firm ? (s.on ? 'Agent jest włączony dla wszystkich, którzy go dostają.' : 'Agent jest wyłączony dla wszystkich.')
       : (s.on ? 'Agent jest włączony.' : 'Agent jest wyłączony.');
-    const b = button(firm ? (s.on ? 'Wyłącz dla całej firmy' : 'Włącz dla całej firmy') : (s.on ? 'Wyłącz agenta' : 'Włącz agenta'), 'secondary act');
-    b.addEventListener('click', () => void run(async () => {
-      await call('skills.agentStatus', { id: s.id, status: s.on ? 'wylaczony' : 'aktywny' });
-      return s.on ? 'Agent wyłączony.' : 'Agent włączony.';
-    }));
-    byId('skill-detail-admin-actions').replaceChildren(b);
+    const out: HTMLElement[] = [];
+    if (s) {
+      const b = button(firm ? (s.on ? 'Wyłącz dla całej firmy' : 'Włącz dla całej firmy') : (s.on ? 'Wyłącz agenta' : 'Włącz agenta'), 'secondary act');
+      b.addEventListener('click', () => void run(async () => {
+        await call('skills.agentStatus', { id: s.id, status: s.on ? 'wylaczony' : 'aktywny' });
+        return s.on ? 'Agent wyłączony.' : 'Agent włączony.';
+      }));
+      out.push(b);
+    }
+    if (removable) {
+      const remove = button('Usuń z firmy', 'secondary danger act');
+      remove.addEventListener('click', () => askRemove(i));
+      out.push(remove);
+    }
+    byId('skill-detail-admin-actions').replaceChildren(...out);
   }
 
   /**
@@ -922,6 +974,17 @@ export function mountSkills(call: Call): SkillsScreen {
     li?.querySelector<HTMLButtonElement>('.row-open')?.focus();
   };
   byId('skill-detail-back').addEventListener('click', back);
+  byId('remove-cancel').addEventListener('click', () => {
+    removing = null;
+    byId<HTMLDialogElement>('remove-dialog').close();
+  });
+  byId<HTMLFormElement>('remove-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const i = removing;
+    removing = null;
+    byId<HTMLDialogElement>('remove-dialog').close();
+    if (i) void removeFromFirm(i);
+  });
   byId('skills-detail').addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && narrow?.matches && opened) back();
   });
