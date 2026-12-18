@@ -337,6 +337,7 @@ async function main(): Promise<void> {
   // Coming back from Claude or the browser: show changes at once instead of waiting for the next poll.
   window.addEventListener('focus', () => {
     if (current === 'inbox') inbox.refresh();
+    else if (current === 'learning') learning.refreshQuietly();
   });
   for (const b of Array.from(document.querySelectorAll<HTMLElement>('.login-cancel'))) b.addEventListener('click', () => go('inbox'));
   byId('company-refresh').addEventListener('click', () => checkCompanies(true));

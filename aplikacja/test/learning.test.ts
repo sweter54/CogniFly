@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CdcError, type CdcClient, type MeWorkRules, type WorkRuleProposal } from '@cognifly/wspolne/cdc';
 import {
   confirmation, decide, deleteRule, itemButtons, learningError, learningView, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps, type ItemRow,
+  siblingIds,
 } from '../src/logic/learning.js';
 import { LoginRequiredError, RefusalError } from '../src/logic/errors.js';
 
@@ -230,6 +231,23 @@ describe('decisions (buttons)', () => {
     await expect(deleteRule(deps, 7)).rejects.toBeInstanceOf(LoginRequiredError);
     await expect(undoRuleVersion(deps, 7)).rejects.toBeInstanceOf(LoginRequiredError);
     await expect(undoItemRelease(deps, 'skill', 'pisma')).rejects.toBeInstanceOf(LoginRequiredError);
+  });
+
+  it('the confirmation says the note stays while another own proposal from it waits', () => {
+    const v = learningView(RULES, [MEMORY, { ...MEMORY, id: 10 }, { ...MEMORY, id: 11, sourceNote: { file: 'inna.md', text: 'x' } }], null, null, false, new Map(), 'sub-ja');
+    const first = v.proposals!.find((p) => p.id === 9)!;
+    const others = siblingIds(first, v.proposals);
+    expect(others).toEqual([10]);
+    const text = (d: 'przyjmij' | 'odrzuc') => confirmation({ kind: 'decide', decision: d, proposal: first, others }).lines.join(' ');
+    for (const d of ['przyjmij', 'odrzuc'] as const) {
+      expect(text(d)).toContain('zostaje w pamięci Claude');
+      expect(text(d)).toContain('czeka jeszcze propozycja 10');
+      expect(text(d)).not.toContain('zostanie usunięta');
+    }
+    const alone = v.proposals!.find((p) => p.id === 11)!;
+    expect(siblingIds(alone, v.proposals)).toEqual([]);
+    expect(confirmation({ kind: 'decide', decision: 'odrzuc', proposal: alone, others: [] }).lines.join(' ')).toContain('zostanie usunięta');
+    expect(confirmation({ kind: 'decide', decision: 'odrzuc', proposal: first, others: [10, 12] }).lines.join(' ')).toContain('czekają jeszcze propozycje 10, 12');
   });
 
   it('the confirmation says what happens to which item', () => {
