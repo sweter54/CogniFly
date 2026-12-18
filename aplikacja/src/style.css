@@ -671,3 +671,11 @@ button.danger.secondary { background: transparent; color: var(--error); border-c
 /* A rule or proposal: text on the left, its buttons on the right of the meta line. */
 .learn-list .learn-text { font-size: 15px; line-height: 1.45; }
 .learn-list .learn-meta { margin-top: var(--s1); min-height: 28px; }
+
+/* Nauka: nothing may run past the window; long file names inside a rule wrap, buttons drop under the text. */
+.learn-list .learn-text, .learn-list .learn-text code { overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap; max-width: 100%; }
+.learn-list li { min-width: 0; }
+.learn-list .learn-meta { min-width: 0; }
+.learn-list .learn-meta .learn-actions { flex-wrap: wrap; justify-content: flex-end; }
+#screen-learning { min-width: 0; }
+#screen-learning .bar { flex-wrap: wrap; }
