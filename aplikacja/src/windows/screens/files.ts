@@ -344,7 +344,7 @@ function draw(ctx: ListContext, model: FilesModel, root: string): void {
   }
   const count = issueCount(model);
   byId('files-attention').hidden = count === 0;
-  byId('files-ok').hidden = count !== 0;
+  byId('files-ok').hidden = count !== 0 || model.waiting.length > 0; // "nothing needs attention" under a file waiting to be sent reads as a contradiction
   byId('attention-title').textContent = count ? `Wymaga uwagi (${count})` : 'Wymaga uwagi';
 }
 

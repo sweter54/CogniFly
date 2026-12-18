@@ -6,7 +6,7 @@
 // Person text is shown with textContent only: it is data.
 import type { Person, Task } from '@cognifly/wspolne/api';
 import { ACTION_HINTS, acceptorFirst, dialogStillValid, NEW_THREAD_HINT } from '../../logic/action-info.js';
-import { actionLabel, actionsFor, needsAcceptorChoice, type Action } from '../../logic/actions.js';
+import { actionLabel, actionsFor, mainAction, needsAcceptorChoice, type Action } from '../../logic/actions.js';
 import { type IconName } from '../../logic/action-icons.js';
 import { cleanSessionTitle } from '../../logic/claude-link.js';
 import { agentOptions, type AgentOption } from '../../logic/skills.js';
@@ -153,7 +153,9 @@ function moreRow(rows: HTMLLIElement[], li: HTMLElement): HTMLLIElement {
  */
 export function wireActions(li: HTMLElement, task: Task, ctx: CardContext): void {
   const actions = actionsFor(task, ctx.sub, { hasThread: ctx.thread !== undefined, takenHere: ctx.takenHere });
-  const shown = actions.filter((a) => !RARE.has(a)).flatMap((a) => rowsFor(task, a, ctx));
+  const main = mainAction(actions);
+  const ordered = main ? [main, ...actions.filter((a) => a !== main)] : actions; // the main button leads, whatever the order of the roles
+  const shown = ordered.filter((a) => !RARE.has(a)).flatMap((a) => rowsFor(task, a, ctx, a === main));
   const rare = actions.filter((a) => RARE.has(a)).flatMap((a) => rowsFor(task, a, ctx));
   part<HTMLElement>(li, '.action-list').replaceChildren(...shown, ...(rare.length > 1 ? [moreRow(rare, li)] : rare));
   const draft = drafts.get(task.id);
@@ -193,11 +195,10 @@ function actionButton(name: IconName, label: string, primary: boolean): HTMLButt
 /**
  * The row(s) of one action.
  *
- * Call: `rowsFor(task, action, ctx)`.
+ * Call: `rowsFor(task, action, ctx, primary)`; `primary` fills the button (the card's main action).
  * Output: one row (two for "Pracuj w Claude" with a thread).
  */
-function rowsFor(task: Task, action: Action, ctx: CardContext): HTMLLIElement[] {
-  const primary = action === 'biore' || action === 'zaakceptuj' || action === 'oddaj_do_akceptacji';
+function rowsFor(task: Task, action: Action, ctx: CardContext, primary = false): HTMLLIElement[] {
   const b = actionButton(action, actionLabel(action, ctx.thread !== undefined), primary);
   const question = CONFIRM[action];
   if (question) armed(b, question, () => ctx.act(() => runFinal(task, action, ctx.call)));

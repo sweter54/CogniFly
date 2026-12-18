@@ -1,6 +1,6 @@
 import type { Task, TaskState } from '@cognifly/wspolne/api';
 import { describe, expect, it } from 'vitest';
-import { actionLabel, actionsFor, badgeCount, flagLabels, needsAcceptorChoice, shortDate, type Action } from '../src/logic/actions.js';
+import { actionLabel, actionsFor, badgeCount, flagLabels, mainAction, needsAcceptorChoice, shortDate, type Action } from '../src/logic/actions.js';
 
 const ME = 'sub-me';
 const task = (state: TaskState, over: Partial<Task> = {}): Task => ({
@@ -157,4 +157,15 @@ describe('button texts', () => {
     expect(needsAcceptorChoice('ZLY_AKCEPTUJACY')).toBe(true);
     expect(needsAcceptorChoice('ZLY_STAN')).toBe(false);
   });
+});
+
+describe('mainAction', () => {
+  it('takes a free task first', () => expect(mainAction(['przekaz', 'biore'])).toBe('biore'));
+  it('accepts first for the acceptor', () => expect(mainAction(['do_poprawy', 'zaakceptuj'])).toBe('zaakceptuj'));
+  it('works in Claude before handing in', () => {
+    expect(mainAction(['oddaj_do_akceptacji', 'pracuj_w_claude', 'zakoncz'])).toBe('pracuj_w_claude');
+    expect(mainAction(['oddaj_do_akceptacji', 'kontynuuj_tutaj'])).toBe('kontynuuj_tutaj');
+  });
+  it('hands in when there is nothing to work on', () => expect(mainAction(['przekaz', 'oddaj_do_akceptacji'])).toBe('oddaj_do_akceptacji'));
+  it('has none when only rare actions are offered', () => expect(mainAction(['przekaz', 'anuluj'])).toBeUndefined());
 });

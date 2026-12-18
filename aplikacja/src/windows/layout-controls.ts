@@ -116,9 +116,43 @@ export function mountLayout(): void {
     if (e.key === 'Escape' && sidebar.dataset.open === 'true') setOverlay(false);
   });
 
+  mountSidebarKeys(sidebar);
+
   window.addEventListener('resize', () => {
     if (!sideCompact(window.innerWidth)) setOverlay(false); // the full sidebar is only an overlay while the sidebar is icon-only
     apply();
   });
   apply();
+}
+
+/**
+ * Makes the sidebar one stop of the Tab key (the active item) and moves
+ * inside it with the arrow keys, so the keyboard reaches the list in one
+ * Tab instead of a dozen.
+ *
+ * Call: `mountSidebarKeys(sidebar)` once. Expects: `.nav-item` buttons, the
+ * active one marked `data-active="true"`.
+ * Output: none; the item with the tab stop follows `data-active` and
+ * the sidebar being shown or hidden.
+ */
+function mountSidebarKeys(sidebar: HTMLElement): void {
+  const all = (): HTMLElement[] => Array.from(sidebar.querySelectorAll<HTMLElement>('.nav-item'));
+  const shown = (): HTMLElement[] => all().filter((i) => i.getClientRects().length > 0);
+  const sync = (): void => {
+    const items = shown();
+    const stop = all().find((i) => i.dataset.active === 'true') ?? items[0] ?? all()[0];
+    for (const i of all()) i.tabIndex = i === stop ? 0 : -1;
+  };
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['data-screen'] }); // login hides the sidebar by CSS
+  new MutationObserver(sync).observe(sidebar, { attributes: true, attributeFilter: ['data-active', 'hidden', 'data-open'], subtree: true });
+  sidebar.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    const items = shown();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (at < 0 || (step === 0 && e.key !== 'Home' && e.key !== 'End')) return;
+    e.preventDefault();
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.max(0, Math.min(items.length - 1, at + step));
+    items[to]?.focus();
+  });
+  sync();
 }
