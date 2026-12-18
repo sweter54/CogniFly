@@ -462,7 +462,7 @@ describe('syncSummary', () => {
   });
 
   it('no_status_yet_means_starting', () => {
-    expect(syncSummary(model({ ready: false }))).toEqual({ state: 'busy', text: 'Uruchamianie plików…' });
+    expect(syncSummary(model({ ready: false }))).toEqual({ state: 'busy', text: 'Sprawdzanie plików…' });
   });
 
   it('unsent_changes_are_counted_over_all_spaces', () => {

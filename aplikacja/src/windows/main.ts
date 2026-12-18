@@ -242,12 +242,14 @@ async function main(): Promise<void> {
   /**
    * Switches to a ready company.
    * Call: `await choose(firma)`. Expects: a company of the list.
-   * Output: none; shows the outcome, the view follows.
+   * Output: none; shows the outcome with the company's name (not its
+   * identifier), the view follows.
    */
   async function choose(firma: string): Promise<void> {
     try {
       await confirmUnsent('company', (yes) => call('config.setCompany', { company: firma, yes }));
-      setStatus(`Przełączono na firmę ${firma}.`, 'ok');
+      const nazwa = lastRows.find((r) => r.firma === firma)?.nazwa ?? firma;
+      setStatus(`Przełączono na firmę ${nazwa}.`, 'ok');
     } catch (e) {
       setStatus(messageFor(e), 'error');
     }
