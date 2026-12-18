@@ -19,7 +19,7 @@ import {
   type FindingItem, type GalleryItem, type OfferItem, type Panel, type RowState, type Source, type SourceFilter,
 } from '../../logic/gallery.js';
 import type { FirmInstallResult, ItemText, SkillsView, SourceView } from '../../logic/skills-service.js';
-import { button, byId, el, messageFor, row, setStatus, type Call } from '../ui.js';
+import { button, byId, el, messageFor, row, setStatus, startLoading, type Call } from '../ui.js';
 
 /** Time limit of a download (the client may fetch packages). */
 const UPDATE_WAIT_MS = 300_000;
@@ -115,6 +115,10 @@ export function mountSkills(call: Call): SkillsScreen {
   let reads = 0;
   /** Counter of list reads: an older answer is dropped. */
   let loads = 0;
+  /** The next read skips the background window's short cache (set by Odśwież). */
+  let forceNext = false;
+  /** Ends the spinner of the read in flight. */
+  let stopLoading: (() => void) | null = null;
   /** The item the open removal window asks about. */
   let removing: GalleryItem | null = null;
   const narrow = window.matchMedia?.(NARROW);
@@ -163,18 +167,21 @@ export function mountSkills(call: Call): SkillsScreen {
    * Output: none; a failure goes to the status line.
    */
   async function load(): Promise<void> {
+    const force = forceNext; // Odśwież asks the background window to skip its short cache
+    forceNext = false;
     const mine = ++loads;
+    stopLoading?.(); // a newer read takes over the spinner
+    stopLoading = startLoading(byId('screen-skills'), force ? 'Odświeżam skille i agenty…' : 'Wczytuję skille i agentów…', force); // CDC can take seconds; the screen is blocked until it answers
     try {
-      if (!view) { byId('skills-loading').hidden = false; setStatus('Wczytuję skille i agentów…', 'info'); } // the first read takes a moment; grey bars show where the list will be
-      const next = await call('skills.list', {}, LIST_WAIT_MS) as SkillsView;
+      const next = await call('skills.list', { force }, LIST_WAIT_MS) as SkillsView;
       if (mine !== loads) return; // a newer read (Odśwież, another action) answers instead
       view = next;
-      byId('skills-loading').hidden = true;
       draw(view);
       setStatus('', 'info');
     } catch (e) {
-      if (mine === loads) { byId('skills-loading').hidden = true; setStatus(messageFor(e), 'error'); }
+      if (mine === loads) setStatus(messageFor(e), 'error');
     } finally {
+      if (mine === loads) { stopLoading?.(); stopLoading = null; }
       setBusy(busy);
     }
   }
@@ -1071,7 +1078,7 @@ export function mountSkills(call: Call): SkillsScreen {
     await refresh();
   }
 
-  byId('skills-refresh').addEventListener('click', () => void run(async () => undefined));
+  byId('skills-refresh').addEventListener('click', () => { forceNext = true; void run(async () => undefined); });
   byId('skills-update-all').addEventListener('click', () => void download(''));
   byId<HTMLInputElement>('skills-search').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value;

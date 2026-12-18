@@ -200,7 +200,6 @@
             <button type="button" id="skills-refresh" class="secondary">Odśwież</button>
           </span>
         </div>
-        <div id="skills-loading" class="skeleton" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></div>
         <p id="skills-note" class="hint" role="status" hidden></p>
         <div class="actions start"><button type="button" id="skills-go-files" data-go="files" hidden>Przejdź do ekranu Pliki</button></div>
         <ul id="skills-report" class="issue-lines"></ul>
@@ -367,7 +366,7 @@
           <h3>Parametry Heartwooda</h3>
           <form id="hw-settings" class="settings-form" novalidate>
             <label>Pytaj o blokadę edytowanego pliku po (min, 1–60) <input name="edit-prompt-delay" type="number" min="1" max="60" inputmode="numeric" /></label>
-            <label>Zwolnij blokadę zamkniętego pliku po (min, 15–1440) <input name="lock-release-after" type="number" min="15" max="1440" inputmode="numeric" placeholder="bieżącej wartości demon nie podaje" /></label>
+            <label>Zwolnij blokadę zamkniętego pliku po (min, 15–1440) <input name="lock-release-after" type="number" min="15" max="1440" inputmode="numeric" placeholder="wg demona" /></label>
             <div class="actions start"><button type="submit" class="secondary">Zapisz</button><button type="button" id="copy-status" class="secondary">Kopiuj stan (JSON)</button></div>
           </form>
           <h3 id="sync-title">Przestrzenie</h3>

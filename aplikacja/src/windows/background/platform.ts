@@ -9,7 +9,7 @@ import { isPermissionGranted, onAction, requestPermission, sendNotification } fr
 import { taskFromAppLink } from '../../logic/app-link.js';
 import type { HeartwoodPort, HwInfo, HwReply } from '../../logic/heartwood.js';
 import type { FetchFn } from '../../logic/http.js';
-import { reportError } from '../diagnostics.js';
+import { reportError, reportInfo } from '../diagnostics.js';
 import type { Vault } from '../../logic/session.js';
 import { INBOX_EVENT, SCREEN_EVENT, WINDOWS, type InboxView, type Screen } from '../protocol.js';
 
@@ -28,10 +28,21 @@ export const keychainVault: Vault = {
  * Output: the response. A rejection (offline, timeout, scope denied)
  * is logged with the host only, then rethrown.
  */
-export const pluginFetch: FetchFn = (url, init) => httpFetch(url, init).catch((e: unknown) => {
-  reportError(`http ${new URL(url).host}`, e);
-  throw e;
-});
+export const pluginFetch: FetchFn = async (url, init) => {
+  const t0 = Date.now();
+  try {
+    return await httpFetch(url, init);
+  } catch (e) {
+    reportError(`http ${new URL(url).host}`, e);
+    throw e;
+  } finally {
+    const ms = Date.now() - t0;
+    if (ms >= SLOW_REQUEST_MS) { const u = new URL(url); reportInfo(`slow request: ${init?.method ?? 'GET'} ${u.host}${u.pathname} ${ms} ms`); }
+  }
+};
+
+/** A request slower than this is written to the log (host and path only, never the query or a header). */
+const SLOW_REQUEST_MS = 1500;
 
 /**
  * Brings the main window to the front on a screen.

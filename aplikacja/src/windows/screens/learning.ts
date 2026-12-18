@@ -10,7 +10,7 @@
 import {
   confirmation, itemButtons, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
 } from '../../logic/learning.js';
-import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, messageFor, setStatus, startLoading, type Call } from '../ui.js';
 
 /** Time limit of a change (a skill's release and download may take a while). */
 const CHANGE_WAIT_MS = 300_000;
@@ -24,11 +24,11 @@ type Ask = (action: LearningAction) => void;
  * Call: `actions([['Przyjmij', () => …]])`.
  * Output: a `<div class="learn-actions">`; the first button is filled, the others outlined.
  */
-function actions(list: [string, () => void][]): HTMLElement {
+function actions(list: [string, () => void][], quiet = false): HTMLElement {
   const row = el('div', '', 'learn-actions');
   list.forEach(([label, run], i) => {
     const danger = label === 'Usuń';
-    const b = button(label, danger ? 'secondary danger' : i === 0 ? undefined : 'secondary');
+    const b = button(label, danger ? 'secondary danger' : i === 0 && !quiet ? undefined : 'secondary');
     b.addEventListener('click', run);
     row.append(b);
   });
@@ -118,7 +118,7 @@ function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
     const list: [string, () => void][] = [['Usuń', () => ask({ kind: 'deleteRule', rule: r, firm })]];
     if (r.n < r.versions) list.unshift([`Przywróć wersję ${r.n + 1}`, () => ask({ kind: 'redoRule', rule: r, firm })]);
     if (r.n > 1) list.unshift(['Cofnij', () => ask({ kind: 'undoRule', rule: r, firm })]);
-    li.append(actions(list));
+    meta.append(actions(list, true)); // a rule's buttons sit on its meta line, all outlined: none of them is the next step
   }
   return li;
 }
@@ -238,18 +238,23 @@ export function mountLearning(call: Call): LearningScreen {
     await load();
   }
 
+  /** Ends the spinner of the read in flight. */
+  let stopLoading: (() => void) | null = null;
+
   /** Reads the view and draws it; a failed read clears the lists and says why. */
-  async function load(): Promise<void> {
+  async function load(force = false): Promise<void> {
     const mine = ++latest;
     const refresh = byId<HTMLButtonElement>('learning-refresh');
     refresh.disabled = true;
+    stopLoading?.(); // a newer read takes over the spinner
+    stopLoading = startLoading(byId('screen-learning'), force ? 'Odświeżam naukę z poprawek…' : 'Wczytuję naukę z poprawek…', force);
     try {
-      const view = await call('learning.list', {}) as LearningView;
+      const view = await call('learning.list', { force }) as LearningView;
       if (mine === latest) render(view, ask, review);
     } catch (e) {
       if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask, review);
     } finally {
-      if (mine === latest) refresh.disabled = false;
+      if (mine === latest) { refresh.disabled = false; stopLoading?.(); stopLoading = null; }
     }
   }
 
@@ -261,7 +266,7 @@ export function mountLearning(call: Call): LearningScreen {
     dlg.close();
     if (action) void run(action);
   });
-  byId('learning-refresh').addEventListener('click', () => void load());
+  byId('learning-refresh').addEventListener('click', () => void load(true));
   byId('learning-review').addEventListener('click', review);
   return { show: () => void load() };
 }
