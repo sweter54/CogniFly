@@ -238,10 +238,14 @@ describe('decisions (buttons)', () => {
     expect(accept.title).toBe('Przyjąć propozycję 9?');
     expect(accept.lines[0]).toBe(`„${MEMORY.text}”`);
     expect(accept.lines.join(' ')).toContain('feedback_faktury.md');
-    expect(confirmation({ kind: 'undoRule', rule: v.mine![0]!, firm: false }).lines[1]).toBe('Wróci jej poprzednia wersja (1); obecna zostaje w CDC.');
+    const undo = confirmation({ kind: 'undoRule', rule: v.mine![0]!, firm: false });
+    expect(undo.lines[0]).toMatch(/^Obecna treść \(wersja 2\): „/); // the quoted text is the current one, not what comes back
+    expect(undo.lines[1]).toContain('Zamiast niej wróci wersja 1');
     const back = confirmation({ kind: 'redoRule', rule: { ...v.mine![0]!, n: 1, versions: 2 }, firm: true });
     expect(back.title).toBe(`Przywrócić wersję 2 reguły ${v.mine![0]!.id}?`);
-    expect(back.lines.slice(1)).toEqual(['Wróci jej nowsza wersja (2); obecna (1) zostaje w CDC.', 'To zasada firmy: zmiana dotyczy wszystkich.']);
+    expect(back.lines[0]).toMatch(/^Obecna treść \(wersja 1\): „/);
+    expect(back.lines[1]).toContain('Zamiast niej wróci wersja 2');
+    expect(back.lines[2]).toBe('To zasada firmy: zmiana dotyczy wszystkich.');
     expect(back.button).toBe('Przywróć');
     expect(confirmation({ kind: 'deleteRule', rule: v.firm![0]!, firm: true }).lines).toContain('To zasada firmy: zniknie u wszystkich.');
     expect(confirmation({ kind: 'undoItem', item: { kind: 'agent', handle: 'ksiegowa', n: 3, latest: 3 } }).title).toBe('Cofnąć agenta ksiegowa?');

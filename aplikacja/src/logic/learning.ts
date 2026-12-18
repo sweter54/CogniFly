@@ -631,13 +631,13 @@ export function confirmation(a: LearningAction): Confirmation {
     case 'undoRule':
       return {
         title: `Cofnąć regułę ${a.rule.id}?`,
-        lines: [`„${a.rule.text}”`, `Wróci jej poprzednia wersja (${a.rule.n - 1}); obecna zostaje w CDC.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
+        lines: [`Obecna treść (wersja ${a.rule.n}): „${a.rule.text}”`, `Zamiast niej wróci wersja ${a.rule.n - 1}. Jej treści tu nie widać; obecna zostaje w CDC i można ją przywrócić.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
         button: 'Cofnij',
       };
     case 'redoRule':
       return {
         title: `Przywrócić wersję ${a.rule.n + 1} reguły ${a.rule.id}?`,
-        lines: [`„${a.rule.text}”`, `Wróci jej nowsza wersja (${a.rule.n + 1}); obecna (${a.rule.n}) zostaje w CDC.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
+        lines: [`Obecna treść (wersja ${a.rule.n}): „${a.rule.text}”`, `Zamiast niej wróci wersja ${a.rule.n + 1}. Jej treści tu nie widać; obecna zostaje w CDC i można ją cofnąć.`, ...(a.firm ? ['To zasada firmy: zmiana dotyczy wszystkich.'] : [])],
         button: 'Przywróć',
       };
     case 'undoItem':
