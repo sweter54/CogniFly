@@ -641,13 +641,14 @@ button.danger.secondary { background: transparent; color: var(--error); border-c
 .action-item.more details[open] > summary::before { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .action-item.more summary::before { transition: none; } }
 
-/* Loading skeleton of "Skille i agenci": grey bars where the list will be. */
-.skeleton { display: grid; gap: var(--s3); margin: var(--s4) 0; }
-.skeleton[hidden] { display: none; }
-.skeleton i { display: block; height: 56px; border-radius: 8px; background: color-mix(in srgb, CanvasText 8%, Canvas); animation: cognifly-pulse 1.2s ease-in-out infinite; }
-.skeleton i:nth-child(2) { opacity: .8; } .skeleton i:nth-child(3) { opacity: .6; } .skeleton i:nth-child(4) { opacity: .4; }
-@keyframes cognifly-pulse { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .skeleton i { animation: none; } }
+/* Loading: a spinner centred over the component; the content under it is inert until the read ends. */
+.is-loading { position: relative; min-height: 100%; }
+.loader { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); color: var(--muted); font-size: 14px; background: color-mix(in srgb, Canvas 78%, transparent); backdrop-filter: blur(2px); animation: cognifly-fade .2s ease-out; }
+.spinner { width: 36px; height: 36px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent); animation: cognifly-spin .8s linear infinite; }
+@keyframes cognifly-spin { to { transform: rotate(360deg); } }
+@keyframes cognifly-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: cognifly-pulse 1.6s ease-in-out infinite; border-top-color: var(--accent); } .loader { animation: none; } }
+@keyframes cognifly-pulse { 50% { opacity: .4; } }
 
 /* Component validation (2026-12-18): targets >= 24 px (WCAG 2.5.8), text >= 4.5:1 on its own tint, marks >= 12 px. */
 .task-files button, .description-toggle { min-height: 28px; }
@@ -657,3 +658,16 @@ button.danger.secondary { background: transparent; color: var(--error); border-c
 .chip { color: color-mix(in srgb, var(--accent) 72%, CanvasText); }
 .row-main .session[data-has="true"] { color: color-mix(in srgb, var(--ok) 70%, CanvasText); }
 .node-mark { font-size: 12px; }
+
+/* Widget "lista grupowana" (grouped list): one framed block, rows divided by hairlines, the row's actions on the right.
+   Used for rules (Nauka), the company's spaces and the companies; the master-detail list stays for tasks and skills. */
+.rows.learn-list, #sync-spaces, .companies { display: block; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: var(--s5); }
+.rows.learn-list:empty, #sync-spaces:empty, .companies:empty { display: none; }
+.rows.learn-list > li, #sync-spaces > li, .companies > li { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--s3) var(--s4); }
+.rows.learn-list > li:first-child, #sync-spaces > li:first-child, .companies > li:first-child { border-top: 0; }
+.rows.learn-list > li:hover, #sync-spaces > li:hover, .companies > li:hover { background: color-mix(in srgb, CanvasText 4%, transparent); }
+.companies > li[data-active="true"] { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.companies > li[data-ready="false"]:not([data-active="true"]) { filter: none; opacity: .6; background: none; }
+/* A rule or proposal: text on the left, its buttons on the right of the meta line. */
+.learn-list .learn-text { font-size: 15px; line-height: 1.45; }
+.learn-list .learn-meta { margin-top: var(--s1); min-height: 28px; }

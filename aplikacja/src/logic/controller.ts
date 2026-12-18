@@ -17,6 +17,7 @@ import { confirmEmailCode, refreshTokens, revokeRefreshToken, startEmailLogin, t
 import { fileRows } from './file-server.js';
 import { DEFAULT_CONFIG, isSafeFolder, loadConfig, saveChoices, type AppConfig, type UserChoices } from './config.js';
 import { AGENT_NAME_PATTERN, agentLink, claudeLink, learnLink, threadLink } from './claude-link.js';
+import { ReadCache } from './read-cache.js';
 import { decide, deleteRule, readLearning, undoItemRelease, undoRuleVersion, type DecisionDeps } from './learning.js';
 import { FINDING_SOURCE_RE, isOriginLink, repoPath, requestPageUrl } from './catalog.js';
 import { NOT_READY_NOTE, SkillsService, type CatalogTarget, type OffTarget } from './skills-service.js';
@@ -84,6 +85,8 @@ export interface Ports {
   /** Writes a diagnostic line (counts and codes only, no task text). */
   log?(line: string): void;
   now?: () => number;
+  /** Read the slow lists (skills, learning) in the background after a poll, so the first click finds them ready. Off in tests. */
+  prefetch?: boolean;
   /** Raw `~/.cognifly/watki.json` (Rust `read_threads`); may fail. */
   readThreads?(): Promise<string>;
   /** Raw autosave status JSON (Rust `read_autosave_status`); may fail. */
@@ -118,6 +121,9 @@ const NO_COMPANIES = {
 } satisfies Partial<InboxView>;
 
 /** Time limit of the licence check of one company (ms). */
+/** How long the slow lists (skills, learning) are reused: CDC answers them in seconds, not milliseconds. */
+const READ_CACHE_MS = 60_000;
+
 const LICENCE_TIMEOUT_MS = 8000;
 
 /** Background controller. */
@@ -155,6 +161,7 @@ export class Controller {
    * Output: a controller with config loaded; call `start()` next.
    */
   constructor(private readonly ports: Ports, private readonly builtIn: Readonly<AppConfig> = DEFAULT_CONFIG) {
+    this.reads = new ReadCache(READ_CACHE_MS, ports.now);
     this.config = loadConfig(ports.store, builtIn);
     this.view = initialView(this.config.workFolder);
     this.session = new SessionManager(ports.vault, (rt) => refreshTokens(this.cognito(), rt), this.config.clientId, ports.now);
@@ -273,6 +280,8 @@ export class Controller {
     this.pending = null;
     this.pickedCompany = null;
     this.me = null;
+    this.warmedFor = '';
+    this.reads.clear();
     this.forgetAccess();
     this.forgetLicences();
     this.forgetTasks();
@@ -320,8 +329,46 @@ export class Controller {
    * Output: one handler per method of `Methods`.
    */
   handlers(): Record<keyof Methods, Handler> {
+    const all = this.baseHandlers();
+    // Whatever changes skills, rules or the person's company makes the cached lists wrong: they are read again.
+    for (const name of Object.keys(all) as (keyof Methods)[]) {
+      if (!/^(skills|learning)\./.test(name) || name.endsWith('.list') || name === 'learning.review') continue;
+      const run = all[name];
+      all[name] = async (p) => { try { return await run(p); } finally { this.reads.clear(); } };
+    }
+    for (const name of ['config.setCompany', 'session.logout', 'login.confirm'] as const) {
+      const run = all[name];
+      all[name] = async (p) => { try { return await run(p); } finally { this.reads.clear(); } };
+    }
+    return all;
+  }
+
+  /**
+   * A slow list read through the short cache, keyed by person and company.
+   *
+   * Call: `this.cachedRead('skills', read, force)`. Output: the list; `force` (Odśwież) reads again.
+   */
+  private cachedRead<T>(name: string, read: () => Promise<T>, force = false): Promise<T> {
+    return this.reads.get(`${this.view.sub ?? ''}|${this.config.company}|${name}`, read, force);
+  }
+
+  /**
+   * Starts the slow lists before the person opens their screens, so the first click finds them ready.
+   *
+   * Call: after a poll that found the person logged in with a company. Output: none (never throws).
+   */
+  private warmReads(): void {
+    const key = `${this.view.sub ?? ''}|${this.config.company}`;
+    if (!this.ports.prefetch || !this.view.loggedIn || this.view.blocked || this.warmedFor === key) return;
+    this.warmedFor = key;
+    const h = this.baseHandlers();
+    for (const name of ['skills.list', 'learning.list'] as const) void h[name]({}).catch(() => {});
+  }
+
+  /** The handlers before the cache rules of `handlers()`. */
+  private baseHandlers(): Record<keyof Methods, Handler> {
     return {
-      'learning.list': () => this.guarded(() => readLearning(() => this.cdcClient(), this.isAdmin(), this.view.sub)),
+      'learning.list': (p) => this.cachedRead('learning', () => this.guarded(() => readLearning(() => this.cdcClient(), this.isAdmin(), this.view.sub)), field(p, 'force') === true),
       'learning.decide': (p) => this.guarded(() => decide(this.learningDeps(), decisionParam(p), numberParam(p, 'id'))),
       'learning.deleteRule': (p) => this.guarded(() => deleteRule(this.learningDeps(), numberParam(p, 'id'))),
       'learning.undoRule': (p) => this.guarded(() => undoRuleVersion(this.learningDeps(), numberParam(p, 'id'), field(p, 'n') === undefined ? undefined : numberParam(p, 'n'))),
@@ -415,7 +462,7 @@ export class Controller {
    */
   private skillHandlers(): Pick<Record<keyof Methods, Handler>, SkillMethod> {
     return {
-      'skills.list': () => this.guarded(() => this.skills().view()),
+      'skills.list': (p) => this.cachedRead('skills', () => this.guarded(() => this.skills().view()), field(p, 'force') === true),
       'skills.choices': () => this.guarded(() => this.skills().choices()),
       'skills.update': (p) => this.guarded(() => this.skills().update(skillNameParam(p))),
       'skills.agentStatus': (p) => this.guarded(async () => {
@@ -542,6 +589,12 @@ export class Controller {
    * stopped work skips the task fetch. A result that arrives after
    * a logout is dropped, so old tasks never come back.
    */
+  /** The person and company whose slow lists were already started (`warmReads`). */
+  private warmedFor = '';
+
+  /** Short cache of the slow lists. */
+  private readonly reads: ReadCache;
+
   private async runPoll(): Promise<InboxView> {
     if (!this.view.loggedIn) return this.view;
     const epoch = this.session.epoch();
@@ -549,6 +602,7 @@ export class Controller {
     if (!this.isCurrent(epoch)) return this.view;
     if (!this.isBlocked()) await this.fetchTasks(epoch);
     await this.syncFiles(epoch);
+    this.warmReads();
     return this.view;
   }
 

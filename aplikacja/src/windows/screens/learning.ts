@@ -10,7 +10,7 @@
 import {
   confirmation, itemButtons, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
 } from '../../logic/learning.js';
-import { button, byId, copyText, el, messageFor, setStatus, type Call } from '../ui.js';
+import { button, byId, copyText, el, messageFor, setStatus, startLoading, type Call } from '../ui.js';
 
 /** Time limit of a change (a skill's release and download may take a while). */
 const CHANGE_WAIT_MS = 300_000;
@@ -238,23 +238,23 @@ export function mountLearning(call: Call): LearningScreen {
     await load();
   }
 
-  /** Whether the screen has been drawn once (the skeleton shows only before that). */
-  let drawn = false;
+  /** Ends the spinner of the read in flight. */
+  let stopLoading: (() => void) | null = null;
 
   /** Reads the view and draws it; a failed read clears the lists and says why. */
-  async function load(): Promise<void> {
+  async function load(force = false): Promise<void> {
     const mine = ++latest;
     const refresh = byId<HTMLButtonElement>('learning-refresh');
     refresh.disabled = true;
-    const loading = byId('learning-loading');
-    if (!drawn) loading.hidden = false; // the first read can take many seconds: grey bars say it is coming
+    stopLoading?.(); // a newer read takes over the spinner
+    stopLoading = startLoading(byId('screen-learning'), 'Wczytuję naukę z poprawek…');
     try {
-      const view = await call('learning.list', {}) as LearningView;
+      const view = await call('learning.list', { force }) as LearningView;
       if (mine === latest) render(view, ask, review);
     } catch (e) {
       if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask, review);
     } finally {
-      if (mine === latest) { refresh.disabled = false; loading.hidden = true; drawn = true; }
+      if (mine === latest) { refresh.disabled = false; stopLoading?.(); stopLoading = null; }
     }
   }
 
@@ -266,7 +266,7 @@ export function mountLearning(call: Call): LearningScreen {
     dlg.close();
     if (action) void run(action);
   });
-  byId('learning-refresh').addEventListener('click', () => void load());
+  byId('learning-refresh').addEventListener('click', () => void load(true));
   byId('learning-review').addEventListener('click', review);
   return { show: () => void load() };
 }

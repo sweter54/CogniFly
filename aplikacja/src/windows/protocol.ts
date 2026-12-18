@@ -113,7 +113,7 @@ export interface Methods {
   /** `agent` (a name on disk) starts the prompt with `@agent-<name>`; a bad one is refused. */
   'task.openInClaude': { params: { id: string; newThread?: boolean; title?: string; agent?: string }; result: { ok: true } };
   /** The whole skills and agents screen of the active company. */
-  'skills.list': { params: Record<string, never>; result: SkillsView };
+  'skills.list': { params: { force?: boolean }; result: SkillsView };
   /** The agents to choose from at a task (from the Heartwood client, no CDC call). */
   'skills.choices': { params: Record<string, never>; result: ChoicesView };
   /** Downloads one item (`name`) or everything (`''`) with the Heartwood client. */
@@ -131,7 +131,7 @@ export interface Methods {
   /** "Pracuj w Claude z tym agentem": a new session in the company folder that starts with `@agent-<name>`. */
   'skills.openAgent': { params: { name: string }; result: { ok: true } };
   /** "Nauka z poprawek": proposals waiting for the person and the rules in force, read from CDC (nothing is changed). */
-  'learning.list': { params: Record<string, never>; result: LearningView };
+  'learning.list': { params: { force?: boolean }; result: LearningView };
   /** "Przyjmij" / "Odrzuć" a proposal (confirmed by the person): as `/cognifly:naucz-przyjmij|odrzuc`, then the note leaves Claude's memory. */
   'learning.decide': { params: { id: number; decision: 'przyjmij' | 'odrzuc' }; result: ActionResult };
   /** "Usuń" a rule (as `/cognifly:naucz-usun`). */

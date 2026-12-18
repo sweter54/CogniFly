@@ -46,7 +46,7 @@ async function main(): Promise<void> {
     pushView(view);
   }
   const controller = new Controller({
-    store: localStorage, vault: keychainVault, fetch: pluginFetch, heartwood: heartwoodPort, notify, render, showScreen, openUrl, revealFolder, pickFolder, log: reportInfo,
+    store: localStorage, vault: keychainVault, fetch: pluginFetch, heartwood: heartwoodPort, notify, render, showScreen, openUrl, revealFolder, pickFolder, log: reportInfo, prefetch: true,
     readThreads, readAutosaveStatus, setBadge,
   });
   await rpcServer(tauriBus(), controller.handlers(), codeAndLog, errorDetail);

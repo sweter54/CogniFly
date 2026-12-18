@@ -2210,7 +2210,8 @@ describe('skills and agents', () => {
     expect(view.items.map((i) => i.name)).toEqual(['pdf']);
     expect([view.offers, view.catalogNote]).toEqual([[], expect.stringMatching(/^Brak dostępu do katalogu/)]);
     state.catalog = [500, {}];
-    view = await c.handlers()['skills.list']!({}) as SkillsView;
+    expect(await c.handlers()['skills.list']!({})).toBe(view); // within a minute the list is reused
+    view = await c.handlers()['skills.list']!({ force: true }) as SkillsView; // Odśwież reads again
     expect(view.catalogNote).toMatch(/^Nie udało się wczytać katalogu/);
   });
 

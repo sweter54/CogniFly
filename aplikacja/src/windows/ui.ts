@@ -542,3 +542,42 @@ function startFlash(node: HTMLElement): void {
   if (!document.activeElement?.matches('input, textarea, select')) node.focus({ preventScroll: true });
   node.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
+
+/** Delay before the spinner shows: a read that finishes at once does not flash it. */
+const LOADER_DELAY_MS = 250;
+
+/**
+ * Blocks a component with a centred spinner while it loads.
+ *
+ * Call: `const done = startLoading(byId('screen-skills'), 'Wczytuję skille i agentów…')`, then `done()` when the read ends (also on failure).
+ * Expects: a component whose box may be covered (it gets `position: relative` from `.is-loading`).
+ * Output: after `LOADER_DELAY_MS` a `.loader` overlay (ring and label) covers the component and its content is `inert`
+ * (no clicks, no focus); `done()` removes both. Calling `done()` twice, or before the delay, is safe.
+ */
+export function startLoading(target: HTMLElement, label = 'Wczytuję…'): () => void {
+  const timer = setTimeout(() => {
+    target.classList.add('is-loading');
+    target.setAttribute('aria-busy', 'true');
+    for (const child of Array.from(target.children)) (child as HTMLElement).inert = true;
+    const box = document.createElement('div');
+    box.className = 'loader';
+    box.setAttribute('role', 'status');
+    const ring = document.createElement('span');
+    ring.className = 'spinner';
+    ring.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = label;
+    box.append(ring, text);
+    target.append(box);
+  }, LOADER_DELAY_MS);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(timer);
+    target.querySelector(':scope > .loader')?.remove();
+    target.classList.remove('is-loading');
+    target.removeAttribute('aria-busy');
+    for (const child of Array.from(target.children)) (child as HTMLElement).inert = false;
+  };
+}
