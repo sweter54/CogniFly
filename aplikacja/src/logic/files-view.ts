@@ -250,13 +250,13 @@ export interface SyncSummary { state: 'ok' | 'busy' | 'off'; text: string }
  * Call: `syncSummary(filesViewModel(files))`.
  * Expects: the model of the files screen.
  * Output: in order of priority: the reason files do not work (`off`),
- * "Uruchamianie plików…" while there is no status, "Pobieranie plików: X z Y" during the first download, "Do wysłania: N" (sum of
+ * "Sprawdzanie plików…" while there is no status, "Pobieranie plików: X z Y" during the first download, "Do wysłania: N" (sum of
  * unsent changes of all spaces, also edits held back while a file is open), "Pobieranie zmian…" when a space is behind
  * the server, else "Połączono, wszystko zsynchronizowane" (`ok`).
  */
 export function syncSummary(m: FilesModel): SyncSummary {
   if (m.banner !== null) return { state: 'off', text: m.banner };
-  if (!m.ready) return { state: 'busy', text: 'Uruchamianie plików…' };
+  if (!m.ready) return { state: 'busy', text: 'Sprawdzanie plików…' };
   if (m.download) return { state: 'busy', text: `Pobieranie plików: ${m.download.done} z ${m.download.total}` };
   const unsent = m.spaces.reduce((sum, s) => sum + s.unsent, 0);
   if (unsent > 0) return { state: 'busy', text: `Do wysłania: ${unsent}` };
