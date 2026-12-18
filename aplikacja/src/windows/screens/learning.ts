@@ -8,7 +8,7 @@
 // do. Every text written by people or by Claude goes into the page as
 // `textContent`.
 import {
-  confirmation, itemButtons, LEVEL_LABEL, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
+  confirmation, itemButtons, LEVEL_LABEL, siblingIds, SOURCE_LABEL, type ActionResult, type ItemRow, type LearningAction, type LearningView, type ProposalRow, type RuleRow,
 } from '../../logic/learning.js';
 import { button, byId, copyText, el, messageFor, setStatus, startLoading, type Call } from '../ui.js';
 
@@ -39,6 +39,8 @@ function actions(list: [string, () => void][], quiet = false): HTMLElement {
 export interface LearningScreen {
   /** Shows the screen and reads it (again: the company may have changed). */
   show(): void;
+  /** The window came back to the front: reads again without a spinner, so proposals sent from Claude show up. */
+  refreshQuietly(): void;
 }
 
 /**
@@ -67,7 +69,7 @@ function learnText(text: string): HTMLParagraphElement {
  * edit its source): the admin gets "Przyjmij w Claude" (`review` opens
  * Claude with `/cognifly:naucz`), the author sees it goes to the admin.
  */
-function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => void): HTMLLIElement {
+function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => void, all: ProposalRow[] | null): HTMLLIElement {
   const li = document.createElement('li');
   li.append(learnText(p.text));
   const meta = el('div', '', 'learn-meta');
@@ -83,8 +85,8 @@ function proposalItem(p: ProposalRow, ask: Ask, admin: boolean, review: () => vo
     details.append(el('summary', `Notatka źródłowa: ${p.note.file}`), el('pre', p.note.text));
     li.append(details);
   }
-  const reject: [string, () => void] = ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p })];
-  if (!p.firmSkill) li.append(actions([['Przyjmij', () => ask({ kind: 'decide', decision: 'przyjmij', proposal: p })], reject]));
+  const reject: [string, () => void] = ['Odrzuć', () => ask({ kind: 'decide', decision: 'odrzuc', proposal: p, others: siblingIds(p, all) })];
+  if (!p.firmSkill) li.append(actions([['Przyjmij', () => ask({ kind: 'decide', decision: 'przyjmij', proposal: p, others: siblingIds(p, all) })], reject]));
   else if (admin) {
     li.append(el('p', 'Zmiana skilla firmy: przyjmujesz ją w Claude, który zmieni źródło skilla pod blokadą i wyda jego nową wersję.', 'muted'));
     li.append(actions([['Przyjmij w Claude', review], reject]));
@@ -167,7 +169,7 @@ function render(v: LearningView, ask: Ask, review: () => void): void {
   byId('learning-proposals-count').textContent = waiting;
   byId('learning-proposals-count').hidden = waiting === '';
   byId('learning-count').textContent = v.proposals && v.proposals.length > 0 ? waiting : '';
-  fill('learning-proposals', v.proposals, (p) => proposalItem(p, ask, v.admin, review), 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
+  fill('learning-proposals', v.proposals, (p) => proposalItem(p, ask, v.admin, review, v.proposals), 'Brak propozycji. Podsumuj notatki w Claude: /cognifly:naucz-podsumuj.');
   fill('learning-firm', v.firm, (r) => ruleItem(r, v.admin ? ask : null, true), 'Firma nie ma jeszcze zasad.');
   fill('learning-mine', v.mine, (r) => ruleItem(r, ask, false), 'Nie masz jeszcze reguł.');
   fill('learning-items', v.items, (i) => itemRow(i, ask), 'Nie masz prywatnych skilli ani agentów.');
@@ -242,12 +244,12 @@ export function mountLearning(call: Call): LearningScreen {
   let stopLoading: (() => void) | null = null;
 
   /** Reads the view and draws it; a failed read clears the lists and says why. */
-  async function load(force = false): Promise<void> {
+  async function load(force = false, quiet = false): Promise<void> {
     const mine = ++latest;
     const refresh = byId<HTMLButtonElement>('learning-refresh');
     refresh.disabled = true;
     stopLoading?.(); // a newer read takes over the spinner
-    stopLoading = startLoading(byId('screen-learning'), force ? 'Odświeżam naukę z poprawek…' : 'Wczytuję naukę z poprawek…', force);
+    stopLoading = quiet ? null : startLoading(byId('screen-learning'), force ? 'Odświeżam naukę z poprawek…' : 'Wczytuję naukę z poprawek…', force);
     try {
       const view = await call('learning.list', { force }) as LearningView;
       if (mine === latest) render(view, ask, review);
@@ -268,5 +270,5 @@ export function mountLearning(call: Call): LearningScreen {
   });
   byId('learning-refresh').addEventListener('click', () => void load(true));
   byId('learning-review').addEventListener('click', review);
-  return { show: () => void load() };
+  return { show: () => void load(), refreshQuietly: () => { if (!busy && !dlg.open) void load(true, true); } };
 }

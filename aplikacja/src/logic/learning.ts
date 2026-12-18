@@ -573,7 +573,8 @@ export async function undoItemRelease(deps: DecisionDeps, kind: 'skill' | 'agent
 
 /** A change the person asks for on the screen, before it is confirmed. */
 export type LearningAction =
-  | { kind: 'decide'; decision: Decision; proposal: ProposalRow }
+  /** `others`: the person's other waiting proposals from the same note (it stays while they wait). */
+  | { kind: 'decide'; decision: Decision; proposal: ProposalRow; others?: number[] }
   | { kind: 'deleteRule'; rule: RuleRow; firm: boolean }
   | { kind: 'undoRule'; rule: RuleRow; firm: boolean }
   | { kind: 'redoRule'; rule: RuleRow; firm: boolean }
@@ -599,6 +600,17 @@ export function itemButtons(i: ItemRow): [string, LearningAction][] {
 export interface Confirmation { title: string; lines: string[]; button: string }
 
 /**
+ * Ids of the person's other waiting proposals from the same note as `p`.
+ *
+ * Call: `siblingIds(p, view.proposals)`.
+ * Output: sorted ids; `[]` for a proposal without a note or not the person's own.
+ */
+export function siblingIds(p: ProposalRow, all: ProposalRow[] | null): number[] {
+  if (!p.note || !p.mine || !all) return [];
+  return all.filter((q) => q.id !== p.id && q.mine && q.note?.file === p.note!.file).map((q) => q.id).sort((x, y) => x - y);
+}
+
+/**
  * The confirmation window of a change: what happens and to which item.
  *
  * Call: `confirmation({ kind: 'decide', decision: 'przyjmij', proposal })`.
@@ -610,7 +622,12 @@ export function confirmation(a: LearningAction): Confirmation {
     case 'decide': {
       const p = a.proposal;
       // only the author's memory holds the note (an admin deciding about someone's proposal leaves theirs alone)
-      const note = p.note && p.mine ? [`Notatka ${p.note.file}, z której powstała, zostanie usunięta z pamięci Claude w folderze firmy.`] : [];
+      const rest = a.others ?? [];
+      const note = p.note && p.mine
+        ? [rest.length
+            ? `Notatka ${p.note.file} zostaje w pamięci Claude: z tej samej notatki ${rest.length > 1 ? `czekają jeszcze propozycje ${rest.join(', ')}` : `czeka jeszcze propozycja ${rest[0]}`}.`
+            : `Notatka ${p.note.file}, z której powstała, zostanie usunięta z pamięci Claude w folderze firmy.`]
+        : [];
       if (a.decision === 'odrzuc') {
         return { title: `Odrzucić propozycję ${p.id}?`, lines: [`„${p.text}”`, 'Nie stanie się regułą.', ...note], button: 'Odrzuć' };
       }
