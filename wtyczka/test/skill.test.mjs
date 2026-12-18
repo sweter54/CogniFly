@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUTTONS, QUESTIONS } from '../hooks/bramka-naucz.mjs';
 
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => readFileSync(join(KORZEN, ...p), 'utf8');
@@ -208,8 +209,8 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
     expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
     expect(sum).toMatch(/nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę/);
-    expect(sum).toMatch(/gdy z jednej notatki powstaje kilka pozycji, powiedz to przy nich/);
-    expect(sum).toMatch(/Nie wysyłaj niczego, dopóki osoba wprost nie powie/);
+    expect(sum).toMatch(/Gdy z tej samej notatki jest kilka pozycji, powiedz to: notatka zniknie z pamięci po decyzji CDC o ostatniej wysłanej pozycji z niej/);
+    expect(sum).toMatch(/Nie wysyłaj żadnej pozycji, dopóki osoba nie kliknie przy niej/);
   });
 
   it('podsumowanie najpierw sprawdza folder firmy, a dopiero potem czyta notatki', () => {
@@ -219,18 +220,31 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toMatch(/`POZA_FOLDEREM_FIRMY` albo `HEARTWOOD_NIEDOSTEPNY`, zakończ tutaj[^\n]*nie czytaj żadnych notatek/);
   });
 
-  it('szkic podsumowania oznacza pozycje literami; numery do przyjęcia nadaje CDC po wysłaniu', () => {
+  it('podsumowanie i lista idą pozycja po pozycji kartą, której przyciski i pytanie zna bramka co do znaku', () => {
     const sum = read('commands', 'naucz-podsumuj.md');
-    expect(sum).toMatch(/literami A, B, C…, nigdy liczbami/);
-    expect(sum).toMatch(/Numery do przyjęcia i odrzucenia nada CDC po wysłaniu/);
-    expect(sum).toMatch(/A → propozycja 12/);
+    const list = read('commands', 'naucz.md');
+    const buttons = (cmd, kind) => BUTTONS[kind].every(([l, d]) => cmd.includes(`- „${l}”, opis: „${d}”`));
+    expect(buttons(sum, 'szkic')).toBe(true);
+    expect(buttons(sum, 'propozycja')).toBe(true);
+    expect(buttons(list, 'propozycja')).toBe(true);
+    const ask = (cmd, start) => cmd.match(new RegExp(`dokładnie \`(${start}[^\`]*)\``))?.[1];
+    expect(QUESTIONS.szkic.test(ask(sum, 'Pozycja').replace('<k> z <n> (<poziom>): „<tekst>”', '1 z 2 (osoba): „T”'))).toBe(true);
+    for (const cmd of [sum, list]) {
+      const q = ask(cmd, 'Propozycja').replace(/<numer> \(<poziom>\): „<tekst[^>]*>”/, '7 (firma): „T”');
+      expect(QUESTIONS.propozycja.test(q), q).toBe(true);
+      expect(cmd).toMatch(/\*\*dokładnie jedno pytanie\*\*, `multiSelect: false`/);
+    }
+    expect(sum).toMatch(/Gdy `propozycje\[0\].tekst` z odpowiedzi jest taki sam jak w pytaniu, od razu uruchom `nauka przyjmij <numer>`/);
+    expect(sum).toMatch(/Gdy bramka zablokuje decyzję, nie próbuj jej obejść/);
+    expect(sum).toMatch(/zawsze z jednym numerem/);
+    expect(sum).toMatch(/Na końcu krótkie zestawienie/);
+    expect(sum).not.toMatch(/literami A, B/);
     expect(read('commands', 'naucz-odrzuc.md')).toMatch(/zamiast numerów są litery \(A, B…\)[^\n]*niczego nie wywołuj[^\n]*usuń je ze szkicu/);
     const przyjmij = read('commands', 'naucz-przyjmij.md');
     expect(przyjmij).toMatch(/Litery zamiast numerów/);
     expect(przyjmij).toMatch(/Wyślij tylko te pozycje szkicu/);
     expect(przyjmij).toMatch(/Nie wywołuj teraz `nauka przyjmij`/);
     expect(przyjmij).toMatch(/to drugi, osobny krok/);
-    expect(sum).toMatch(/napisz »wyślij A, C« albo wpisz `\/cognifly:naucz-przyjmij A C`/);
     for (const name of ['naucz-przyjmij', 'naucz-odrzuc', 'naucz-usun', 'naucz-cofnij']) {
       expect(read('commands', `${name}.md`), name).toContain('`HEARTWOOD_NIEDOSTEPNY`');
     }
@@ -239,6 +253,6 @@ describe('komendy nauki z poprawek', () => {
   it('zasada 2 skilla cognifly mówi, że zmianę nauki robi tylko komenda osoby', () => {
     const rule2 = SKILL.match(/^2\. .*$/m)?.[0] ?? '';
     expect(rule2).toContain('/cognifly:naucz-podsumuj');
-    expect(rule2).toMatch(/robi wyłącznie osoba komendami `\/cognifly:naucz-…`/);
+    expect(rule2).toMatch(/robi wyłącznie osoba komendami `\/cognifly:naucz-…` albo, przy przyjęciu i odrzuceniu w przebiegu tych komend, kliknięciem w karcie o jednej pozycji/);
   });
 });
