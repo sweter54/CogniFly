@@ -16,7 +16,7 @@
 // - `przyjmij N` / `odrzuc N` (one number) also after a click, when the
 //   typed command above does not apply: the person's latest action is the
 //   answer to an AskUserQuestion card with one question, the fixed buttons
-//   of `BUTTONS` (labels and descriptions to the character) and no
+//   of `buttons()` (labels and descriptions to the character) and no
 //   `answers` written by the model; the question is exactly the template
 //   of `QUESTIONS`: `Propozycja N (poziom): „text”` with CDC's text and
 //   level of N (after masking), or a draft item whose text and level are
@@ -27,6 +27,8 @@
 //   earlier in the session; one click allows one change. A hook that
 //   answers cards for the person needs a change of Claude Code's
 //   configuration, which can already switch this gate off (named risk);
+// - `--zostaw-notatke` on `przyjmij` / `odrzuc` only keeps a memory note,
+//   so the gate reads the call without it (typed command or click);
 // - `zasada-firmy` (a company rule written by the admin): like the other
 //   changes, the latest human message is `/cognifly:naucz-zasada-firmy`
 //   with the same arguments, read as shell words (the text is one line in
@@ -58,25 +60,40 @@ const QUOTED_ARGS = ['naucz-zasada-firmy'];
 /** Typed commands after which a `nauka lista` shows numbers the person saw. */
 const LIST_COMMANDS = ['naucz', 'naucz-podsumuj'];
 
+/** Whom a draft item's rule binds, by its level (said on the buttons). */
+export const WHOM = { osoba: 'reguła tylko dla Ciebie', firma: 'zasada całej firmy', skill: 'zmiana skilla' };
+
 /**
  * The fixed buttons of the step-by-step learning (`naucz-podsumuj`,
- * `naucz`): `[label, description]`, in this order. A card with any other
- * buttons is no consent: the model writes the descriptions, so a
- * misleading one would be a way around.
+ * `naucz`): `[label, description]`, in this order, for a card kind and
+ * the level in its question. A card with any other buttons is no
+ * consent: the model writes the descriptions, so a misleading one would
+ * be a way around.
+ *
+ * Call: `buttons('szkic', 'osoba')`.
  */
-export const BUTTONS = {
-  szkic: [
-    ['Wyślij i przyjmij', 'Wysyła do firmy i przyjmuje. Gdy CDC coś zamaskuje, zapytam jeszcze raz.'],
-    ['Wyślij, zdecyduję później', 'Wysyła do firmy. Propozycja czeka na decyzję.'],
+export function buttons(kind, level) {
+  if (kind === 'propozycja') {
+    return [
+      ['Przyjmij', 'Reguła obowiązuje od następnej sesji.'],
+      ['Odrzuć', 'Notatka znika po decyzji o ostatniej propozycji z niej.'],
+      ['Pomiń', 'Bez decyzji. Propozycja dalej czeka.'],
+    ];
+  }
+  return [
+    ['Wyślij i przyjmij', `Wysyła do CDC (${WHOM[level]}) i przyjmuje. Gdy CDC coś zamaskuje, zapytam jeszcze raz.`],
+    ['Wyślij, zdecyduję później', `Wysyła do CDC (${WHOM[level]}). Propozycja czeka na decyzję.`],
     ['Pomiń', 'Niczego nie wysyła. Pozycja wróci w następnym podsumowaniu, jeśli jej notatka zostanie.'],
     ['Odrzuć', 'Wysyła i od razu odrzuca. Notatka znika po decyzji o ostatniej pozycji z niej.'],
-  ],
-  propozycja: [
-    ['Przyjmij', 'Reguła obowiązuje od następnej sesji.'],
-    ['Odrzuć', 'Notatka znika po decyzji o ostatniej propozycji z niej.'],
-    ['Pomiń', 'Bez decyzji. Propozycja dalej czeka.'],
-  ],
-};
+  ];
+}
+
+/**
+ * The flag that only keeps a memory note (the summary flow still has
+ * draft items from it): it allows nothing more, so the gate reads a call
+ * without it.
+ */
+const KEEP_NOTE = '--zostaw-notatke';
 
 /** The labels that allow each change after a click. */
 const CLICK_FOR = { przyjmij: ['Wyślij i przyjmij', 'Przyjmij'], odrzuc: ['Odrzuć'] };
@@ -409,12 +426,13 @@ export function clickOf(entries, i) {
   const qs = Array.isArray(input?.questions) ? input.questions : [];
   if (qs.length !== 1 || qs[0]?.multiSelect || typeof qs[0]?.question !== 'string' || qs[0].question.includes('"')) return no;
   const { question, options } = qs[0];
-  const kind = Object.keys(BUTTONS).find((k) => Array.isArray(options) && options.length === BUTTONS[k].length
-    && BUTTONS[k].every(([l, d], j) => options[j]?.label === l && options[j]?.description === d));
+  const kind = Object.keys(QUESTIONS).find((k) => QUESTIONS[k].test(question));
   const m = kind ? QUESTIONS[kind].exec(question) : null;
   if (!m) return no;
+  const want = buttons(kind, kind === 'propozycja' ? m[2] : m[1]);
+  if (!Array.isArray(options) || options.length !== want.length || !want.every(([l, d], j) => options[j]?.label === l && options[j]?.description === d)) return no;
   const text = typeof r.content === 'string' ? r.content : Array.isArray(r.content) ? r.content.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : '';
-  const labels = BUTTONS[kind].map(([l]) => l).filter((l) => text.includes(`"${question}"="${l}"`));
+  const labels = want.map(([l]) => l).filter((l) => text.includes(`"${question}"="${l}"`));
   if (labels.length !== 1) return no;
   const given = e.toolUseResult?.answers;
   if (given && typeof given === 'object' && given[question] !== labels[0]) return no;
@@ -522,6 +540,9 @@ function clickVerdict(entries, call, change, toolUseId) {
  * Output: null to allow, or the reason (Polish) to block.
  */
 export function verdict(entries, call, change, toolUseId) {
+  if (call && (change === 'przyjmij' || change === 'odrzuc') && call.args.filter((a) => a === KEEP_NOTE).length === 1) {
+    call = { ...call, args: call.args.filter((a) => a !== KEEP_NOTE) };
+  }
   const typedReason = typedVerdict(entries, call, change, toolUseId);
   if (typedReason === null || !call || call.sub !== change || (change !== 'przyjmij' && change !== 'odrzuc')) return typedReason;
   const clickReason = clickVerdict(entries, call, change, toolUseId);

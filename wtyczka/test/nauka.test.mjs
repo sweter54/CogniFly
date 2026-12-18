@@ -232,6 +232,21 @@ describe('przyjmij i odrzuc', () => {
     expect(existsSync(join(mem, 'korekty-nazwa-pliku.md'))).toBe(false);
   });
 
+  it('--zostaw-notatke: w przebiegu po jednej notatka zostaje dla dalszych pozycji szkicu (pilot: jpk-vat.md)', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(mem, { recursive: true });
+    writeFileSync(join(mem, 'MEMORY.md'), '- [JPK](jpk-vat.md) — x\n');
+    writeFileSync(join(mem, 'jpk-vat.md'), 'treść');
+    const note = { file: 'jpk-vat.md', text: 't' };
+    const all = [proposal({ id: 11, level: 'firma', sourceNote: note })];
+    trasy[`GET ${ORG}/work-rule-proposals`] = () => ({ status: 200, body: all });
+    trasy[`POST ${ORG}/work-rule-proposals/11/accept`] = () => ({ status: 200, body: { proposal: { ...all[0], status: 'przyjeta' } } });
+    const r = await cli(['nauka', 'przyjmij', '11', '--zostaw-notatke']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'OK', pamiec: { plik: 'jpk-vat.md', zostawiona: true } });
+    expect(existsSync(join(mem, 'jpk-vat.md'))).toBe(true);
+    expect((await cli(['nauka', 'lista', '--zostaw-notatke'])).json).toMatchObject({ stan: 'ZLE_PARAMETRY' });
+  });
+
   it('jedno wywołanie z obiema propozycjami: notatka znika przy drugiej', async () => {
     const mem = join(firma, '.claude', 'memory');
     mkdirSync(mem, { recursive: true });

@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUTTONS, QUESTIONS } from '../hooks/bramka-naucz.mjs';
+import { QUESTIONS, WHOM, buttons } from '../hooks/bramka-naucz.mjs';
 
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => readFileSync(join(KORZEN, ...p), 'utf8');
@@ -209,7 +209,7 @@ describe('komendy nauki z poprawek', () => {
     expect(sum).toContain('--zrodlo auto_memory <<\'EOF\'');
     expect(sum).toMatch(/Nie usuwaj teraz żadnych notatek/);
     expect(sum).toMatch(/nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę/);
-    expect(sum).toMatch(/Gdy z tej samej notatki jest kilka pozycji, powiedz to: notatka zniknie z pamięci po decyzji CDC o ostatniej wysłanej pozycji z niej/);
+    expect(sum).toMatch(/Gdy z tej samej notatki jest kilka pozycji, powiedz to: notatka zostaje w pamięci, dopóki w tym przebiegu są jeszcze pozycje z niej, i znika po decyzji CDC o ostatniej z nich; po „Pomiń” zostaje/);
     expect(sum).toMatch(/Nie wysyłaj żadnej pozycji, dopóki osoba nie kliknie przy niej/);
   });
 
@@ -223,10 +223,16 @@ describe('komendy nauki z poprawek', () => {
   it('podsumowanie i lista idą pozycja po pozycji kartą, której przyciski i pytanie zna bramka co do znaku', () => {
     const sum = read('commands', 'naucz-podsumuj.md');
     const list = read('commands', 'naucz.md');
-    const buttons = (cmd, kind) => BUTTONS[kind].every(([l, d]) => cmd.includes(`- „${l}”, opis: „${d}”`));
-    expect(buttons(sum, 'szkic')).toBe(true);
-    expect(buttons(sum, 'propozycja')).toBe(true);
-    expect(buttons(list, 'propozycja')).toBe(true);
+    // the command writes <dla kogo>; every level gives the gate's description
+    const has = (cmd, kind, level) => buttons(kind, level).every(([l, d]) => cmd.replaceAll('<dla kogo>', WHOM[level]).includes(`- „${l}”, opis: „${d}”`));
+    for (const level of ['osoba', 'firma', 'skill']) {
+      expect(has(sum, 'szkic', level), level).toBe(true);
+      expect(sum).toContain(`\`${level}\` → „${WHOM[level]}”`);
+    }
+    expect(has(sum, 'propozycja', 'osoba')).toBe(true);
+    expect(has(list, 'propozycja', 'osoba')).toBe(true);
+    expect(sum).toMatch(/dodaj do decyzji `--zostaw-notatke`[^\n]*Przy decyzji o ostatniej pozycji z tej notatki flagi nie dodawaj/);
+    for (const name of ['naucz-przyjmij', 'naucz-odrzuc']) expect(read('commands', `${name}.md`), name).toMatch(/dodaj do wywołania `--zostaw-notatke`/);
     const ask = (cmd, start) => cmd.match(new RegExp(`dokładnie \`(${start}[^\`]*)\``))?.[1];
     expect(QUESTIONS.szkic.test(ask(sum, 'Pozycja').replace('<k> z <n> (<poziom>): „<tekst>”', '1 z 2 (osoba): „T”'))).toBe(true);
     for (const cmd of [sum, list]) {

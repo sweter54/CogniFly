@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUTTONS, changeOf, konfigurujVerdict, memoryDeletion, memoryVerdict, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
+import { QUESTIONS, buttons, changeOf, konfigurujVerdict, memoryDeletion, memoryVerdict, plainCall, touchesTranscript, typedCommand, verdict } from '../hooks/bramka-naucz.mjs';
 
 const KORZEN = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(KORZEN, 'hooks', 'bramka-naucz.mjs');
@@ -312,9 +312,11 @@ describe('konfiguruj: adresy tokenu ustawia tylko osoba', () => {
 });
 
 // --- a card (AskUserQuestion) and the person's click, as Claude Code writes them ---
-const card = (question, kind = 'propozycja', more = {}) => ({
-  questions: [{ question, header: 'Nauka', multiSelect: false, options: BUTTONS[kind].map(([label, description]) => ({ label, description })) }], ...more,
-});
+const card = (question, kind = 'propozycja', more = {}, level = undefined) => {
+  const m = QUESTIONS[kind].exec(question);
+  const lvl = level ?? (m ? (kind === 'propozycja' ? m[2] : m[1]) : 'osoba');
+  return { questions: [{ question, header: 'Nauka', multiSelect: false, options: buttons(kind, lvl).map(([label, description]) => ({ label, description })) }], ...more };
+};
 /** The card call and the person's answer; `answer` as in the result text, `given` as in toolUseResult. */
 const clicked = (input, answer, { given = answer, tool = 'AskUserQuestion' } = {}) => {
   const id = `toolu_${++seq}`;
@@ -415,6 +417,24 @@ describe('bramka nauki: kliknięcie w karcie (krok po kroku)', () => {
       // rejecting needs no second card: it creates nothing
       const reject = [...draft(), ...clicked(askB, 'Odrzuć'), ...ran(sends([['osoba', 'Zestawienia wysyłaj na jan@firma.pl.']]), sentAs([13, 'osoba', masked]))];
       expect(decide(reject, `${CLI} nauka odrzuc 13`)).toBeNull();
+    });
+
+    it('opisy przycisków mówią, dla kogo jest reguła; opis innego poziomu to nie zgoda', () => {
+      expect(buttons('szkic', 'osoba')[0][1]).toBe('Wysyła do CDC (reguła tylko dla Ciebie) i przyjmuje. Gdy CDC coś zamaskuje, zapytam jeszcze raz.');
+      expect(buttons('szkic', 'firma')[1][1]).toBe('Wysyła do CDC (zasada całej firmy). Propozycja czeka na decyzję.');
+      const asOsoba = card(askA.questions[0].question, 'szkic', {}, 'osoba');
+      const t = [...draft(), ...clicked(asOsoba, 'Wyślij i przyjmij'), ...ran(send, sentAs([12, 'firma', 'Zestawienia wysyłaj do 5. dnia miesiąca.']))];
+      expect(decide(t, `${CLI} nauka przyjmij 12`)).not.toBeNull();
+    });
+
+    it('--zostaw-notatke tylko zostawia notatkę: przechodzi przy kliknięciu i przy wpisanej komendzie, nic więcej', () => {
+      const t = [...draft(), ...clicked(askA, 'Wyślij i przyjmij'), ...ran(send, sentAs([12, 'firma', 'Zestawienia wysyłaj do 5. dnia miesiąca.']))];
+      expect(decide(t, `${CLI} nauka przyjmij 12 --zostaw-notatke`)).toBeNull();
+      expect(decide(t, `${CLI} nauka przyjmij --zostaw-notatke 12 13`)).not.toBeNull();
+      expect(decide(t, `${CLI} nauka przyjmij 12 --zostaw-notatke --zostaw-notatke`)).not.toBeNull();
+      const typedCmd = [...afterList(), typed('naucz-przyjmij', '7'), expansion()];
+      expect(decide(typedCmd, `${CLI} nauka przyjmij 7 --zostaw-notatke`)).toBeNull();
+      expect(decide(typedCmd, `${CLI} nauka przyjmij 7 8 --zostaw-notatke`)).not.toBeNull();
     });
 
     it('wysłać wolno tylko tę pozycję, jedną, i tylko raz', () => {

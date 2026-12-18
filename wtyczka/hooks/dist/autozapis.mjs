@@ -1167,7 +1167,7 @@ function wczytajKonfiguracje(env = process.env) {
   };
 }
 var FLAGI = ["autozapis"];
-var FLAGI_NAUKI = [...FLAGI, "firma"];
+var FLAGI_NAUKI = [...FLAGI, "firma", "zostaw-notatke"];
 async function wywolaj(url, metoda, sesja, body, signal) {
   const naglowki = { Authorization: `Bearer ${sesja.accessToken}` };
   if (body !== void 0) naglowki["Content-Type"] = "application/json";

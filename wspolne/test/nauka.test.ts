@@ -79,6 +79,16 @@ describe('decideProposal: the note leaves memory only after a decision CDC confi
     expect(d.forget.mock.calls).toEqual([['korekty-nazwa-pliku.md']]);
   });
 
+  test('keep_note_leaves_the_note_for_draft_items_still_in_the_flow_and_the_decision_stands', async () => {
+    const note = { file: 'jpk-vat.md', text: 'n' };
+    const eleven: WorkRuleProposal = { ...P, id: 11, sub: 'sub-ja', sourceNote: note };
+    const map = byId(eleven);
+    const d = deps(client({ acceptWorkRuleProposal: async () => ({ proposal: { ...eleven, status: 'przyjeta' as const } }) }));
+    expect(await decideProposal(d, 'przyjmij', 11, map, { keepNote: true })).toMatchObject({ stan: 'OK', pamiec: { plik: 'jpk-vat.md', zostawiona: true } });
+    expect(d.forget).not.toHaveBeenCalled();
+    expect(map.get(11)!.status).toBe('przyjeta');
+  });
+
   test('a_proposal_of_another_author_does_not_keep_the_note_an_unknown_author_does', async () => {
     const note = { file: 'a.md', text: 'n' };
     const mine: WorkRuleProposal = { ...P, id: 7, sub: 'sub-ja', sourceNote: note };

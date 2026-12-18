@@ -1413,12 +1413,13 @@ function codeOf(e) {
   const c = typeof e === "string" ? e : e instanceof Error ? e.message : "";
   return /^[A-Z_]{1,40}$/.test(c) ? c : "NIE_USUNIETO";
 }
-async function decideProposal(deps, sub, id, byId) {
+async function decideProposal(deps, sub, id, byId, opts = {}) {
   const r = await decideOnly(deps, sub, id, byId);
   const p = byId.get(id);
   if (r.stan === "OK" && p) byId.set(id, { ...p, status: sub === "przyjmij" ? "przyjeta" : "odrzucona" });
   const file = r.stan === "OK" ? r.propozycja?.notatka?.file : void 0;
   if (file === void 0 || !deps.me || p?.sub !== deps.me) return r;
+  if (opts.keepNote) return { ...r, pamiec: { plik: file, zostawiona: true } };
   const zostaje = [...byId.values()].filter((q) => q.id !== id && q.status === "nowa" && q.sourceNote?.file === file && (!q.sub || q.sub === p.sub)).map((q) => q.id).sort((a, b) => a - b);
   if (zostaje.length) return { ...r, pamiec: { plik: file, zostaje } };
   return { ...r, pamiec: await forgetOne(deps, file) };
@@ -1794,6 +1795,7 @@ function naukaArgs(poz, opcje) {
   const rest = poz.slice(2);
   if (!SUBCOMMANDS.includes(sub)) throw bad(`Nieznane polecenie nauki. Dost\u0119pne: ${SUBCOMMANDS.join(", ")}.`);
   if (opcje.firma !== void 0 && sub !== "cofnij") throw bad("--firma dzia\u0142a tylko z cofnij skill <nazwa> --firma.");
+  if (opcje["zostaw-notatke"] !== void 0 && sub !== "przyjmij" && sub !== "odrzuc") throw bad("--zostaw-notatke dzia\u0142a tylko z przyjmij i odrzuc.");
   if (sub === "zasady" || sub === "sprzataj") return { sub };
   if (sub === "zasada-firmy") {
     const usage2 = "U\u017Cycie: zasada-firmy '<tekst zasady w jednej linii>' [--zastepuje <numer regu\u0142y>].";
@@ -1813,7 +1815,7 @@ function naukaArgs(poz, opcje) {
   }
   if (sub === "przyjmij" || sub === "odrzuc") {
     if (rest.length === 0 || rest.length > MAX_ITEMS || !rest.every((x) => NUMBER.test(x))) throw bad("Podaj numery propozycji, np. 3 5 7.");
-    return { sub, ids: [...new Set(rest.map(Number))] };
+    return { sub, ids: [...new Set(rest.map(Number))], ...opcje["zostaw-notatke"] ? { keepNote: true } : {} };
   }
   if (sub === "usun") {
     if (rest.length !== 1 || !NUMBER.test(rest[0])) throw bad("Podaj jeden numer regu\u0142y.");
@@ -1944,7 +1946,7 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
       const wyniki = [];
       for (const id of a.ids) {
         try {
-          wyniki.push(await decideProposal(deps2, a.sub, id, byId));
+          wyniki.push(await decideProposal(deps2, a.sub, id, byId, { keepNote: a.keepNote }));
         } catch (e) {
           wyniki.push({ id, ...refusal(e) });
         }
@@ -2013,7 +2015,7 @@ function konfiguruj(kat, opcje) {
   return { stan: "KONFIGURACJA_ZAPISANA" };
 }
 var FLAGI = ["autozapis"];
-var FLAGI_NAUKI = [...FLAGI, "firma"];
+var FLAGI_NAUKI = [...FLAGI, "firma", "zostaw-notatke"];
 function parsuj(argv) {
   const poz = [], opcje = {};
   const flagi = argv[0] === "nauka" ? FLAGI_NAUKI : FLAGI;
