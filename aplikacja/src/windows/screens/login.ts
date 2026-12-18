@@ -13,6 +13,8 @@ export interface LoginScreen {
   showFolder(): void;
   /** The step shown now. */
   step(): LoginStep;
+  /** Shows the e-mail on "Gotowe" (also for a restored session; `null`/empty is ignored). */
+  setEmail(value: string | null): void;
 }
 
 /**
@@ -211,5 +213,13 @@ export function mountLogin(call: Call, hasFolder: () => boolean): LoginScreen {
   byId('change-email').addEventListener('click', () => showStep('email'));
   wireFolderStep(call, () => showStep('done'));
   showStep('start');
-  return { reset: () => showStep('start'), showFolder: () => showStep('folder'), step: () => shownStep };
+  return {
+    reset: () => showStep('start'),
+    showFolder: () => showStep('folder'),
+    step: () => shownStep,
+    /** Fills "Gotowe" for a session that was restored, not typed in (the form never set it). */
+    setEmail: (value: string | null) => {
+      if (value) byId('email-done').textContent = value;
+    },
+  };
 }
