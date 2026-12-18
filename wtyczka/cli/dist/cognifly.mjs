@@ -1501,7 +1501,7 @@ async function undoRule(client, id, n) {
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join4, relative } from "node:path";
 var MAX_OUT = 1e6;
 function binary(env) {
   if (env.COGNIFLY_HEARTWOOD) return env.COGNIFLY_HEARTWOOD;
@@ -1554,9 +1554,26 @@ async function lock(files, paths, env) {
   const r = await run(["zablokuj", ...paths], { cwd: files, env, timeoutMs: 6e4 });
   return r.code === 0 ? { ok: true, linie: [] } : { ok: false, linie: linesOf(r, "heartwood zablokuj nie odpowiedzia\u0142.") };
 }
+async function stillHeld(files, paths, env) {
+  const r = await run(["status", "--json"], { cwd: files, env, timeoutMs: 1e4 });
+  let s;
+  try {
+    s = r.code === 0 ? JSON.parse(r.out) : null;
+  } catch {
+    s = null;
+  }
+  if (!s) return null;
+  const folders = new Map((Array.isArray(s.spaces) ? s.spaces : []).map((x) => [x.space, x.folder]));
+  const held = new Set([...Array.isArray(s.unsent) ? s.unsent : [], ...Array.isArray(s.editing) ? s.editing : []].filter((x) => folders.has(x.space) && typeof x.path === "string").map((x) => join4(folders.get(x.space), ...x.path.split("/"))));
+  return paths.filter((p) => held.has(p)).map((p) => relative(files, p));
+}
 async function push(files, paths, env) {
   const r = await run(["wyslij", ...paths, "--release"], { cwd: files, env, timeoutMs: 12e4 });
-  return r.code === 0 ? { ok: true, linie: [] } : { ok: false, linie: linesOf(r, "heartwood wyslij nie odpowiedzia\u0142.") };
+  if (r.code !== 0) return { ok: false, linie: linesOf(r, "heartwood wyslij nie odpowiedzia\u0142.") };
+  const held = await stillHeld(files, paths, env);
+  if (held === null) return { ok: false, linie: ["Nie uda\u0142o si\u0119 sprawdzi\u0107 w Heartwood, czy zmiany wys\u0142ano (heartwood status)."] };
+  if (!held.length) return { ok: true, linie: [] };
+  return { ok: false, linie: [...linesOf(r, ""), `Heartwood nie wys\u0142a\u0142 albo nie zwolni\u0142: ${held.join(", ")}.`].filter(Boolean) };
 }
 function pushFirmSkill(files, handle, env) {
   return push(files, [join4(files, "claude", handle, "SKILL.md")], env);
@@ -1622,7 +1639,7 @@ function forgetNote(dir, file) {
 
 // cli/lib/zrodlo.mjs
 import { lstatSync as lstatSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname, join as join6, relative, sep } from "node:path";
+import { dirname, join as join6, relative as relative2, sep } from "node:path";
 
 // ../wspolne/src/zrodlo.ts
 function places(kind, handle, scope = "osoba") {
@@ -1744,7 +1761,7 @@ function readTree(path) {
     } catch {
       return;
     }
-    if (st.isFile()) out.set(relative(path, p).split(sep).join("/"), readFileSync3(p));
+    if (st.isFile()) out.set(relative2(path, p).split(sep).join("/"), readFileSync3(p));
     else if (st.isDirectory()) for (const e of readdirSync3(p)) walk(join6(p, e));
   };
   walk(path);
@@ -1759,14 +1776,16 @@ function writeTree(source, tree, current) {
   }
 }
 async function writeFirm(files, source, target, current, env) {
-  const rel = relative(files, source);
+  const rel = relative2(files, source);
   const at2 = (k) => join6(source, ...k.split("/"));
-  const paths = [.../* @__PURE__ */ new Set([...current.keys(), ...target.keys()])].sort();
+  const paths = [.../* @__PURE__ */ new Set([...current.keys(), ...target.keys()])].filter((k) => !target.has(k) || !current.has(k) || Buffer.compare(target.get(k), current.get(k)) !== 0).sort();
+  if (!paths.length) return;
+  const only = (tree) => new Map([...tree].filter(([k]) => paths.includes(k)));
   const told = (komunikat2) => Object.assign(new Error("ZRODLO_FIRMY"), { komunikat: komunikat2 });
   const locked = await lock(files, paths.map(at2), env);
   if (!locked.ok) throw told(`Nie uda\u0142o si\u0119 zablokowa\u0107 \u017Ar\xF3d\u0142a (${rel}), wi\u0119c zosta\u0142o bez zmian: ${locked.linie.join(" ")}`);
   try {
-    writeTree(source, target, current);
+    writeTree(source, only(target), only(current));
   } catch {
     throw told(`Nie uda\u0142o si\u0119 zapisa\u0107 \u017Ar\xF3d\u0142a (${rel}), mo\u017Ce by\u0107 zmienione tylko w cz\u0119\u015Bci; jest pod Twoj\u0105 blokad\u0105. Sprawd\u017A je i wy\u015Blij (heartwood wyslij \u2026 --release) albo cofnij (heartwood zwolnij --odrzuc \u2026).`);
   }
@@ -1783,7 +1802,7 @@ async function pinWithSource2({ files, env, kind, handle, scope = "osoba", pin }
   };
   const retry = (n) => `Powt\xF3rz /cognifly:naucz-cofnij ${kind} ${handle} ${n}${scope === "firma" ? " --firma" : ""}.`;
   const out = await pinWithSource(ports, { kind, handle, scope, retry }, pin);
-  return out.zrodlo ? { ...out, zrodlo: { ...out.zrodlo, sciezka: relative(files, p.source) } } : out;
+  return out.zrodlo ? { ...out, zrodlo: { ...out.zrodlo, sciezka: relative2(files, p.source) } } : out;
 }
 
 // cli/lib/nauka.mjs

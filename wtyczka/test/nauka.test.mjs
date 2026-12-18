@@ -47,7 +47,11 @@ const spec = JSON.parse(fs.readFileSync(process.env.FAKE_HW, 'utf8'));
 fs.appendFileSync(process.env.FAKE_HW + '.log', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');
 const a = process.argv.slice(2);
 let r;
-if (a[0] === 'status') r = spec.status;
+if (a[0] === 'status') {
+  // after a send, the status the test gives for that moment (if any)
+  const sent = fs.readFileSync(process.env.FAKE_HW + '.log', 'utf8').includes('"wyslij"');
+  r = sent && spec.statusPoWysylce ? spec.statusPoWysylce : spec.status;
+}
 else if (a[0] === 'skille' && a[1] === '--json') {
   // one answer per call, in order (the last one repeats)
   const k = fs.readFileSync(process.env.FAKE_HW + '.log', 'utf8').trim().split('\\n').filter((l) => /"skille","--json"/.test(l)).length - 1;
@@ -593,6 +597,7 @@ describe('skill firmy: przyjęcie u admina i cofnięcie (etap 2)', () => {
     expect(hwLog().map((l) => l.args)).toEqual([
       ['status', '--json'],
       ['wyslij', src(), '--release'],
+      ['status', '--json'],
       ['skille', 'wydaj', 'faktury', '--firma', '--notatka', TEXT, '--json'],
       ['skille', 'aktualizuj'],
     ]);
@@ -607,6 +612,17 @@ describe('skill firmy: przyjęcie u admina i cofnięcie (etap 2)', () => {
     expect(r.json.wyniki[0]).toMatchObject({ stan: 'TYLKO_ADMIN', lokalnie: 'claude/faktury/SKILL.md' });
     expect(r.json.wyniki[0].komunikat).toMatch(/heartwood zwolnij --odrzuc claude\/faktury\/SKILL\.md/);
     expect(hwLog().map((l) => l.args[0])).toEqual(['status']);
+    expect(accepts).toEqual([]);
+  });
+
+  it('wysyłka „bez zmian” (kod 0, plik dalej niewysłany pod blokadą): NIE_WYSLANO, nic nie wydano', async () => {
+    const st = JSON.parse(hw.status.out);
+    hw.wyslij = { code: 0, out: 'Nie ma niewysłanych zmian.\n' };
+    hw.statusPoWysylce = { code: 0, out: JSON.stringify({ ...st, spaces: [{ space: 'ws:claude', folder: join(firma, 'claude') }],
+      unsent: [{ op: 'put', path: 'faktury/SKILL.md', space: 'ws:claude' }], editing: [{ path: 'faktury/SKILL.md', space: 'ws:claude' }] }) };
+    const r = await cli(['nauka', 'przyjmij', '40']);
+    expect(r.json.wyniki[0]).toMatchObject({ stan: 'NIE_WYSLANO', linie: ['Nie ma niewysłanych zmian.', `Heartwood nie wysłał albo nie zwolnił: ${join('claude', 'faktury', 'SKILL.md')}.`] });
+    expect(hwLog().some((l) => l.args[1] === 'wydaj')).toBe(false);
     expect(accepts).toEqual([]);
   });
 
@@ -647,6 +663,10 @@ describe('skill firmy: przyjęcie u admina i cofnięcie (etap 2)', () => {
     mkdirSync(dirname(inst), { recursive: true });
     writeFileSync(src(), R5);
     writeFileSync(inst, R5);
+    // a file the same in both releases: neither locked nor sent (the client would keep its lock)
+    const nota = join(firma, 'claude', 'faktury', 'notatka.md');
+    writeFileSync(nota, 'bez zmian');
+    writeFileSync(join(dirname(inst), 'notatka.md'), 'bez zmian');
     releases = [{ n: 5, pinned: true }, { n: 4, pinned: false }];
     let pinned;
     trasy[`POST ${ORG}/skills/skl_f/pin`] = (r) => { pinned = r.body; return { status: 200, body: {} }; };
@@ -659,8 +679,31 @@ describe('skill firmy: przyjęcie u admina i cofnięcie (etap 2)', () => {
     expect(readFileSync(src(), 'utf8')).toBe(R4);
     expect(hwLog().map((l) => l.args)).toEqual([
       ['status', '--json'], ['skille', '--json'], ['skille', 'aktualizuj'], ['skille', '--json'],
-      ['zablokuj', src()], ['wyslij', src(), '--release'],
+      ['zablokuj', src()], ['wyslij', src(), '--release'], ['status', '--json'],
     ]);
+    expect(readFileSync(nota, 'utf8')).toBe('bez zmian');
+  });
+
+  it('cofnij skill --firma: Heartwood nic nie wysłał (kod 0): NIE_PRZYWROCONO z komendą do wysłania, nie sukces (przypadek z pilota)', async () => {
+    const R4 = '---\nname: faktury\n---\nA\n';
+    const R5 = '---\nname: faktury\n---\nB\n';
+    const inst = join(firma, '.claude', 'skills', 'faktury', 'SKILL.md');
+    mkdirSync(dirname(src()), { recursive: true });
+    mkdirSync(dirname(inst), { recursive: true });
+    writeFileSync(src(), R5);
+    writeFileSync(inst, R5);
+    releases = [{ n: 5, pinned: true }, { n: 4, pinned: false }];
+    trasy[`POST ${ORG}/skills/skl_f/pin`] = () => ({ status: 200, body: {} });
+    const lista = (n) => ({ code: 0, out: JSON.stringify({ firms: [{ org: 'pilot', items: [{ id: 'skl_f', kind: 'skill', name: 'faktury', source: 'firma', installed: n }] }] }) });
+    hw.lista = [lista(5), lista(4)];
+    hw.aktualizuj = { code: 0, pisz: { [inst]: R4 } };
+    hw.wyslij = { code: 0, out: 'Nie ma niewysłanych zmian.\n' };
+    const st = JSON.parse(hw.status.out);
+    hw.statusPoWysylce = { code: 0, out: JSON.stringify({ ...st, spaces: [{ space: 'ws:claude', folder: join(firma, 'claude') }],
+      unsent: [{ op: 'put', path: 'faktury/SKILL.md', space: 'ws:claude' }], editing: [{ path: 'faktury/SKILL.md', space: 'ws:claude' }] }) };
+    const r = await cli(['nauka', 'cofnij', 'skill', 'faktury', '--firma']);
+    expect(r.json.zrodlo).toMatchObject({ stan: 'NIE_PRZYWROCONO' });
+    expect(r.json.zrodlo.komunikat).toMatch(/nie wysłano: Nie ma niewysłanych zmian\. Heartwood nie wysłał albo nie zwolnił: claude\/faktury\/SKILL\.md\. Wyślij je: heartwood wyslij claude\/faktury --release\./);
   });
 
   it('cofnij skill --firma: blokadę trzyma ktoś inny, źródło bez zmian', async () => {
