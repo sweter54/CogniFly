@@ -32,12 +32,12 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
 
    `<dla kogo>` zależy od poziomu pozycji: `osoba` → „reguła tylko dla Ciebie”, `firma` → „zasada całej firmy”, `skill` → „zmiana skilla”. Bramka zgody uznaje kliknięcie tylko przy takiej karcie. Gdy tekst pozycji musi zawierać `"`, tej pozycji nie da się przyjąć kliknięciem: wyślij ją po kliknięciu „Wyślij, zdecyduję później” i podaj komendę `/cognifly:naucz-przyjmij <numer>`.
 5. **Zrób to, co osoba kliknęła.** Nie wysyłaj żadnej pozycji, dopóki osoba nie kliknie przy niej „Wyślij…” albo „Odrzuć”. Każde polecenie CLI uruchamiaj osobno, bez łączenia z innymi:
-   - **„Wyślij i przyjmij”**: wyślij tę jedną pozycję (polecenie poniżej, lista z jednym elementem, `tekst` i `poziom` dokładnie jak w pytaniu). Gdy `propozycje[0].tekst` z odpowiedzi jest taki sam jak w pytaniu, od razu uruchom `nauka przyjmij <numer>`. Gdy CDC coś zamaskowało, pokaż tekst po maskowaniu i zadaj drugą kartę: pytanie dokładnie `Propozycja <numer> (<poziom>): „<tekst z CDC>”. Co zrobić?` z przyciskami:
+   - **„Wyślij i przyjmij”**: wyślij tę jedną pozycję (polecenie poniżej, lista z jednym elementem, `tekst` i `poziom` dokładnie jak w pytaniu). Gdy `propozycje[0].tekst` z odpowiedzi jest taki sam jak w pytaniu, od razu uruchom `nauka przyjmij <numer>` (przy poziomie `skill` najpierw przygotuj źródło, patrz „Przyjęcie zmiany skilla” niżej). Gdy CDC coś zamaskowało, pokaż tekst po maskowaniu i zadaj drugą kartę: pytanie dokładnie `Propozycja <numer> (<poziom>): „<tekst z CDC>”. Co zrobić?` z przyciskami:
    - „Przyjmij”, opis: „Reguła obowiązuje od następnej sesji.”
    - „Odrzuć”, opis: „Notatka znika po decyzji o ostatniej propozycji z niej.”
    - „Pomiń”, opis: „Bez decyzji. Propozycja dalej czeka.”
 
-     „Przyjmij” → `nauka przyjmij <numer>`, „Odrzuć” → `nauka odrzuc <numer>`, „Pomiń” → propozycja czeka.
+     „Przyjmij” → `nauka przyjmij <numer>` (przy poziomie `skill` najpierw przygotuj źródło), „Odrzuć” → `nauka odrzuc <numer>`, „Pomiń” → propozycja czeka.
    - **„Wyślij, zdecyduję później”**: wyślij tę jedną pozycję i podaj jej numer z CDC; czeka na decyzję (`/cognifly:naucz`).
    - **„Pomiń”**: nic nie wywołuj; notatka zostaje.
    - **„Odrzuć”**: wyślij tę jedną pozycję, a potem `nauka odrzuc <numer>` (bez drugiej karty: odrzucenie niczego nie tworzy).
@@ -58,6 +58,12 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
    ```
 
    (albo `nauka odrzuc <numer>`), zawsze z jednym numerem. **Notatka wspólna dla kilku pozycji:** przy pozycjach z notatki, z której w tym przebiegu są jeszcze dalsze pozycje szkicu (bez karty), dodaj do decyzji `--zostaw-notatke` (np. `nauka przyjmij <numer> --zostaw-notatke`), żeby CLI nie usunęło notatki, zanim osoba zobaczy resztę jej pozycji. Przy decyzji o ostatniej pozycji z tej notatki flagi nie dodawaj: wtedy CLI ją usuwa (albo zostawia, gdy czekają jeszcze wysłane propozycje z niej). Po decyzji powiedz jednym zdaniem, co się stało; pole `pamiec` mówi, którą notatkę CLI usunęło (`usunieto`) albo że zostaje (`zostaje`: czekają jeszcze propozycje z niej; `zostawiona`: zostaje dla dalszych pozycji szkicu). Przy `odmowy` albo błędzie pokaż `komunikat`. Odmowa przy przyjęciu zasady firmy przez osobę, która nie jest adminem: propozycja czeka na admina. Odmowa `NIE_Z_HEARTWOOD` przy skillu firmy: zaproponuj tę samą pozycję jako regułę osoby (`poziom: osoba` z polem `skill`), nową kartą. Gdy bramka zablokuje decyzję, nie próbuj jej obejść: powiedz osobie, że może wpisać `/cognifly:naucz-przyjmij <numer>` (albo `naucz-odrzuc`); po jej komendzie wywołanie dostaje tę samą flagę `--zostaw-notatke`, gdy zostały pozycje z tej notatki.
+
+   **Przyjęcie zmiany skilla** (pozycja poziomu `skill`) to nowe wydanie skilla, więc po wysłaniu, zanim wywołasz `nauka przyjmij <numer>`, przygotuj jego źródło w folderze firmy:
+   - **prywatny skill albo agent osoby** (bez `zakres: firma`): zmień źródło tak, żeby zawierało tekst propozycji (skill: `Prywatne/skille/<nazwa bez moj->/SKILL.md`, agent: `Prywatne/agenci/<nazwa bez moj->.md`), potem uruchom `heartwood czekaj`;
+   - **skill firmy** (`zakres: firma`; przyjmuje tylko admin): zablokuj plik `heartwood zablokuj claude/<nazwa>/SKILL.md` (gdy blokadę trzyma ktoś inny, niczego nie przyjmuj: powiedz, kto ją trzyma, a propozycja czeka), zmień go lokalnie tak, żeby zawierał tekst propozycji, i **nie wysyłaj go** (wyśle go CLI, gdy CDC potwierdzi przyjęcie). Pokaż osobie różnicę względem zainstalowanej kopii `.claude/skills/<nazwa>/SKILL.md`.
+
+   Wynik przyjęcia skilla: `OK` to numer wydania (`wydanie`); po prywatnym skillu uruchom `heartwood skille aktualizuj`, po skillu firmy tylko przy `aktualizacja: false`. `TYLKO_ADMIN`: pokaż `komunikat`; zmiana została tylko na tym komputerze, pod blokadą, więc zapytaj osobę, czy ją cofnąć poleceniem z komunikatu, i zrób to tylko na jej „tak”. `NIE_WYSLANO`, `ZRODLO_BEZ_ZMIAN`, `WYDANO_BEZ_PRZYJECIA` i inne: pokaż `komunikat` i `linie`.
 6. **Na końcu krótkie zestawienie**: przyjęte, odrzucone, czekające (z numerami; zdecydujesz o nich w `/cognifly:naucz`) i pominięte.
 
 Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (kliknięcie w karcie albo komendy `naucz-przyjmij` i `naucz-odrzuc`).

@@ -202,7 +202,7 @@ describe('hook startu sesji', () => {
     const h = JSON.parse(readFileSync(join(KORZEN, 'hooks', 'hooks.json'), 'utf8'));
     expect(Object.keys(h.hooks).sort()).toEqual(['PreCompact', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop']);
     // Rules of learning: own entry with its own 3 s limit, never failing the session.
-    expect(h.hooks.SessionStart[1].hooks[0]).toEqual({ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/zasady.mjs" 2>/dev/null || true', timeout: 3 });
+    expect(h.hooks.SessionStart[1].hooks[0]).toEqual({ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/zasady.mjs" 2>/dev/null || true', timeout: 7 });
     // The gate must be able to block (exit 2): no `|| true`; it covers the shell and the file tools.
     const gate = h.hooks.PreToolUse[0];
     expect(gate.hooks[0].command).toBe('node "${CLAUDE_PLUGIN_ROOT}/hooks/bramka-naucz.mjs"');

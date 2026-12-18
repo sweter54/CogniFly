@@ -1566,7 +1566,7 @@ function pushFirmSkill(files, handle, env) {
 import { join as join7 } from "node:path";
 
 // cli/lib/pamiec.mjs
-import { lstatSync as lstatSync3, readFileSync as readFileSync2, renameSync as renameSync3, rmSync, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { lstatSync as lstatSync3, readdirSync as readdirSync2, readFileSync as readFileSync2, renameSync as renameSync3, rmSync, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join5 } from "node:path";
 var MAX_NAME = 200;
 var INDEX = "MEMORY.md";
@@ -1578,6 +1578,13 @@ function withoutLine(index, file) {
   const lines = index.split(/(?<=\n)/);
   const kept = lines.filter((l) => !l.includes(link));
   return { text: kept.join(""), removed: kept.length !== lines.length };
+}
+function notesIn(dir) {
+  try {
+    return readdirSync2(dir).filter((f) => f.endsWith(".md") && validFile(f) && isFile(join5(dir, f))).sort();
+  } catch {
+    return [];
+  }
 }
 function isFile(path) {
   try {
@@ -1614,7 +1621,7 @@ function forgetNote(dir, file) {
 }
 
 // cli/lib/zrodlo.mjs
-import { lstatSync as lstatSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import { lstatSync as lstatSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname, join as join6, relative, sep } from "node:path";
 
 // ../wspolne/src/zrodlo.ts
@@ -1738,7 +1745,7 @@ function readTree(path) {
       return;
     }
     if (st.isFile()) out.set(relative(path, p).split(sep).join("/"), readFileSync3(p));
-    else if (st.isDirectory()) for (const e of readdirSync2(p)) walk(join6(p, e));
+    else if (st.isDirectory()) for (const e of readdirSync3(p)) walk(join6(p, e));
   };
   walk(path);
   return out;
@@ -1917,7 +1924,11 @@ async function nauka(deps, a, { folder, env, timeoutMs }) {
       return { stan: "OK", firma, reguly: await call(() => client.meWorkRules()) };
     case "lista": {
       const [reguly, propozycje] = await call(() => Promise.all([client.meWorkRules(), client.workRuleProposals(a.status)]));
-      return { stan: "OK", firma, reguly, propozycje: propozycje.map(proposalView) };
+      const lista = propozycje.map(proposalView);
+      if (a.status !== "nowa") return { stan: "OK", firma, reguly, propozycje: lista };
+      const waiting = new Set(lista.map((p) => p.notatka?.file).filter(Boolean));
+      const notatki = notesIn(join7(folder.files, ".claude", "memory")).filter((f) => !waiting.has(f));
+      return { stan: "OK", firma, reguly, propozycje: lista, notatki };
     }
     case "zaproponuj": {
       const propozycje = [], odmowy = [];
@@ -2095,7 +2106,7 @@ var AUTOSAVE = ["wlacz", "wylacz", "stan", "wyczysc"];
 var Z_ZADANIEM = ["zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun"];
 var CDC = ["skrzynka", "zadanie", "pakiet-zapisz", "pakiet-pokaz", "pakiet-usun", "autozapis"];
 var CZAS_PODSUMOWANIA = 1200;
-var CZAS_ZASAD = 2e3;
+var CZAS_ZASAD = 5e3;
 var CZAS_FOLDERU_ZASAD = 1e3;
 var CZAS_FOLDERU = 1e4;
 function budzet(polecenie, sub) {

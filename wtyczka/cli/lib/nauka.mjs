@@ -14,7 +14,7 @@ import { asStan, openCdc } from './cdc-session.mjs';
 import { CLI_SESSION_PATTERN } from './threads.mjs';
 import { pushFirmSkill, release, run } from './heartwood.mjs';
 import { join } from 'node:path';
-import { forgetNote } from './pamiec.mjs';
+import { forgetNote, notesIn } from './pamiec.mjs';
 import { pinWithSource } from './zrodlo.mjs';
 
 /** Subcommands of `nauka`; the first two only read. */
@@ -211,7 +211,12 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       return { stan: 'OK', firma, reguly: await call(() => client.meWorkRules()) };
     case 'lista': {
       const [reguly, propozycje] = await call(() => Promise.all([client.meWorkRules(), client.workRuleProposals(a.status)]));
-      return { stan: 'OK', firma, reguly, propozycje: propozycje.map(view) };
+      const lista = propozycje.map(view);
+      if (a.status !== 'nowa') return { stan: 'OK', firma, reguly, propozycje: lista };
+      // notes no waiting proposal came from: still to be summarised (/cognifly:naucz-podsumuj)
+      const waiting = new Set(lista.map((p) => p.notatka?.file).filter(Boolean));
+      const notatki = notesIn(join(folder.files, '.claude', 'memory')).filter((f) => !waiting.has(f));
+      return { stan: 'OK', firma, reguly, propozycje: lista, notatki };
     }
     case 'zaproponuj': {
       const propozycje = [], odmowy = [];
