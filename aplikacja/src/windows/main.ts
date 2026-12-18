@@ -277,6 +277,7 @@ async function main(): Promise<void> {
       login.reset();
       showLogoutReason(view);
     } else if (current === 'login' && !view.workFolder) login.showFolder();
+    login.setEmail(view.email);
     renderChrome();
   }
 
@@ -293,6 +294,7 @@ async function main(): Promise<void> {
     const otherCompany = next.company !== view.company;
     const restored = current === 'login' && leavesLogin(prev.loggedIn, next.loggedIn, next.workFolder !== '', login.step());
     view = next;
+    login.setEmail(view.email);
     renderHeader(view);
     if (loggedOut) go('login');
     else if (restored) go('inbox');
