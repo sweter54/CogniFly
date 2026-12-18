@@ -546,20 +546,26 @@ function startFlash(node: HTMLElement): void {
 /** Delay before the spinner shows: a read that finishes at once does not flash it. */
 const LOADER_DELAY_MS = 250;
 
+/** How long a spinner that was asked for by a click stays at least, so the click visibly did something. */
+const LOADER_MIN_MS = 500;
+
 /**
  * Blocks a component with a centred spinner while it loads.
  *
  * Call: `const done = startLoading(byId('screen-skills'), 'Wczytuję skille i agentów…')`, then `done()` when the read ends (also on failure).
+ * `now` (a click on Odśwież): the spinner shows at once and stays at least `LOADER_MIN_MS`.
  * Expects: a component whose box may be covered (it gets `position: relative` from `.is-loading`).
  * Output: after `LOADER_DELAY_MS` a `.loader` overlay (ring and label) covers the component and its content is `inert`
  * (no clicks, no focus); `done()` removes both. Calling `done()` twice, or before the delay, is safe.
  */
-export function startLoading(target: HTMLElement, label = 'Wczytuję…'): () => void {
-  const timer = setTimeout(() => {
+export function startLoading(target: HTMLElement, label = 'Wczytuję…', now = false): () => void {
+  const shownAt = Date.now();
+  let box: HTMLElement | null = null;
+  const show = (): void => {
     target.classList.add('is-loading');
     target.setAttribute('aria-busy', 'true');
     for (const child of Array.from(target.children)) (child as HTMLElement).inert = true;
-    const box = document.createElement('div');
+    box = document.createElement('div');
     box.className = 'loader';
     box.setAttribute('role', 'status');
     const ring = document.createElement('span');
@@ -569,15 +575,22 @@ export function startLoading(target: HTMLElement, label = 'Wczytuję…'): () =>
     text.textContent = label;
     box.append(ring, text);
     target.append(box);
-  }, LOADER_DELAY_MS);
+  };
+  const timer = now ? undefined : setTimeout(show, LOADER_DELAY_MS);
+  if (now) show();
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
     clearTimeout(timer);
-    target.querySelector(':scope > .loader')?.remove();
-    target.classList.remove('is-loading');
-    target.removeAttribute('aria-busy');
-    for (const child of Array.from(target.children)) (child as HTMLElement).inert = false;
+    const hide = (): void => {
+      box?.remove(); // only this call's spinner: a newer read may already show its own
+      if (target.querySelector(':scope > .loader')) return;
+      target.classList.remove('is-loading');
+      target.removeAttribute('aria-busy');
+      for (const child of Array.from(target.children)) (child as HTMLElement).inert = false;
+    };
+    const left = now ? LOADER_MIN_MS - (Date.now() - shownAt) : 0;
+    if (left > 0) setTimeout(hide, left); else hide();
   };
 }

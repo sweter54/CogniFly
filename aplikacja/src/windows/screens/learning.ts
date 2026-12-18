@@ -247,7 +247,7 @@ export function mountLearning(call: Call): LearningScreen {
     const refresh = byId<HTMLButtonElement>('learning-refresh');
     refresh.disabled = true;
     stopLoading?.(); // a newer read takes over the spinner
-    stopLoading = startLoading(byId('screen-learning'), 'Wczytuję naukę z poprawek…');
+    stopLoading = startLoading(byId('screen-learning'), force ? 'Odświeżam naukę z poprawek…' : 'Wczytuję naukę z poprawek…', force);
     try {
       const view = await call('learning.list', { force }) as LearningView;
       if (mine === latest) render(view, ask, review);

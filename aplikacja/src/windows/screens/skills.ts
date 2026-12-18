@@ -171,7 +171,7 @@ export function mountSkills(call: Call): SkillsScreen {
     forceNext = false;
     const mine = ++loads;
     stopLoading?.(); // a newer read takes over the spinner
-    stopLoading = startLoading(byId('screen-skills'), 'Wczytuję skille i agentów…'); // CDC can take seconds; the screen is blocked until it answers
+    stopLoading = startLoading(byId('screen-skills'), force ? 'Odświeżam skille i agenty…' : 'Wczytuję skille i agentów…', force); // CDC can take seconds; the screen is blocked until it answers
     try {
       const next = await call('skills.list', { force }, LIST_WAIT_MS) as SkillsView;
       if (mine !== loads) return; // a newer read (Odśwież, another action) answers instead
