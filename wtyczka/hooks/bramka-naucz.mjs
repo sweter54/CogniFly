@@ -13,6 +13,20 @@
 //   new session with the command gets nothing);
 // - `zaproponuj --zrodlo auto_memory`: the human typed
 //   `/cognifly:naucz-podsumuj` earlier in this session;
+// - `przyjmij N` / `odrzuc N` (one number) also after a click, when the
+//   typed command above does not apply: the person's latest action is the
+//   answer to an AskUserQuestion card with one question, the fixed buttons
+//   of `BUTTONS` (labels and descriptions to the character) and no
+//   `answers` written by the model; the question is exactly the template
+//   of `QUESTIONS`: `Propozycja N (poziom): „text”` with CDC's text and
+//   level of N (after masking), or a draft item whose text and level are
+//   exactly the one item of the one `zaproponuj` run after the click, N
+//   being its only result (accepting also needs CDC's text unchanged by
+//   masking, else a second card on that text); a typed
+//   `/cognifly:naucz` or `/cognifly:naucz-podsumuj` opened the flow
+//   earlier in the session; one click allows one change. A hook that
+//   answers cards for the person needs a change of Claude Code's
+//   configuration, which can already switch this gate off (named risk);
 // - `zasada-firmy` (a company rule written by the admin): like the other
 //   changes, the latest human message is `/cognifly:naucz-zasada-firmy`
 //   with the same arguments, read as shell words (the text is one line in
@@ -43,6 +57,29 @@ const QUOTED_ARGS = ['naucz-zasada-firmy'];
 
 /** Typed commands after which a `nauka lista` shows numbers the person saw. */
 const LIST_COMMANDS = ['naucz', 'naucz-podsumuj'];
+
+/**
+ * The fixed buttons of the step-by-step learning (`naucz-podsumuj`,
+ * `naucz`): `[label, description]`, in this order. A card with any other
+ * buttons is no consent: the model writes the descriptions, so a
+ * misleading one would be a way around.
+ */
+export const BUTTONS = {
+  szkic: [
+    ['Wyślij i przyjmij', 'Wysyła do firmy i przyjmuje. Gdy CDC coś zamaskuje, zapytam jeszcze raz.'],
+    ['Wyślij, zdecyduję później', 'Wysyła do firmy. Propozycja czeka na decyzję.'],
+    ['Pomiń', 'Niczego nie wysyła. Pozycja wróci w następnym podsumowaniu, jeśli jej notatka zostanie.'],
+    ['Odrzuć', 'Wysyła i od razu odrzuca. Notatka znika po decyzji o ostatniej pozycji z niej.'],
+  ],
+  propozycja: [
+    ['Przyjmij', 'Reguła obowiązuje od następnej sesji.'],
+    ['Odrzuć', 'Notatka znika po decyzji o ostatniej propozycji z niej.'],
+    ['Pomiń', 'Bez decyzji. Propozycja dalej czeka.'],
+  ],
+};
+
+/** The labels that allow each change after a click. */
+const CLICK_FOR = { przyjmij: ['Wyślij i przyjmij', 'Przyjmij'], odrzuc: ['Odrzuć'] };
 
 /** Any learning change, wherever it appears in a shell command (fail closed). */
 const CHANGE = /\bnauka["']?\s+["']?(przyjmij|odrzuc|usun|cofnij|zaproponuj|zasada-firmy)\b/;
@@ -337,6 +374,146 @@ function idsIn(text) {
 }
 
 /**
+ * The exact question of each card: one item, its level and its text in
+ * „…” (the person sees the whole question; nothing else may be added).
+ */
+export const QUESTIONS = {
+  szkic: /^Pozycja \d+ z \d+ \((firma|osoba|skill)\): „([^\n]*)”\. Co zrobić\?$/,
+  propozycja: /^Propozycja (\d+) \((firma|osoba|skill)\): „([^\n]*)”\. Co zrobić\?$/,
+};
+
+/**
+ * The person's answer in an entry, when it is the result of an
+ * AskUserQuestion card the gate can read safely.
+ *
+ * Call: `clickOf(entries, i)`.
+ * Output: `null` when entry `i` holds no AskUserQuestion result; else
+ * `{ok: false}` (an answer, but not one the gate reads as a click: other
+ * buttons or question, several questions, `answers` from the model, a `"`
+ * in the question, no exact `"<question>"="<label>"` in the result) or
+ * `{ok: true, kind, label, level, text, n?}` (`n` on a `propozycja` card).
+ */
+export function clickOf(entries, i) {
+  const e = entries[i];
+  if (e?.type !== 'user' || e.isMeta || !Array.isArray(e.message?.content)) return null;
+  const asks = new Map();
+  for (const a of entries.slice(0, i)) {
+    if (a?.type !== 'assistant' || !Array.isArray(a.message?.content)) continue;
+    for (const p of a.message.content) if (p?.type === 'tool_use' && p.name === 'AskUserQuestion') asks.set(p.id, p.input);
+  }
+  const r = e.message.content.find((p) => p?.type === 'tool_result' && asks.has(p.tool_use_id));
+  if (!r) return null;
+  const input = asks.get(r.tool_use_id);
+  const no = { ok: false };
+  if (r.is_error || (input?.answers && Object.keys(input.answers).length)) return no;
+  const qs = Array.isArray(input?.questions) ? input.questions : [];
+  if (qs.length !== 1 || qs[0]?.multiSelect || typeof qs[0]?.question !== 'string' || qs[0].question.includes('"')) return no;
+  const { question, options } = qs[0];
+  const kind = Object.keys(BUTTONS).find((k) => Array.isArray(options) && options.length === BUTTONS[k].length
+    && BUTTONS[k].every(([l, d], j) => options[j]?.label === l && options[j]?.description === d));
+  const m = kind ? QUESTIONS[kind].exec(question) : null;
+  if (!m) return no;
+  const text = typeof r.content === 'string' ? r.content : Array.isArray(r.content) ? r.content.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : '';
+  const labels = BUTTONS[kind].map(([l]) => l).filter((l) => text.includes(`"${question}"="${l}"`));
+  if (labels.length !== 1) return no;
+  const given = e.toolUseResult?.answers;
+  if (given && typeof given === 'object' && given[question] !== labels[0]) return no;
+  return kind === 'propozycja'
+    ? { ok: true, kind, label: labels[0], n: Number(m[1]), level: m[2], text: m[3] }
+    : { ok: true, kind, label: labels[0], level: m[1], text: m[2] };
+}
+
+/**
+ * Proposals CDC returned in the output of `nauka zaproponuj` or `nauka lista`.
+ *
+ * Call: `proposalsIn(text)`.
+ * Output: `Map(id → {tekst, poziom})` of `propozycje[]` of the JSON line the CLI printed.
+ */
+function proposalsIn(text) {
+  for (const line of String(text).split('\n').reverse()) {
+    try {
+      const j = JSON.parse(line);
+      if (Array.isArray(j?.propozycje)) {
+        return new Map(j.propozycje.filter((p) => Number.isInteger(p?.id) && typeof p?.tekst === 'string').map((p) => [p.id, { tekst: p.tekst, poziom: p.poziom }]));
+      }
+    } catch { /* not the CLI's line */ }
+  }
+  return new Map();
+}
+
+/**
+ * The items a `nauka zaproponuj` call sends (its `'EOF'` heredoc).
+ *
+ * Call: `sentItems(command)`.
+ * Output: the parsed list, or null.
+ */
+function sentItems(command) {
+  const m = /<<-?\s*'(\w+)'\n([\s\S]*?)\n\1\s*$/.exec(String(command ?? ''));
+  try { const j = m ? JSON.parse(m[2]) : null; return Array.isArray(j) ? j : null; } catch { return null; }
+}
+
+/**
+ * Decides `przyjmij N` / `odrzuc N` after a click (see the top of this file).
+ *
+ * Call: `clickVerdict(entries, call, change, toolUseId)`.
+ * Output: null to allow, or the reason (Polish) to block; `undefined`
+ * when the person's latest action is not a card answer (the typed
+ * command's reason stands).
+ */
+function clickVerdict(entries, call, change, toolUseId) {
+  let h = -1, click = null;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (humanText(entries[i]) !== null) return undefined;
+    click = clickOf(entries, i);
+    if (click) { h = i; break; }
+  }
+  if (!click) return undefined;
+  const again = 'Zapytaj osobę o tę jedną propozycję kartą z komendy (albo poproś o wpisanie komendy).';
+  if (!click.ok || !CLICK_FOR[change]?.includes(click.label)) return `CogniFly: odpowiedź osoby w ostatnim pytaniu nie pozwala na tę zmianę. ${again}`;
+  if (call.args.length !== 1 || !/^\d+$/.test(call.args[0])) return 'CogniFly: jedno kliknięcie to decyzja o jednej propozycji: wywołaj CLI z jednym numerem.';
+  const n = Number(call.args[0]);
+  if (!entries.slice(0, h).some((e) => LIST_COMMANDS.includes(typedCommand(humanText(e))?.name))) {
+    return 'CogniFly: przebieg nauki otwiera wpisana komenda /cognifly:naucz albo /cognifly:naucz-podsumuj.';
+  }
+  // what CDC returned in this session (zaproponuj; lista after a typed naucz / naucz-podsumuj)
+  const cdc = new Map();
+  const calls = new Set();
+  let listAllowed = false;
+  for (const e of entries) {
+    if (LIST_COMMANDS.includes(typedCommand(humanText(e))?.name)) listAllowed = true;
+    const { uses, results } = partsOf(e);
+    for (const u of uses) {
+      const p = plainCall(u.command);
+      if (p && (p.sub === 'zaproponuj' || (p.sub === 'lista' && listAllowed))) calls.add(u.id);
+    }
+    for (const r of results) if (calls.has(r.id)) proposalsIn(r.text).forEach((v, id) => cdc.set(id, v));
+  }
+  const after = entries.slice(h + 1).map(partsOf);
+  const blocked = new Set(after.flatMap((x) => x.results).filter((r) => /PreToolUse/.test(r.text) && /CogniFly:/.test(r.text)).map((r) => r.id));
+  const changes = after.flatMap((x) => x.uses).filter((u) => u.id !== toolUseId && !blocked.has(u.id) && changeOf(u.command));
+  const shown = cdc.get(n);
+  if (click.kind === 'propozycja') {
+    if (changes.length) return `CogniFly: to kliknięcie zostało już użyte; kolejna zmiana wymaga nowej decyzji osoby. ${again}`;
+    if (click.n !== n) return `CogniFly: pytanie, na które odpowiedziała osoba, dotyczyło propozycji ${click.n}, nie ${n}. ${again}`;
+    if (!shown || shown.tekst !== click.text || shown.poziom !== click.level) {
+      return `CogniFly: tekst albo poziom w pytaniu nie są tym, co CDC zwróciło dla propozycji ${n}. ${again}`;
+    }
+    return null;
+  }
+  const sent = changes.length === 1 && plainCall(changes[0].command)?.sub === 'zaproponuj' ? sentItems(changes[0].command) : null;
+  if (!sent || sent.length !== 1 || sent[0]?.tekst !== click.text || sent[0]?.poziom !== click.level) {
+    return `CogniFly: po kliknięciu przy pozycji szkicu dozwolone jest jedno wysłanie dokładnie tej pozycji (ten sam tekst i poziom), a potem jedna decyzja. ${again}`;
+  }
+  const out = after.flatMap((x) => x.results).find((r) => r.id === changes[0].id);
+  const ids = out ? [...proposalsIn(out.text).keys()] : [];
+  if (ids.length !== 1 || ids[0] !== n) return `CogniFly: propozycja ${n} nie jest pozycją wysłaną po kliknięciu osoby. ${again}`;
+  if (change === 'przyjmij' && shown?.tekst !== click.text) {
+    return `CogniFly: CDC zmieniło tekst propozycji ${n} przy maskowaniu, a przyjmuje się to, co osoba widziała. Zapytaj ją jeszcze raz kartą „Propozycja ${n}” z tekstem z CDC (Przyjmij / Odrzuć / Pomiń).`;
+  }
+  return null;
+}
+
+/**
  * Decides one learning change from the transcript.
  *
  * Call: `verdict(entries, call, change, toolUseId)`.
@@ -345,6 +522,18 @@ function idsIn(text) {
  * Output: null to allow, or the reason (Polish) to block.
  */
 export function verdict(entries, call, change, toolUseId) {
+  const typedReason = typedVerdict(entries, call, change, toolUseId);
+  if (typedReason === null || !call || call.sub !== change || (change !== 'przyjmij' && change !== 'odrzuc')) return typedReason;
+  const clickReason = clickVerdict(entries, call, change, toolUseId);
+  return clickReason === undefined ? typedReason : clickReason;
+}
+
+/**
+ * The typed-command path of `verdict` (unchanged rules).
+ *
+ * Call: `typedVerdict(entries, call, change, toolUseId)`.
+ */
+function typedVerdict(entries, call, change, toolUseId) {
   const usage = 'Wywołaj CLI jednym prostym poleceniem: node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka …, bez łączenia z innymi poleceniami.';
   if (!call || call.sub !== change) return `CogniFly: ${usage}`;
   const typed = entries.map((e, i) => ({ i, cmd: typedCommand(humanText(e)) }));

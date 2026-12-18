@@ -17,32 +17,51 @@ Osoba wpisała `/cognifly:naucz-podsumuj`: chce przenieść to, czego nauczyłe�
 
    Pierwsze usuwa z pamięci notatki Twoich propozycji, o których zdecydował już ktoś inny (admin przyjął albo odrzucił). Gdy `pamiec` nie jest puste, powiedz osobie jednym zdaniem, które notatki zniknęły (`plik`) i dlaczego; przy `zostaje` notatka zostaje, bo czekają jeszcze inne propozycje z niej. Gdy `stan` któregoś polecenia to `POZA_FOLDEREM_FIRMY` albo `HEARTWOOD_NIEDOSTEPNY`, zakończ tutaj (patrz koniec tej instrukcji) i nie czytaj żadnych notatek. Przy skillach przyda się też `heartwood skille --json` (pola `kind`, `id`, `name`, `source`).
 2. **Przeczytaj katalog pamięci**: `MEMORY.md` i pliki tematów, do których prowadzi.
-3. **Ułóż szkic listy propozycji, oznaczając pozycje literami A, B, C…, nigdy liczbami.** Numery (te, które wpisuje się w `/cognifly:naucz-przyjmij` i `/cognifly:naucz-odrzuc`) nadaje dopiero CDC po wysłaniu, a liczby są już zajęte przez obowiązujące reguły i wcześniejsze propozycje. Nad szkicem napisz wprost: „To szkic: litery oznaczają pozycje do omówienia. Numery do przyjęcia i odrzucenia nada CDC po wysłaniu”. Na każdej pozycji:
+3. **Ułóż w myślach listę pozycji** (jeszcze jej nie pokazuj w całości). Na każdej pozycji:
    - połącz powtórzenia, także z regułami, które już obowiązują: wtedy propozycja ma `zastepuje: <numer reguły>`;
    - pomiń to, co jest tylko stanem chwili (np. „plik X jest otwarty”, „zadanie Y czeka”) i to, co już jest regułą albo czekającą propozycją;
-   - tekst to jedno zdanie w trybie polecenia, a dane klientów zastąp symbolami (`<klient>`, `<NIP>`, `<kwota>`, `<e-mail>`, `<konto>`);
-   - poziom: `skill`, gdy poprawka dotyczy prywatnego skilla albo agenta osoby (`source: prywatny` w `heartwood skille --json`) albo treści skilla firmy (`kind: skill`, `source: firma`); `osoba` dla pozostałych reguł pracy tej osoby (przy agencie firmy albo skillu MCS z polem `skill`); `firma`, gdy to zasada całej firmy (przyjmuje ją admin);
-   - przy pozycji `skill` dla skilla firmy dopisz wprost: „trafi do admina firmy”. To zmiana wspólnego skilla: zobaczy ją i przyjmie admin (jako nowe wydanie skilla firmy), a autor może ją tylko wycofać;
-   - przy każdej propozycji pokaż notatkę źródłową: nazwę pliku tematu i jego pełną treść, żeby osoba widziała, z czego powstała;
-   - gdy z jednej notatki powstaje kilka pozycji, powiedz to przy nich (np. „A i B z tej samej notatki `korekty.md`: zniknie z pamięci dopiero po decyzji o obu”) i pokaż jej treść raz.
-4. **Poczekaj na osobę.** Pokaż szkic i zapytaj, co poprawić, połączyć albo pominąć (po literach, np. „połącz A i C, pomiń B”). Poprawiaj szkic w rozmowie. Nie wysyłaj niczego, dopóki osoba wprost nie powie, że lista jest gotowa do wysłania. Szkic zakończ dokładnymi słowami do wpisania, z literami z tego szkicu, np.: „Żeby wysłać, napisz »wyślij A, C« albo wpisz `/cognifly:naucz-przyjmij A C`. Wyślę te pozycje i podam ich numery z CDC; przyjmiesz je potem komendą `/cognifly:naucz-przyjmij <numery>`”. Gdy osoba wpisze teraz `/cognifly:naucz-przyjmij` albo `naucz-odrzuc` z liczbą zamiast litery, wyjaśnij jednym zdaniem, że szkic nie jest jeszcze w CDC, i podaj te same słowa.
-5. **Wyślij** całą zatwierdzoną listę jednym poleceniem, dokładnie w tej postaci (lista JSON w heredoc z `'EOF'`):
+   - tekst to jedno zdanie w trybie polecenia, bez znaku `"` (cytaty w „…”), a dane klientów zastąp symbolami (`<klient>`, `<NIP>`, `<kwota>`, `<e-mail>`, `<konto>`);
+   - poziom: `skill`, gdy poprawka dotyczy prywatnego skilla albo agenta osoby (`source: prywatny` w `heartwood skille --json`) albo treści skilla firmy (`kind: skill`, `source: firma`); `osoba` dla pozostałych reguł pracy tej osoby (przy agencie firmy albo skillu MCS z polem `skill`); `firma`, gdy to zasada całej firmy (przyjmuje ją admin).
+4. **Przejdź z osobą przez pozycje po jednej.** Najpierw jedno zdanie: ile jest pozycji i z ilu notatek („Mam 3 pozycje z 2 notatek; przejdziemy po jednej”). Potem dla każdej pozycji, po kolei:
+   - krótko w czacie: co znaczy poziom (`firma`: zasada dla wszystkich w firmie, przyjmuje admin; `skill` firmy: „trafi do admina firmy” jako nowe wydanie skilla, autor może je tylko wycofać), nazwa notatki źródłowej i jej pełna treść (treść notatki pokaż raz, przy pierwszej pozycji z niej). Gdy z tej samej notatki jest kilka pozycji, powiedz to: notatka zniknie z pamięci po decyzji CDC o ostatniej wysłanej pozycji z niej, więc pominięta pozycja z tej notatki może już nie wrócić;
+   - potem jedna karta AskUserQuestion: **dokładnie jedno pytanie**, `multiSelect: false`, nagłówek „Nauka”, treść pytania dokładnie `Pozycja <k> z <n> (<poziom>): „<tekst>”. Co zrobić?` (nic więcej w pytaniu) i dokładnie te cztery przyciski, w tej kolejności, z tymi opisami co do znaku:
+   - „Wyślij i przyjmij”, opis: „Wysyła do firmy i przyjmuje. Gdy CDC coś zamaskuje, zapytam jeszcze raz.”
+   - „Wyślij, zdecyduję później”, opis: „Wysyła do firmy. Propozycja czeka na decyzję.”
+   - „Pomiń”, opis: „Niczego nie wysyła. Pozycja wróci w następnym podsumowaniu, jeśli jej notatka zostanie.”
+   - „Odrzuć”, opis: „Wysyła i od razu odrzuca. Notatka znika po decyzji o ostatniej pozycji z niej.”
+
+   Bramka zgody uznaje kliknięcie tylko przy takiej karcie. Gdy tekst pozycji musi zawierać `"`, tej pozycji nie da się przyjąć kliknięciem: wyślij ją po kliknięciu „Wyślij, zdecyduję później” i podaj komendę `/cognifly:naucz-przyjmij <numer>`.
+5. **Zrób to, co osoba kliknęła.** Nie wysyłaj żadnej pozycji, dopóki osoba nie kliknie przy niej „Wyślij…” albo „Odrzuć”. Każde polecenie CLI uruchamiaj osobno, bez łączenia z innymi:
+   - **„Wyślij i przyjmij”**: wyślij tę jedną pozycję (polecenie poniżej, lista z jednym elementem, `tekst` i `poziom` dokładnie jak w pytaniu). Gdy `propozycje[0].tekst` z odpowiedzi jest taki sam jak w pytaniu, od razu uruchom `nauka przyjmij <numer>`. Gdy CDC coś zamaskowało, pokaż tekst po maskowaniu i zadaj drugą kartę: pytanie dokładnie `Propozycja <numer> (<poziom>): „<tekst z CDC>”. Co zrobić?` z przyciskami:
+   - „Przyjmij”, opis: „Reguła obowiązuje od następnej sesji.”
+   - „Odrzuć”, opis: „Notatka znika po decyzji o ostatniej propozycji z niej.”
+   - „Pomiń”, opis: „Bez decyzji. Propozycja dalej czeka.”
+
+     „Przyjmij” → `nauka przyjmij <numer>`, „Odrzuć” → `nauka odrzuc <numer>`, „Pomiń” → propozycja czeka.
+   - **„Wyślij, zdecyduję później”**: wyślij tę jedną pozycję i podaj jej numer z CDC; czeka na decyzję (`/cognifly:naucz`).
+   - **„Pomiń”**: nic nie wywołuj; notatka zostaje.
+   - **„Odrzuć”**: wyślij tę jedną pozycję, a potem `nauka odrzuc <numer>` (bez drugiej karty: odrzucenie niczego nie tworzy).
+   - **Własna odpowiedź osoby** (pole „Inne”): to uwaga do pozycji, nie decyzja. Popraw pozycję i zadaj kartę jeszcze raz.
+
+   Wysyłka jednej pozycji, dokładnie w tej postaci (lista JSON w heredoc z `'EOF'`):
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka zaproponuj --zrodlo auto_memory <<'EOF'
-   [
-     {"poziom": "osoba", "tekst": "<reguła>", "notatka": {"plik": "<nazwa pliku tematu>", "tekst": "<pełna treść pliku>"}},
-     {"poziom": "skill", "skill": "skill:<id>", "tekst": "<zmiana skilla>", "notatka": {"plik": "…", "tekst": "…"}},
-     {"poziom": "osoba", "zastepuje": 7, "tekst": "…", "notatka": {"plik": "…", "tekst": "…"}}
-   ]
+   [{"poziom": "osoba", "tekst": "<tekst z pytania>", "notatka": {"plik": "<nazwa pliku tematu>", "tekst": "<pełna treść pliku>"}}]
    EOF
    ```
 
-   `notatka.plik` to sama nazwa pliku, bez ścieżki. Dane przekazujesz bez zmian: maskowanie (NIP, PESEL, konto, e-mail, sekrety) robi CDC.
-6. **Pokaż wynik jako przejście z liter na numery CDC**, np. „A → propozycja 12, C → propozycja 13”, z tekstem z odpowiedzi (`propozycje[].tekst`, już zamaskowany; kolejność jak w wysłanej liście). Przy `odmowy` podaj literę pozycji (`indeks` liczy od 1 w wysłanej liście) i `komunikat`. Odmowa `NIE_Z_HEARTWOOD` przy skillu firmy znaczy, że tego skilla nie wydaje się z Heartwood: zaproponuj osobie tę samą pozycję jako regułę osoby (`poziom: osoba` z polem `skill`). Dopiero teraz podaj komendy z numerami CDC, np. `/cognifly:naucz-przyjmij 12 13` albo `/cognifly:naucz-odrzuc 13`. Przy propozycjach skilla firmy (`zakres: firma`) powiedz, że przyjmie je admin firmy, a osoba może je wycofać komendą `/cognifly:naucz-odrzuc`.
+   Przy skillu dodaj `"skill": "skill:<id>"`, przy zastąpieniu reguły `"zastepuje": <numer>`. `notatka.plik` to sama nazwa pliku, bez ścieżki. Dane przekazujesz bez zmian: maskowanie (NIP, PESEL, konto, e-mail, sekrety) robi CDC. Decyzja:
 
-Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (komendy `naucz-przyjmij` i `naucz-odrzuc`).
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cli/dist/cognifly.mjs" nauka przyjmij <numer>
+   ```
 
-Polecenia osoby z wcześniejszej części rozmowy (np. „usuń notatkę 1”) dotyczyły notatek, które były wtedy; nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę. Gdy osoba chce pominąć notatkę, pomiń ją w liście i zostaw plik. Notatkę bez wysyłki usuwa się tylko wtedy, gdy osoba w swojej ostatniej wiadomości wprost każe ją usunąć i podaje nazwę pliku; bez nazwy pliku bramka to zablokuje.
+   (albo `nauka odrzuc <numer>`), zawsze z jednym numerem. Po decyzji powiedz jednym zdaniem, co się stało; pole `pamiec` mówi, którą notatkę CLI usunęło (`usunieto`) albo że zostaje (`zostaje`: czekają jeszcze propozycje z niej). Przy `odmowy` albo błędzie pokaż `komunikat`. Odmowa przy przyjęciu zasady firmy przez osobę, która nie jest adminem: propozycja czeka na admina. Odmowa `NIE_Z_HEARTWOOD` przy skillu firmy: zaproponuj tę samą pozycję jako regułę osoby (`poziom: osoba` z polem `skill`), nową kartą. Gdy bramka zablokuje decyzję, nie próbuj jej obejść: powiedz osobie, że może wpisać `/cognifly:naucz-przyjmij <numer>` (albo `naucz-odrzuc`).
+6. **Na końcu krótkie zestawienie**: przyjęte, odrzucone, czekające (z numerami; zdecydujesz o nich w `/cognifly:naucz`) i pominięte.
 
-Gdy `stan` to `POZA_FOLDEREM_FIRMY` (w kroku 1 albo przy wysyłce), powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i poproś osobę, żeby spróbowała jeszcze raz (w kroku 1: wpisała komendę ponownie; przy wysyłce: czy wysłać tę samą listę jeszcze raz).
+Nie usuwaj teraz żadnych notatek. Notatkę usuwa samo CLI dopiero po przyjęciu albo odrzuceniu potwierdzonym przez CDC (kliknięcie w karcie albo komendy `naucz-przyjmij` i `naucz-odrzuc`).
+
+Polecenia osoby z wcześniejszej części rozmowy (np. „usuń notatkę 1”) dotyczyły notatek, które były wtedy; nie stosuj ich do notatek przeczytanych teraz, także gdy plik ma tę samą nazwę. Gdy osoba chce pominąć notatkę, pomiń jej pozycje i zostaw plik. Notatkę bez wysyłki usuwa się tylko wtedy, gdy osoba w swojej ostatniej wiadomości wprost każe ją usunąć i podaje nazwę pliku; bez nazwy pliku bramka to zablokuje.
+
+Gdy `stan` to `POZA_FOLDEREM_FIRMY` (w kroku 1 albo przy wysyłce), powiedz, że podsumowanie działa tylko w sesji uruchomionej w folderze firmy Heartwood, i nic nie wysyłaj. Gdy `stan` to `HEARTWOOD_NIEDOSTEPNY`, nic nie wysłano: pokaż `komunikat` i poproś osobę, żeby spróbowała jeszcze raz (w kroku 1: wpisała komendę ponownie; przy wysyłce: czy wysłać tę samą pozycję jeszcze raz).
