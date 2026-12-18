@@ -22,6 +22,21 @@ export interface LocalContext {
   takenHere?: boolean;
 }
 
+/** Likeliest next step first: the card fills the first of these it offers and puts it on top. */
+const MAIN_ORDER: readonly Action[] = ['biore', 'zaakceptuj', 'pracuj_w_claude', 'kontynuuj_tutaj', 'oddaj_do_akceptacji'];
+
+/**
+ * The action a card makes its main button.
+ *
+ * Call: `mainAction(actionsFor(task, sub, local))`.
+ * Expects: the actions offered to the person.
+ * Output: "Biorę", "Zaakceptuj", then working in Claude (the next step of a
+ * task in progress), then handing in; `undefined` when none is offered.
+ */
+export function mainAction(actions: readonly Action[]): Action | undefined {
+  return MAIN_ORDER.find((a) => actions.includes(a));
+}
+
 /** Button text of each action (the Claude buttons: see `actionLabel`). */
 const LABELS: Record<Action, string> = {
   biore: 'Biorę', przekaz: 'Przekaż…', zmien_kandydatow: 'Zmień kandydatów…', oddaj_do_akceptacji: 'Oddaj do akceptacji…',

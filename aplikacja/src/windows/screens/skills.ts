@@ -165,14 +165,15 @@ export function mountSkills(call: Call): SkillsScreen {
   async function load(): Promise<void> {
     const mine = ++loads;
     try {
-      if (!view) setStatus('Wczytuję skille i agentów…', 'info'); // the first read takes a moment; a blank screen looks broken
+      if (!view) { byId('skills-loading').hidden = false; setStatus('Wczytuję skille i agentów…', 'info'); } // the first read takes a moment; grey bars show where the list will be
       const next = await call('skills.list', {}, LIST_WAIT_MS) as SkillsView;
       if (mine !== loads) return; // a newer read (Odśwież, another action) answers instead
       view = next;
+      byId('skills-loading').hidden = true;
       draw(view);
       setStatus('', 'info');
     } catch (e) {
-      if (mine === loads) setStatus(messageFor(e), 'error');
+      if (mine === loads) { byId('skills-loading').hidden = true; setStatus(messageFor(e), 'error'); }
     } finally {
       setBusy(busy);
     }
