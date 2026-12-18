@@ -187,6 +187,19 @@ export function findingItems(findings: readonly OrgFinding[], admin: boolean): F
 }
 
 /**
+ * Marks one finding as asked for, right after the Platforma took the request.
+ *
+ * Call: `markRequested(view.findings, finding.key, new Date().toISOString())`.
+ * Expects: the findings of the screen (or `null` when the filter is hidden).
+ * Output: a new list where that finding is `requested` with `at`; the rest
+ * unchanged. The next read of the list replaces it with the Platforma's state.
+ */
+export function markRequested(findings: readonly FindingItem[] | null, key: string, at: string): FindingItem[] | null {
+  if (findings === null) return null;
+  return findings.map((f) => (f.key === key ? { ...f, requestedAt: at, action: 'requested' } : f));
+}
+
+/**
  * Day and month of a request, for the screen.
  *
  * Call: `requestedDay('2026-12-17T10:00:00Z')` gives `17.12`.
