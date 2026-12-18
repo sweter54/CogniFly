@@ -15,7 +15,7 @@ import type { ReleasePreview } from '@cognifly/wspolne/cdc';
 import { licencePath, originLink, shortCommit, type CatalogOrigin } from '../../logic/catalog.js';
 import {
   FILTERS, FILTER_LABEL, UNCHECKED_LABEL, canRemoveFromFirm, filterFor, findingNote, findingState, panelFilters, SOURCE_LABEL, emptyText, fold, inFilter,
-  installedGroups, keepSelection, lockedText, moveSelection, offerNote, offerState, panelCounts, removeConfirmation, summary, visibleFindings, visibleOffers,
+  installedGroups, keepSelection, lockedText, markRequested, moveSelection, offerNote, offerState, panelCounts, removeConfirmation, summary, visibleFindings, visibleOffers,
   type FindingItem, type GalleryItem, type OfferItem, type Panel, type RowState, type Source, type SourceFilter,
 } from '../../logic/gallery.js';
 import type { FirmInstallResult, ItemText, SkillsView, SourceView } from '../../logic/skills-service.js';
@@ -113,6 +113,8 @@ export function mountSkills(call: Call): SkillsScreen {
   let opened = false;
   /** Counter of preview reads: an older answer is dropped. */
   let reads = 0;
+  /** Counter of list reads: an older answer is dropped. */
+  let loads = 0;
   /** The item the open removal window asks about. */
   let removing: GalleryItem | null = null;
   const narrow = window.matchMedia?.(NARROW);
@@ -123,6 +125,9 @@ export function mountSkills(call: Call): SkillsScreen {
    * Call: `await run(async () => {...})`.
    * Expects: an action that may throw (its text goes to the status line).
    * Output: none; the screen is read again afterwards, also after a failure.
+   * The controls come back as soon as the action ends, not after that read:
+   * a slow read (a CDC call that hangs until its timeout) must not leave the
+   * screen greyed out.
    */
   async function run(action: () => Promise<string | void>): Promise<void> {
     if (busy) return;
@@ -135,6 +140,7 @@ export function mountSkills(call: Call): SkillsScreen {
       setStatus(messageFor(e), 'error');
     } finally {
       busy = false;
+      setBusy(false);
       await load();
     }
   }
@@ -157,13 +163,16 @@ export function mountSkills(call: Call): SkillsScreen {
    * Output: none; a failure goes to the status line.
    */
   async function load(): Promise<void> {
+    const mine = ++loads;
     try {
       if (!view) setStatus('Wczytuję skille i agentów…', 'info'); // the first read takes a moment; a blank screen looks broken
-      view = await call('skills.list', {}, LIST_WAIT_MS) as SkillsView;
+      const next = await call('skills.list', {}, LIST_WAIT_MS) as SkillsView;
+      if (mine !== loads) return; // a newer read (Odśwież, another action) answers instead
+      view = next;
       draw(view);
       setStatus('', 'info');
     } catch (e) {
-      setStatus(messageFor(e), 'error');
+      if (mine === loads) setStatus(messageFor(e), 'error');
     } finally {
       setBusy(busy);
     }
@@ -747,6 +756,10 @@ export function mountSkills(call: Call): SkillsScreen {
   function requestFinding(f: FindingItem): Promise<void> {
     return run(async () => {
       await call('skills.requestFinding', { source: f.sourceId, path: f.path });
+      if (view) { // shown at once; the read that follows may take a while
+        view = { ...view, findings: markRequested(view.findings, f.key, new Date().toISOString()) };
+        draw(view);
+      }
       return `Prośba o „${f.title}” wysłana do MCS.`;
     });
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CdcAgent, CdcMeItem } from '@cognifly/wspolne/cdc';
 import { parseFinding, type CatalogEntry, type CatalogOrigin, type OrgFinding } from '../src/logic/catalog.js';
 import {
-  FILTER_LABEL, UNCHECKED_LABEL, canRemoveFromFirm, disabledAgents, emptyText, filterFor, findingItems, findingNote, findingState, firmItems, fold,
+  FILTER_LABEL, UNCHECKED_LABEL, canRemoveFromFirm, disabledAgents, emptyText, filterFor, findingItems, markRequested, findingNote, findingState, firmItems, fold,
   galleryItems, installedGroups, keepSelection, lockedText, matches, moveSelection, offerNote, offerState, offers, panelCounts, panelFilters,
   removeConfirmation, requestedDay, requestedText, rowState, skillFolder, summary, visibleFindings, visibleOffers, type ReleasableSource,
 } from '../src/logic/gallery.js';
@@ -336,6 +336,16 @@ describe('"Do zamówienia"', () => {
     }]);
     expect(findingItems(found, true).map((f) => f.title)).toEqual(['docx', 'pdf', 'xlsx']);
     expect(UNCHECKED_LABEL).toBe('Niesprawdzony przez MCS');
+  });
+
+  it('a request the Platforma took shows as sent at once, the other findings stay as they were', () => {
+    const items = findingItems(found, true);
+    const after = markRequested(items, 'znalezisko:0123456789abcdef:skills/xlsx', '2026-12-18T00:01:30Z')!;
+    expect(after.map((f) => [f.title, f.action, f.requestedAt])).toEqual([
+      ['docx', 'requested', '2026-12-03T10:00:00Z'], ['pdf', 'request', null], ['xlsx', 'requested', '2026-12-18T00:01:30Z'],
+    ]);
+    expect(items.find((f) => f.title === 'xlsx')!.action).toBe('request');
+    expect(markRequested(null, 'znalezisko:x:y', '2026-12-18T00:01:30Z')).toBeNull();
   });
 
   it('admin asks MCS, anyone else is told to ask the admin, a sent request shows its day', () => {
