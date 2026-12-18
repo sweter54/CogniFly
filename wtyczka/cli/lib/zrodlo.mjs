@@ -73,12 +73,16 @@ function writeTree(source, tree, current) {
 async function writeFirm(files, source, target, current, env) {
   const rel = relative(files, source);
   const at = (k) => join(source, ...k.split('/'));
-  const paths = [...new Set([...current.keys(), ...target.keys()])].sort();
+  // only the files that change: an unchanged file would stay locked, as the client sends nothing for it
+  const paths = [...new Set([...current.keys(), ...target.keys()])]
+    .filter((k) => !target.has(k) || !current.has(k) || Buffer.compare(target.get(k), current.get(k)) !== 0).sort();
+  if (!paths.length) return;
+  const only = (tree) => new Map([...tree].filter(([k]) => paths.includes(k)));
   const told = (komunikat) => Object.assign(new Error('ZRODLO_FIRMY'), { komunikat });
   const locked = await lock(files, paths.map(at), env);
   if (!locked.ok) throw told(`Nie udało się zablokować źródła (${rel}), więc zostało bez zmian: ${locked.linie.join(' ')}`);
   try {
-    writeTree(source, target, current);
+    writeTree(source, only(target), only(current));
   } catch {
     throw told(`Nie udało się zapisać źródła (${rel}), może być zmienione tylko w części; jest pod Twoją blokadą. Sprawdź je i wyślij (heartwood wyslij … --release) albo cofnij (heartwood zwolnij --odrzuc …).`);
   }

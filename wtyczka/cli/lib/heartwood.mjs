@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { parseRelease } from '@cognifly/wspolne/nauka';
 import { Stan } from './sesja.mjs';
 
@@ -121,15 +121,42 @@ export async function lock(files, paths, env) {
 }
 
 /**
+ * Files of a list the client still holds: with an unsent change or under
+ * the person's lock (`heartwood status --json`, `unsent` and `editing`).
+ *
+ * Call: `await stillHeld(files, ['/firma/claude/faktury/SKILL.md'], env)`.
+ * Output: their paths relative to the company folder; null when the
+ * status could not be read.
+ */
+async function stillHeld(files, paths, env) {
+  const r = await run(['status', '--json'], { cwd: files, env, timeoutMs: 10_000 });
+  let s;
+  try { s = r.code === 0 ? JSON.parse(r.out) : null; } catch { s = null; }
+  if (!s) return null;
+  const folders = new Map((Array.isArray(s.spaces) ? s.spaces : []).map((x) => [x.space, x.folder]));
+  const held = new Set([...(Array.isArray(s.unsent) ? s.unsent : []), ...(Array.isArray(s.editing) ? s.editing : [])]
+    .filter((x) => folders.has(x.space) && typeof x.path === 'string')
+    .map((x) => join(folders.get(x.space), ...x.path.split('/'))));
+  return paths.filter((p) => held.has(p)).map((p) => relative(files, p));
+}
+
+/**
  * Sends unsent changes of files and releases their locks
- * (`heartwood wyslij <paths> --release`).
+ * (`heartwood wyslij <paths> --release`), then checks with the client's
+ * status that none of them is left unsent or locked: the client also
+ * exits 0 with „Nie ma niewysłanych zmian” and then keeps the lock.
  *
  * Call: `await push(files, paths, env)`.
- * Output: `{ok, linie}` as `lock`.
+ * Output: `{ok, linie}` as `lock`; not ok when a file is still held,
+ * with the client's lines and which files.
  */
 export async function push(files, paths, env) {
   const r = await run(['wyslij', ...paths, '--release'], { cwd: files, env, timeoutMs: 120_000 });
-  return r.code === 0 ? { ok: true, linie: [] } : { ok: false, linie: linesOf(r, 'heartwood wyslij nie odpowiedział.') };
+  if (r.code !== 0) return { ok: false, linie: linesOf(r, 'heartwood wyslij nie odpowiedział.') };
+  const held = await stillHeld(files, paths, env);
+  if (held === null) return { ok: false, linie: ['Nie udało się sprawdzić w Heartwood, czy zmiany wysłano (heartwood status).'] };
+  if (!held.length) return { ok: true, linie: [] };
+  return { ok: false, linie: [...linesOf(r, ''), `Heartwood nie wysłał albo nie zwolnił: ${held.join(', ')}.`].filter(Boolean) };
 }
 
 /**
