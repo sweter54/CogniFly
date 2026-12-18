@@ -24,11 +24,11 @@ type Ask = (action: LearningAction) => void;
  * Call: `actions([['Przyjmij', () => …]])`.
  * Output: a `<div class="learn-actions">`; the first button is filled, the others outlined.
  */
-function actions(list: [string, () => void][]): HTMLElement {
+function actions(list: [string, () => void][], quiet = false): HTMLElement {
   const row = el('div', '', 'learn-actions');
   list.forEach(([label, run], i) => {
     const danger = label === 'Usuń';
-    const b = button(label, danger ? 'secondary danger' : i === 0 ? undefined : 'secondary');
+    const b = button(label, danger ? 'secondary danger' : i === 0 && !quiet ? undefined : 'secondary');
     b.addEventListener('click', run);
     row.append(b);
   });
@@ -118,7 +118,7 @@ function ruleItem(r: RuleRow, ask: Ask | null, firm: boolean): HTMLLIElement {
     const list: [string, () => void][] = [['Usuń', () => ask({ kind: 'deleteRule', rule: r, firm })]];
     if (r.n < r.versions) list.unshift([`Przywróć wersję ${r.n + 1}`, () => ask({ kind: 'redoRule', rule: r, firm })]);
     if (r.n > 1) list.unshift(['Cofnij', () => ask({ kind: 'undoRule', rule: r, firm })]);
-    li.append(actions(list));
+    meta.append(actions(list, true)); // a rule's buttons sit on its meta line, all outlined: none of them is the next step
   }
   return li;
 }
@@ -238,18 +238,23 @@ export function mountLearning(call: Call): LearningScreen {
     await load();
   }
 
+  /** Whether the screen has been drawn once (the skeleton shows only before that). */
+  let drawn = false;
+
   /** Reads the view and draws it; a failed read clears the lists and says why. */
   async function load(): Promise<void> {
     const mine = ++latest;
     const refresh = byId<HTMLButtonElement>('learning-refresh');
     refresh.disabled = true;
+    const loading = byId('learning-loading');
+    if (!drawn) loading.hidden = false; // the first read can take many seconds: grey bars say it is coming
     try {
       const view = await call('learning.list', {}) as LearningView;
       if (mine === latest) render(view, ask, review);
     } catch (e) {
       if (mine === latest) render({ proposals: null, firm: null, mine: null, mineCount: '', firmCount: '', charLimit: null, items: null, admin: false, note: messageFor(e) }, ask, review);
     } finally {
-      if (mine === latest) refresh.disabled = false;
+      if (mine === latest) { refresh.disabled = false; loading.hidden = true; drawn = true; }
     }
   }
 

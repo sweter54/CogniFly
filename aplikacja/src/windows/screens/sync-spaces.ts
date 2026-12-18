@@ -79,9 +79,9 @@ function spaceRow(call: Call, space: SpaceRow): HTMLLIElement {
   unsel.addEventListener('click', () => void runFileAction(unsel, () => unselect(call, unsel, space.label)));
   const name = spaceFolderName(space.folder);
   const cell = fileCell(name);
-  cell.title = space.folder; // the full path is the tooltip; the company folder is shown above
+  cell.title = space.seq ? `${space.folder} · seq ${space.seq}` : space.folder; // the full path is the tooltip; the company folder is shown above
   const alias = spaceName(space.label); // the id adds something only when it differs from the folder's name
-  const state = space.seq ? `${spaceStatusText(space)} · seq ${space.seq}` : spaceStatusText(space);
+  const state = spaceStatusText(space); // the sequence number is a technical detail: it stays in the tooltip
   return fileRow(cell, [alias === name || space.label.startsWith('user:') ? state : `${alias} · ${state}`], [unsel]);
 }
 
