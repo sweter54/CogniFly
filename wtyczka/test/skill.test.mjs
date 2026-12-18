@@ -256,6 +256,25 @@ describe('komendy nauki z poprawek', () => {
     }
   });
 
+  it('lista pokazuje prawdziwe numery reguł i notatki do podsumowania', () => {
+    const list = read('commands', 'naucz.md');
+    expect(list).toMatch(/Numer reguły to zawsze jej pole `id`, a każdą regułę piszesz jako `- \[<id>\] <tekst>`. Nie numeruj reguł kolejno/);
+    expect(list).toMatch(/\*\*Notatki do podsumowania\*\* \(`notatki`\)[^\n]*`\/cognifly:naucz-podsumuj`/);
+  });
+
+  it('przyjęcie skilla kliknięciem najpierw przygotowuje źródło, tak jak komenda naucz-przyjmij', () => {
+    for (const name of ['naucz', 'naucz-podsumuj']) {
+      const cmd = read('commands', `${name}.md`);
+      expect(cmd, name).toContain('`heartwood zablokuj claude/<nazwa>/SKILL.md`');
+      expect(cmd, name).toMatch(/zmień go lokalnie tak, żeby zawierał tekst propozycji, i \*\*nie wysyłaj go\*\*/);
+      expect(cmd, name).toContain('`Prywatne/skille/<nazwa bez moj->/SKILL.md`');
+      expect(cmd, name).toMatch(/zanim wywołasz `nauka przyjmij <numer>`, przygotuj jego źródło/);
+      expect(cmd, name).toContain('`TYLKO_ADMIN`');
+    }
+    const sum = read('commands', 'naucz-podsumuj.md');
+    expect(sum).toMatch(/od razu uruchom `nauka przyjmij <numer>` \(przy poziomie `skill` najpierw przygotuj źródło/);
+  });
+
   it('zasada 2 skilla cognifly mówi, że zmianę nauki robi tylko komenda osoby', () => {
     const rule2 = SKILL.match(/^2\. .*$/m)?.[0] ?? '';
     expect(rule2).toContain('/cognifly:naucz-podsumuj');

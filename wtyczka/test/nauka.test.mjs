@@ -135,9 +135,27 @@ describe('firma z folderu sesji (klient Heartwood)', () => {
       // the shared client keeps the fields the plugin and the app use
       reguly: { firma: [], osoba: [{ id: 7, scope: 'osoba', n: 1, versions: 1, text: rule().text, updatedAt: 'x' }], limits: { workRulesPerPerson: 10 } },
       propozycje: [{ id: 8, poziom: 'osoba', tekst: proposal().text, stan: 'nowa', notatka: proposal().sourceNote }],
+      notatki: [],
     });
     expect(hwLog()[0]).toEqual({ args: ['status', '--json'], cwd: expect.stringContaining('firma') });
     expect(cdc.log.every((x) => x.headers.authorization === 'Bearer ACC')).toBe(true);
+  });
+
+  it('lista: notatki pamięci, z których nie czeka żadna propozycja (do /cognifly:naucz-podsumuj)', async () => {
+    const mem = join(firma, '.claude', 'memory');
+    mkdirSync(join(mem, 'folder.md'), { recursive: true });
+    writeFileSync(join(mem, 'MEMORY.md'), '- [Pisma](pisma.md)\n');
+    writeFileSync(join(mem, 'pisma.md'), 'x');
+    writeFileSync(join(mem, 'nazewnictwo-plikow-faktur.md'), 'x');
+    writeFileSync(join(mem, 'a-notatka.md'), 'x');
+    writeFileSync(join(mem, 'szkic.txt'), 'x');
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    trasy[`GET ${ORG}/work-rule-proposals?status=nowa`] = () => ({ status: 200, body: [proposal()] });
+    // the note of the waiting proposal 8 is not counted; the index, folders and other files neither
+    expect((await cli(['nauka', 'lista'])).json.notatki).toEqual(['a-notatka.md', 'pisma.md']);
+    // another status: no waiting list to compare with, so no field
+    trasy[`GET ${ORG}/work-rule-proposals?status=przyjeta`] = () => ({ status: 200, body: [] });
+    expect((await cli(['nauka', 'lista', '--stan', 'przyjeta'])).json).not.toHaveProperty('notatki');
   });
 });
 
@@ -712,7 +730,7 @@ describe('hook SessionStart zasady.mjs', () => {
 
   it('prawdziwe CLI, CDC nie odpowiada w czasie: „reguły niedostępne” w limicie hooka, kod 0, bez stderr; bez kopii w katalogu CLI', async () => {
     writeFileSync(join(tmp, 'hw.json'), JSON.stringify(hw));
-    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me(), delay: 5000 });
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me(), delay: 8000 });
     const env = {
       COGNIFLY_KATALOG: kat, COGNIFLY_KONFIGURACJA: konf, COGNIFLY_ADRES_TOZSAMOSCI: api.url, COGNIFLY_COGNITO_ENDPOINT: 'http://127.0.0.1:9',
       COGNIFLY_ADRES_CDC: cdc.host, NODE_EXTRA_CA_CERTS: cert.certPath, COGNIFLY_HEARTWOOD: join(tmp, 'heartwood'), FAKE_HW: join(tmp, 'hw.json'),
@@ -721,16 +739,16 @@ describe('hook SessionStart zasady.mjs', () => {
     expect(r.out).toMatch(/^CogniFly: reguły niedostępne/);
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
-    expect(r.ms).toBeLessThan(3000);
+    expect(r.ms).toBeLessThan(6500);
     expect(hwLog()[0].cwd).toContain('firma'); // the CLI ran in the session folder from the hook input
-    // the same with CDC answering: the rules; nothing is stored next to the session
-    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me() });
+    // the same with CDC answering after a cold start (~2-3 s): the rules; nothing is stored next to the session
+    trasy[`GET ${ORG}/me/work-rules`] = () => ({ status: 200, body: me(), delay: 3000 });
     const ok = await hook(built.root, { cwd: firma }, env);
     expect(ok.out).toContain('Reguły tej osoby');
     expect(ok.out).toContain('- [7] Pisma zaczynaj od „Dzień dobry”.');
     expect(readFileSync(join(kat, 'sesja.json'), 'utf8')).toContain('ACC');
     expect(existsSync(join(kat, 'nauka'))).toBe(false);
-  }, 15_000);
+  }, 25_000);
 
   it('poza folderem firmy hook milczy; zawieszone CLI nie przekracza limitu', async () => {
     const root = join(tmp, 'wt'); mkdirSync(join(root, 'cli', 'dist'), { recursive: true });
@@ -739,6 +757,6 @@ describe('hook SessionStart zasady.mjs', () => {
     writeFileSync(join(root, 'cli', 'dist', 'cognifly.mjs'), 'setTimeout(() => {}, 10000);');
     const r = await hook(root, { cwd: tmp });
     expect(r.out).toMatch(/^CogniFly: reguły niedostępne \(brak odpowiedzi\)/);
-    expect(r.ms).toBeLessThan(3000);
-  }, 10_000);
+    expect(r.ms).toBeLessThan(6500);
+  }, 15_000);
 });

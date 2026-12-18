@@ -5,7 +5,7 @@
 // (`<folder.files>/.claude/memory/<file>`) and its line in `MEMORY.md`.
 // The file name comes from CDC and is checked here again. Nothing else is
 // touched: no other file, no symlink, nothing outside the memory folder.
-import { lstatSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Longest note file name CDC allows. */
@@ -39,6 +39,21 @@ export function withoutLine(index, file) {
   const lines = index.split(/(?<=\n)/);
   const kept = lines.filter((l) => !l.includes(link));
   return { text: kept.join(''), removed: kept.length !== lines.length };
+}
+
+/**
+ * Names of the notes in a memory folder.
+ *
+ * Call: `notesIn('/firma/.claude/memory')`.
+ * Output: the sorted names of plain `.md` files with a valid name, the
+ * index left out; `[]` when the folder is missing or unreadable.
+ */
+export function notesIn(dir) {
+  try {
+    return readdirSync(dir).filter((f) => f.endsWith('.md') && validFile(f) && isFile(join(dir, f))).sort();
+  } catch {
+    return [];
+  }
 }
 
 /** Whether a path is a plain file (not a symlink, not a folder). */

@@ -201,8 +201,12 @@ const CDC = ['skrzynka', 'zadanie', 'pakiet-zapisz', 'pakiet-pokaz', 'pakiet-usu
 /** Time budget of `podsumowanie` (the hook gives it 1,5 s in total). */
 const CZAS_PODSUMOWANIA = 1200;
 
-/** Time budget of `nauka zasady`, Heartwood answer included (its own hook gives it 2,5 s), and of that answer. */
-const CZAS_ZASAD = 2000;
+/**
+ * Time budget of `nauka zasady`, Heartwood answer included (its own hook
+ * gives it 5,5 s), and of that answer. A cold CDC Lambda needs ~2 s for its
+ * first answer (start plus the first database query), so 2 s was too short.
+ */
+const CZAS_ZASAD = 5000;
 const CZAS_FOLDERU_ZASAD = 1000;
 
 /** Time for the Heartwood answer of the other `nauka` commands (it takes ~0,3 s, longer under load). */

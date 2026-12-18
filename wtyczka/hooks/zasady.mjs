@@ -10,8 +10,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Time for the CLI (its own budget is 2 s; the hook entry allows 3 s). */
-const LIMIT_MS = 2500;
+/** Time for the CLI (its own budget is 5 s; the hook entry allows 7 s). */
+const LIMIT_MS = 5500;
 
 /** Longest output: fits Codex's ~2500-token context limit of a hook too. */
 export const MAX_CHARS = 8000;
