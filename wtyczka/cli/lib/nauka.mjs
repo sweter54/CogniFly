@@ -52,6 +52,7 @@ export function naukaArgs(poz, opcje) {
   const rest = poz.slice(2);
   if (!SUBCOMMANDS.includes(sub)) throw bad(`Nieznane polecenie nauki. Dostępne: ${SUBCOMMANDS.join(', ')}.`);
   if (opcje.firma !== undefined && sub !== 'cofnij') throw bad('--firma działa tylko z cofnij skill <nazwa> --firma.');
+  if (opcje['zostaw-notatke'] !== undefined && sub !== 'przyjmij' && sub !== 'odrzuc') throw bad('--zostaw-notatke działa tylko z przyjmij i odrzuc.');
   if (sub === 'zasady' || sub === 'sprzataj') return { sub };
   if (sub === 'zasada-firmy') {
     const usage = "Użycie: zasada-firmy '<tekst zasady w jednej linii>' [--zastepuje <numer reguły>].";
@@ -71,7 +72,7 @@ export function naukaArgs(poz, opcje) {
   }
   if (sub === 'przyjmij' || sub === 'odrzuc') {
     if (rest.length === 0 || rest.length > MAX_ITEMS || !rest.every((x) => NUMBER.test(x))) throw bad('Podaj numery propozycji, np. 3 5 7.');
-    return { sub, ids: [...new Set(rest.map(Number))] };
+    return { sub, ids: [...new Set(rest.map(Number))], ...(opcje['zostaw-notatke'] ? { keepNote: true } : {}) };
   }
   if (sub === 'usun') {
     if (rest.length !== 1 || !NUMBER.test(rest[0])) throw bad('Podaj jeden numer reguły.');
@@ -230,7 +231,7 @@ export async function nauka(deps, a, { folder, env, timeoutMs }) {
       };
       const wyniki = [];
       for (const id of a.ids) {
-        try { wyniki.push(await decideProposal(deps, a.sub, id, byId)); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
+        try { wyniki.push(await decideProposal(deps, a.sub, id, byId, { keepNote: a.keepNote })); } catch (e) { wyniki.push({ id, ...refusal(e) }); }
       }
       return { stan: overall(wyniki), firma, wyniki };
     }

@@ -146,6 +146,8 @@ export interface DecideDeps {
 export type MemoryCleanup =
   | { plik: string; usunieto: boolean; linia: boolean }
   | { plik: string; blad: string }
+  /** Kept on request (`keepNote`): the summary flow still has draft items from this note. */
+  | { plik: string; zostawiona: true }
   /** Kept: other proposals of the same author from this note still wait (`nowa`). */
   | { plik: string; zostaje: number[] };
 
@@ -279,7 +281,10 @@ function codeOf(e: unknown): string {
  * admin's), only that proposal's note, and only once no other proposal of
  * the same author from that note waits (one note can give several proposals).
  *
- * Call: `await decideProposal(deps, 'przyjmij', id, byId)`.
+ * Call: `await decideProposal(deps, 'przyjmij', id, byId, {keepNote?})`.
+ * `keepNote`: the step-by-step summary still has draft items (not yet in
+ * CDC) from the same note; the note stays (`{plik, zostawiona: true}`)
+ * and goes with the decision about the last of them.
  * Expects: the proposals the person sees by id (`workRuleProposals()`
  * without a status); an `OK` updates the status of `id` in `byId`, so
  * the next decision of the same call sees it decided.
@@ -290,13 +295,16 @@ function codeOf(e: unknown): string {
  * Throws: what neither `learningRefusal` nor a result covers (the
  * caller tells it with its own refusal).
  */
-export async function decideProposal(deps: DecideDeps, sub: Decision, id: number, byId: Map<number, WorkRuleProposal>): Promise<DecisionResult> {
+export async function decideProposal(
+  deps: DecideDeps, sub: Decision, id: number, byId: Map<number, WorkRuleProposal>, opts: { keepNote?: boolean } = {},
+): Promise<DecisionResult> {
   const r = await decideOnly(deps, sub, id, byId);
   const p = byId.get(id);
   if (r.stan === 'OK' && p) byId.set(id, { ...p, status: sub === 'przyjmij' ? 'przyjeta' : 'odrzucona' });
   const file = r.stan === 'OK' ? r.propozycja?.notatka?.file : undefined;
   // the author's note only: an admin deciding about someone's proposal has no such note (a file of the same name is another one)
   if (file === undefined || !deps.me || p?.sub !== deps.me) return r;
+  if (opts.keepNote) return { ...r, pamiec: { plik: file, zostawiona: true } };
   // same author only; when the other author is unknown the note stays (keeping it is the safe side)
   const zostaje = [...byId.values()]
     .filter((q) => q.id !== id && q.status === 'nowa' && q.sourceNote?.file === file && (!q.sub || q.sub === p.sub))

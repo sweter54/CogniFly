@@ -365,6 +365,7 @@ function forgetIn(deps: DecisionDeps, folder: string): (file: string) => Promise
  * Output: removed, already gone, or why not.
  */
 function cleanUpText(m: MemoryCleanup): string {
+  if ('zostawiona' in m) return `Notatka ${m.plik} zostaje w pamięci Claude.`;
   if ('zostaje' in m) {
     const which = m.zostaje.length > 1 ? `propozycje ${m.zostaje.join(', ')}` : `propozycja ${m.zostaje.join('')}`;
     return `Notatka ${m.plik} zostaje w pamięci Claude: z tej samej notatki ${m.zostaje.length > 1 ? 'czekają jeszcze' : 'czeka jeszcze'} ${which}.`;
